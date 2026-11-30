@@ -3,7 +3,9 @@ use std::path::Path;
 use crate::branch::{self, classify_local_changes};
 use crate::error::CoreError;
 use crate::git;
-use crate::model::{OperationOutcome, Worktree, WorktreeIntegration, WorktreeStatus};
+use crate::model::{
+    OperationOutcome, Worktree, WorktreeIntegration, WorktreeRemoval, WorktreeStatus,
+};
 use crate::operation::{require_settled, settle};
 use crate::repo;
 use crate::snapshots::{self, Action};
@@ -142,7 +144,51 @@ pub fn create_worktree(
     Ok(location)
 }
 
-pub fn remove_worktree(path: &Path, worktree: &str, force: bool) -> Result<(), CoreError> {
+fn branch_delete_block(target: &Worktree, worktrees: &[Worktree]) -> Option<String> {
+    let Some(branch) = target.branch.as_deref() else {
+        let folder = Path::new(&target.path).file_name().map_or_else(
+            || target.path.clone(),
+            |name| name.to_string_lossy().into_owned(),
+        );
+        return Some(format!(
+            "{folder} has a detached HEAD, so there is no branch to delete"
+        ));
+    };
+    if worktrees.first().and_then(|main| main.branch.as_deref()) == Some(branch) {
+        return Some(format!("{branch} is the branch of the main worktree"));
+    }
+    if worktrees
+        .iter()
+        .any(|worktree| worktree.current && worktree.branch.as_deref() == Some(branch))
+    {
+        return Some(format!("{branch} is the branch checked out here"));
+    }
+    worktrees
+        .iter()
+        .find(|other| other.path != target.path && other.branch.as_deref() == Some(branch))
+        .map(|other| format!("{branch} is also checked out in {}", other.path))
+}
+
+fn kept_reason(stderr: &str) -> String {
+    if stderr.contains("not fully merged") {
+        return "it is not fully merged".to_owned();
+    }
+    stderr
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .map_or_else(
+            || "Git refused to delete it".to_owned(),
+            |line| line.trim_start_matches("error: ").to_owned(),
+        )
+}
+
+pub fn remove_worktree(
+    path: &Path,
+    worktree: &str,
+    force: bool,
+    delete_branch: bool,
+) -> Result<WorktreeRemoval, CoreError> {
     let root = repo::open(path)?;
     let worktrees = repo::read_worktrees(&root)?;
     let target = find(&worktrees, worktree)?;
@@ -165,6 +211,11 @@ pub fn remove_worktree(path: &Path, worktree: &str, force: bool) -> Result<(), C
             target.path
         )));
     }
+    if delete_branch {
+        if let Some(reason) = branch_delete_block(target, &worktrees) {
+            return Err(CoreError::invalid_request(reason));
+        }
+    }
     let present = !target.prunable && Path::new(&target.path).is_dir();
     if present && !force && is_dirty(Path::new(&target.path))? {
         return Err(CoreError::WorktreeDirty {
@@ -180,7 +231,21 @@ pub fn remove_worktree(path: &Path, worktree: &str, force: bool) -> Result<(), C
             None,
         )?;
     }
-    remove_worktree_dir(&root, &target.path, force || !present)
+    remove_worktree_dir(&root, &target.path, force || !present)?;
+    let Some(branch) = target.branch.as_deref().filter(|_| delete_branch) else {
+        return Ok(WorktreeRemoval::Removed);
+    };
+    let deletion = git::run_unchecked(&root, &["branch", "--delete", branch], None)?;
+    Ok(if deletion.succeeded() {
+        WorktreeRemoval::BranchDeleted {
+            branch: branch.to_owned(),
+        }
+    } else {
+        WorktreeRemoval::BranchKept {
+            branch: branch.to_owned(),
+            reason: kept_reason(&deletion.stderr),
+        }
+    })
 }
 
 pub fn integrate_worktree(

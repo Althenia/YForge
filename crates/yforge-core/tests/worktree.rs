@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use common::Fixture;
 use yforge_core::{
     create_worktree, integrate_worktree, list_worktrees, remove_worktree, repo_snapshot, stage_all,
-    suggest_worktree_path, ChangeArea, ErrorKind, Operation, WorktreeIntegration,
+    suggest_worktree_path, ChangeArea, ErrorKind, Operation, WorktreeIntegration, WorktreeRemoval,
 };
 
 fn ready() -> Fixture {
@@ -138,8 +138,9 @@ fn removes_a_clean_worktree_but_keeps_its_branch() {
     let repo = ready();
     let path = add(&repo, "feature");
 
-    remove_worktree(&repo.path, path.to_str().unwrap(), false).unwrap();
+    let outcome = remove_worktree(&repo.path, path.to_str().unwrap(), false, false).unwrap();
 
+    assert_eq!(outcome, WorktreeRemoval::Removed);
     assert!(!path.exists());
     assert_eq!(list_worktrees(&repo.path).unwrap().len(), 1);
     assert!(repo
@@ -154,12 +155,12 @@ fn removing_a_dirty_worktree_is_refused_with_a_typed_reason_unless_forced() {
     fs::write(path.join("a.txt"), "edited\n").unwrap();
     fs::write(path.join("new.txt"), "n\n").unwrap();
 
-    let error = remove_worktree(&repo.path, path.to_str().unwrap(), false).unwrap_err();
+    let error = remove_worktree(&repo.path, path.to_str().unwrap(), false, false).unwrap_err();
 
     assert_eq!(error.kind(), ErrorKind::WorktreeDirty);
     assert!(path.join("new.txt").is_file());
 
-    remove_worktree(&repo.path, path.to_str().unwrap(), true).unwrap();
+    remove_worktree(&repo.path, path.to_str().unwrap(), true, false).unwrap();
     assert!(!path.exists());
 }
 
@@ -177,7 +178,7 @@ fn refuses_to_remove_the_main_the_current_or_a_locked_worktree() {
         (&repo.path, locked.to_str().unwrap()),
         (&repo.path, "/no/such/worktree"),
     ] {
-        let error = remove_worktree(from, target, true).unwrap_err();
+        let error = remove_worktree(from, target, true, false).unwrap_err();
         assert_eq!(error.kind(), ErrorKind::InvalidRequest, "{target}");
     }
     assert!(linked.is_dir() && locked.is_dir());
@@ -189,7 +190,7 @@ fn removes_a_worktree_whose_directory_is_already_gone() {
     let path = add(&repo, "gone");
     fs::remove_dir_all(&path).unwrap();
 
-    remove_worktree(&repo.path, path.to_str().unwrap(), false).unwrap();
+    remove_worktree(&repo.path, path.to_str().unwrap(), false, false).unwrap();
 
     assert_eq!(list_worktrees(&repo.path).unwrap().len(), 1);
 }
@@ -506,7 +507,7 @@ fn a_dirty_nested_worktree_does_not_make_the_parent_dirty() {
             .dirty
     );
     assert!(repo_snapshot(&repo.path).unwrap().files.is_empty());
-    remove_worktree(&repo.path, &nested.to_string_lossy(), false).unwrap_err();
+    remove_worktree(&repo.path, &nested.to_string_lossy(), false, false).unwrap_err();
     let inner_listed = list_worktrees(&repo.path).unwrap();
     assert!(
         inner_listed
@@ -515,4 +516,114 @@ fn a_dirty_nested_worktree_does_not_make_the_parent_dirty() {
             .unwrap()
             .dirty
     );
+}
+
+fn branches(repo: &Fixture) -> String {
+    repo.git(&["branch", "--format=%(refname:short)"])
+}
+
+#[test]
+fn removing_a_worktree_can_delete_its_merged_branch_afterwards() {
+    let repo = ready();
+    let path = add(&repo, "feature");
+    repo.commit_in(&path, "f.txt", "f\n", "Feature work");
+    repo.git(&["merge", "-q", "--ff-only", "feature"]);
+
+    let outcome = remove_worktree(&repo.path, path.to_str().unwrap(), false, true).unwrap();
+
+    assert_eq!(
+        outcome,
+        WorktreeRemoval::BranchDeleted {
+            branch: "feature".into()
+        }
+    );
+    assert!(!path.exists());
+    assert_eq!(branches(&repo), "main");
+}
+
+#[test]
+fn a_failed_removal_leaves_the_branch_and_the_worktree_alone() {
+    let repo = ready();
+    let path = add(&repo, "feature");
+    fs::write(path.join("new.txt"), "n\n").unwrap();
+
+    let error = remove_worktree(&repo.path, path.to_str().unwrap(), false, true).unwrap_err();
+
+    assert_eq!(error.kind(), ErrorKind::WorktreeDirty);
+    assert!(path.join("new.txt").is_file());
+    assert!(branches(&repo).contains("feature"));
+}
+
+#[test]
+fn an_unmerged_branch_is_kept_with_the_reason_after_the_worktree_is_removed() {
+    let repo = ready();
+    let path = add(&repo, "feature");
+    repo.commit_in(&path, "f.txt", "f\n", "Unmerged work");
+
+    let outcome = remove_worktree(&repo.path, path.to_str().unwrap(), false, true).unwrap();
+
+    let WorktreeRemoval::BranchKept { branch, reason } = outcome else {
+        panic!("expected the branch to be kept, got {outcome:?}");
+    };
+    assert_eq!(branch, "feature");
+    assert!(reason.contains("not fully merged"), "{reason}");
+    assert!(!path.exists());
+    assert!(branches(&repo).contains("feature"));
+}
+
+#[test]
+fn no_branch_is_deleted_for_a_detached_main_current_or_shared_branch() {
+    let repo = ready();
+    let detached = repo.sibling("repo-detached");
+    repo.git(&[
+        "worktree",
+        "add",
+        "-q",
+        "--detach",
+        detached.to_str().unwrap(),
+    ]);
+    let first = add(&repo, "shared");
+    let second = repo.sibling("repo-shared-again");
+    repo.git(&[
+        "worktree",
+        "add",
+        "-q",
+        "--force",
+        second.to_str().unwrap(),
+        "shared",
+    ]);
+    let on_main = repo.sibling("repo-on-main");
+    repo.git(&[
+        "worktree",
+        "add",
+        "-q",
+        "--force",
+        on_main.to_str().unwrap(),
+        "main",
+    ]);
+    let linked = add(&repo, "linked");
+    let on_linked = repo.sibling("repo-on-linked");
+    repo.git(&[
+        "worktree",
+        "add",
+        "-q",
+        "--force",
+        on_linked.to_str().unwrap(),
+        "linked",
+    ]);
+
+    for (from, target) in [
+        (&repo.path, &detached),
+        (&repo.path, &first),
+        (&repo.path, &on_main),
+        (&linked, &on_linked),
+    ] {
+        let error = remove_worktree(from, target.to_str().unwrap(), true, true).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::InvalidRequest, "{target:?}");
+        assert!(target.is_dir(), "{target:?} must stay");
+    }
+    assert!(branches(&repo).contains("shared") && branches(&repo).contains("main"));
+
+    let outcome = remove_worktree(&repo.path, detached.to_str().unwrap(), true, false).unwrap();
+    assert_eq!(outcome, WorktreeRemoval::Removed);
 }

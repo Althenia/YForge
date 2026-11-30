@@ -479,10 +479,10 @@ export function RecoveryView(props: { session: RepoSession; tab: RecoveryTab; on
         {(dialog) => (
           <ConfirmDialog
             copy={dialog.copy}
-            onConfirm={() => {
+            onConfirm={(option) => {
               const run = dialog.run;
               restore.closeDialog();
-              void run();
+              void run(option);
             }}
             onCancel={restore.closeDialog}
           />

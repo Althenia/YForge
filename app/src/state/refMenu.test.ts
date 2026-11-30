@@ -320,13 +320,15 @@ describe("commit row context menu", () => {
       "Create branch here…",
       "Create tag here…",
       "-",
+      "Copy commit SHA",
+      "-",
       "Reset main to abcdef0",
       "-",
       "Edit history from abcdef0…",
       "Squash commits…",
       "Recompose from abcdef0…",
     ]);
-    for (const id of ["cherry_pick", "revert", "create_branch", "create_tag", "reset", "edit_history", "recompose"]) expect(item(entries, id).disabledReason).toBeUndefined();
+    for (const id of ["cherry_pick", "revert", "create_branch", "create_tag", "copy_sha", "reset", "edit_history", "recompose"]) expect(item(entries, id).disabledReason).toBeUndefined();
   });
 
   it("gives the history verbs their glyphs", () => {
@@ -392,6 +394,25 @@ describe("commit menu with a multi-selection", () => {
   it("keeps the verbs enabled for a selection of one", () => {
     const entries = commitMenu({ ...selected, selection: ["abcdef0123456"] });
     expect(item(entries, "cherry_pick").disabledReason).toBeUndefined();
+  });
+});
+
+describe("commit menu copy SHA", () => {
+  const entries = (overrides: Partial<Parameters<typeof commitMenu>[0]> = {}) => commitMenu({ ...context("main"), sha: "abcdef0123456789abcdef0123456789abcdef01", merge: false, ...overrides });
+
+  it("offers Copy commit SHA with the copy glyph, naming the abbreviated SHA the screen shows", () => {
+    const copy = item(entries(), "copy_sha");
+
+    expect(text(copy.label)).toBe("Copy commit SHA");
+    expect(copy.icon).toBe("copy");
+    expect(copy.note).toBe("abcdef0");
+    expect(copy.disabledReason).toBeUndefined();
+  });
+
+  it("copies one commit at a time", () => {
+    const selection = ["abcdef0123456789abcdef0123456789abcdef01", "1234567abcdef"];
+
+    expect(item(entries({ selection }), "copy_sha").disabledReason).toBe(SINGLE_COMMIT_REASON);
   });
 });
 

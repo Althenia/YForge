@@ -53,8 +53,8 @@ use yforge_core::{
 };
 use yforge_core::{LostCommit, ReflogEntry, SnapshotChange, SnapshotInfo};
 use yforge_core::{
-    MessageEdit, PullReport, PushTarget, SshKey, Submodule, SwitchStash, WorktreeIntegration,
-    WorktreeStatus,
+    MessageEdit, PullReport, PushTarget, SshKey, Submodule, SwitchStash, TagDeletion,
+    WorktreeIntegration, WorktreeRemoval, WorktreeStatus,
 };
 use yforge_core::{
     RebaseOutcome, RebasePlan, RebaseResult, RebaseStep, RecomposeChange, RecomposeGroup,
@@ -127,6 +127,8 @@ fn export_all(dir: &Path) {
     UrlIdentity::export_all(&config).expect("export UrlIdentity");
     SwitchStash::export_all(&config).expect("export SwitchStash");
     WorktreeIntegration::export_all(&config).expect("export WorktreeIntegration");
+    WorktreeRemoval::export_all(&config).expect("export WorktreeRemoval");
+    TagDeletion::export_all(&config).expect("export TagDeletion");
     WorktreeStatus::export_all(&config).expect("export WorktreeStatus");
     Submodule::export_all(&config).expect("export Submodule");
     HookList::export_all(&config).expect("export HookList");

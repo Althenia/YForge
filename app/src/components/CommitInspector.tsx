@@ -236,7 +236,12 @@ export function CommitInspector(props: {
   const headBlock = (head: () => CommitHeader) => (
     <div class="ihead">
       <h2 class="commit-summary">{head().summary || "(no message)"}</h2>
-      <p>{head().parents.length > 1 ? "Merge commit" : "Commit"} · {head().parents.length} {head().parents.length === 1 ? "parent" : "parents"}</p>
+      <p>
+        <span class="ref" {...tip(head().sha, undefined, `Commit SHA ${head().sha}`)}>
+          {head().sha.slice(0, 7)}
+        </span>{" "}
+        · {head().parents.length > 1 ? "Merge commit" : "Commit"} · {head().parents.length} {head().parents.length === 1 ? "parent" : "parents"}
+      </p>
       <Show when={explainable() || (isHead() && !editing())}>
         <span class="ihead-action ihead-tools">
           <Show when={explainable()}>

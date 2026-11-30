@@ -295,6 +295,8 @@ export function commitMenu(context: CommitMenuContext): MenuEntry[] {
     item("create_branch", ["Create branch here…"], { shortcut: SHORTCUTS.createBranch, ...reasoned(single(undefined)) }),
     item("create_tag", ["Create tag here…"], reasoned(single(undefined))),
     separator,
+    item("copy_sha", ["Copy commit SHA"], { note: context.sha.slice(0, 7), ...reasoned(single(undefined)) }),
+    separator,
     item("reset", ["Reset ", current, " to ", short], reasoned(single(blocked))),
     separator,
     ...rewrite,

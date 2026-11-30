@@ -121,6 +121,23 @@ pub enum WorktreeIntegration {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum WorktreeRemoval {
+    Removed,
+    BranchDeleted { branch: String },
+    BranchKept { branch: String, reason: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum TagDeletion {
+    Deleted { remote: String },
+    NoRemote { remote: String },
+    AbsentOnRemote { remote: String },
+    RemoteFailed { remote: String, reason: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 pub struct StashEntry {
     pub index: u32,
     pub sha: String,

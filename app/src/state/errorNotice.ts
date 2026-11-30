@@ -8,6 +8,7 @@ const operationNames: Record<string, string> = {
   maintenance_run: "Repository maintenance",
   push_force: "Force push",
   platform_pr_merge: "Merge pull request",
+  delete_tag_everywhere: "Delete tag",
 };
 
 const causes: Partial<Record<ErrorKind, string>> = {

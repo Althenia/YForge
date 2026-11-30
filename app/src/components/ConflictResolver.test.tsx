@@ -562,7 +562,7 @@ describe("conflict resolver", () => {
       buttonNamed(bar(host)!, "Abort merge")?.click();
       expect(actions.dialog()?.copy.confirmLabel).toBe("Abort merge");
       expect(calls.some((call) => call.cmd === "operation_abort")).toBe(false);
-      await actions.dialog()?.run();
+      await actions.dialog()?.run(false);
       await tick();
 
       expect(calls.find((call) => call.cmd === "operation_abort")?.args).toEqual({ path: "/r" });

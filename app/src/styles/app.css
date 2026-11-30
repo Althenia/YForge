@@ -1963,6 +1963,17 @@ svg.lanes {
   margin: 0;
 }
 
+.dialog-option {
+  display: grid;
+  gap: var(--spacing-1);
+  color: var(--colors-text);
+}
+
+.dialog-option-detail {
+  margin-left: calc(16px + var(--spacing-2));
+  color: var(--colors-text-muted);
+}
+
 .dialog-names {
   list-style: none;
   margin: 0;
