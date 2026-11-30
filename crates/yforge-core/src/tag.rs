@@ -134,6 +134,33 @@ fn remote_failure_reason(error: &CoreError) -> String {
         )
 }
 
+fn tag_at_push_destinations(
+    root: &Path,
+    remote: &str,
+    name: &str,
+    cancel: &CancelToken,
+    on_progress: &mut dyn FnMut(Progress),
+) -> Result<bool, CoreError> {
+    let full = format!("refs/tags/{name}");
+    let destinations = git::run(root, &["remote", "get-url", "--push", "--all", remote])?;
+    for destination in destinations
+        .lines()
+        .map(str::trim)
+        .filter(|url| !url.is_empty())
+    {
+        let listing = ["ls-remote", "--exit-code", "--tags", destination, &full];
+        let routed = cancel.toward(Some(destination));
+        match run_routed(root, &listing, remote, &routed, on_progress) {
+            Ok(()) => return Ok(true),
+            Err(CoreError::GitFailed {
+                status: Some(2), ..
+            }) => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(false)
+}
+
 pub fn delete_tag_everywhere(
     path: &Path,
     name: &str,
@@ -151,21 +178,10 @@ pub fn delete_tag_everywhere(
     if !has_remote {
         return Ok(TagDeletion::NoRemote { remote });
     }
-    let full = format!("refs/tags/{name}");
-    let outcome = match git::run(&root, &["remote", "get-url", "--push", &remote]) {
+    let outcome = match tag_at_push_destinations(&root, &remote, name, cancel, on_progress) {
+        Ok(false) => return Ok(TagDeletion::AbsentOnRemote { remote }),
+        Ok(true) => delete_remote_tag(path, &remote, name, cancel, on_progress),
         Err(error) => Err(error),
-        Ok(output) => {
-            let destination = output.trim();
-            let listing = ["ls-remote", "--exit-code", "--tags", destination, &full];
-            let routed = cancel.toward(Some(destination));
-            match run_routed(&root, &listing, &remote, &routed, on_progress) {
-                Err(CoreError::GitFailed {
-                    status: Some(2), ..
-                }) => return Ok(TagDeletion::AbsentOnRemote { remote }),
-                Err(error) => Err(error),
-                Ok(()) => delete_remote_tag(path, &remote, name, cancel, on_progress),
-            }
-        }
     };
     Ok(match outcome {
         Ok(()) => TagDeletion::Deleted { remote },
