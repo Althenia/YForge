@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.3.17] - 2026-11-30
+
+### Added
++ The commit inspector header shows the selected commit's abbreviated SHA; its tooltip and accessible name carry the full 40-character SHA.
++ The commit context menu offers Copy commit SHA, which copies the full 40-character SHA even when the row shows an abbreviated one.
++ Remove worktree offers an unchecked "Also delete the branch". The branch is deleted only after the removal succeeds, and only when Git considers it fully merged; an unmerged branch stays and the notice says why. The option is disabled with its reason for a detached HEAD, the main worktree's branch, the branch checked out here, and a branch checked out in another worktree. A failed removal leaves the branch untouched.
++ Delete tag offers "Also delete the tag from origin", on by default, and deletes the exact `refs/tags/<name>` ref after the local tag. The notice states whether the tag was deleted on both, deleted locally because origin is missing or has no copy, or deleted locally while origin rejected the deletion. The check for a missing remote copy looks at every push destination the deletion uses, including each `remote.origin.pushurl`.
+
+---
+
 ## [0.3.16] - 2026-11-26
 
 ### Added
