@@ -4,7 +4,8 @@ use std::path::{Path, PathBuf};
 
 use common::Fixture;
 use yforge_core::{
-    create_tag, delete_remote_tag, delete_tag, push_tag, CancelToken, ErrorKind, Progress,
+    create_tag, delete_remote_tag, delete_tag, delete_tag_everywhere, push_tag, CancelToken,
+    ErrorKind, Progress, TagDeletion,
 };
 
 fn none() -> impl FnMut(Progress) {
@@ -136,4 +137,199 @@ fn deleting_a_remote_tag_leaves_the_local_copy() {
 
     assert!(!remote_has(&repo, &remote, "v1"));
     assert_eq!(repo.git(&["tag", "--list"]), "v1");
+}
+
+fn pushed_tag(repo: &Fixture, name: &str) {
+    create_tag(&repo.path, name, None, None).unwrap();
+    push_tag(&repo.path, "origin", name, &CancelToken::new(), &mut none()).unwrap();
+}
+
+fn everywhere(
+    repo: &Fixture,
+    remote: &str,
+    name: &str,
+) -> Result<TagDeletion, yforge_core::CoreError> {
+    delete_tag_everywhere(&repo.path, name, remote, &CancelToken::new(), &mut none())
+}
+
+fn refuse_remote_deletions(remote: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let hook = remote.join("hooks").join("pre-receive");
+    std::fs::write(
+        &hook,
+        "#!/bin/sh\necho 'tags are protected here' >&2\nexit 1\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[test]
+fn deleting_everywhere_removes_the_local_tag_and_the_copy_on_origin() {
+    let (repo, remote, _) = with_remote();
+    pushed_tag(&repo, "v1");
+
+    let outcome = everywhere(&repo, "origin", "v1").unwrap();
+
+    assert_eq!(
+        outcome,
+        TagDeletion::Deleted {
+            remote: "origin".into()
+        }
+    );
+    assert_eq!(repo.git(&["tag", "--list"]), "");
+    assert!(!remote_has(&repo, &remote, "v1"));
+}
+
+#[test]
+fn deleting_everywhere_removes_only_the_tag_ref_never_a_branch_of_the_same_name() {
+    let (repo, remote, _) = with_remote();
+    repo.git(&["branch", "v1"]);
+    repo.git(&["push", "-q", "origin", "refs/heads/v1:refs/heads/v1"]);
+    pushed_tag(&repo, "v1");
+
+    let outcome = everywhere(&repo, "origin", "v1").unwrap();
+
+    assert_eq!(
+        outcome,
+        TagDeletion::Deleted {
+            remote: "origin".into()
+        }
+    );
+    assert!(!remote_has(&repo, &remote, "v1"));
+    assert_eq!(repo.run_in(&remote, &["branch", "--list", "v1"]), "v1");
+    assert_eq!(repo.git(&["branch", "--list", "v1"]), "v1");
+}
+
+#[test]
+fn deleting_everywhere_reports_a_missing_origin_after_deleting_the_local_tag() {
+    let repo = Fixture::init();
+    repo.identity();
+    repo.commit("a.txt", "one\n", "First");
+    repo.add_bare_remote("backup.git");
+    repo.git(&["remote", "rename", "origin", "backup"]);
+    create_tag(&repo.path, "v1", None, None).unwrap();
+
+    let outcome = everywhere(&repo, "origin", "v1").unwrap();
+
+    assert_eq!(
+        outcome,
+        TagDeletion::NoRemote {
+            remote: "origin".into()
+        }
+    );
+    assert_eq!(repo.git(&["tag", "--list"]), "");
+}
+
+#[test]
+fn deleting_everywhere_reports_a_tag_that_origin_never_had() {
+    let (repo, remote, _) = with_remote();
+    create_tag(&repo.path, "v1", None, None).unwrap();
+
+    let outcome = everywhere(&repo, "origin", "v1").unwrap();
+
+    assert_eq!(
+        outcome,
+        TagDeletion::AbsentOnRemote {
+            remote: "origin".into()
+        }
+    );
+    assert_eq!(repo.git(&["tag", "--list"]), "");
+    assert!(!remote_has(&repo, &remote, "v1"));
+}
+
+#[test]
+fn deleting_everywhere_reports_partial_success_when_origin_rejects_the_deletion() {
+    let (repo, remote, _) = with_remote();
+    pushed_tag(&repo, "v1");
+    refuse_remote_deletions(&remote);
+
+    let outcome = everywhere(&repo, "origin", "v1").unwrap();
+
+    let TagDeletion::RemoteFailed {
+        remote: name,
+        reason,
+    } = outcome
+    else {
+        panic!("expected a partial outcome, got {outcome:?}");
+    };
+    assert_eq!(name, "origin");
+    assert!(reason.contains("rejected"), "{reason}");
+    assert_eq!(repo.git(&["tag", "--list"]), "");
+    assert!(remote_has(&repo, &remote, "v1"));
+}
+
+#[test]
+fn deleting_everywhere_refuses_an_unknown_tag_before_touching_origin() {
+    let (repo, remote, _) = with_remote();
+    repo.run_in(&remote, &["tag", "ghost", "main"]);
+
+    let error = everywhere(&repo, "origin", "ghost").unwrap_err();
+
+    assert_eq!(error.kind(), ErrorKind::InvalidRequest);
+    assert!(remote_has(&repo, &remote, "ghost"));
+}
+
+fn with_separate_push_destination() -> (Fixture, PathBuf, PathBuf) {
+    let (repo, fetch_side, _) = with_remote();
+    let push_side = repo.sibling("push.git");
+    repo.run_in(
+        repo.path.parent().unwrap(),
+        &[
+            "init",
+            "-q",
+            "--bare",
+            "-b",
+            "main",
+            push_side.to_str().unwrap(),
+        ],
+    );
+    repo.git(&[
+        "config",
+        "remote.origin.pushurl",
+        push_side.to_str().unwrap(),
+    ]);
+    (repo, fetch_side, push_side)
+}
+
+#[test]
+fn deleting_everywhere_looks_for_the_tag_where_the_deletion_is_pushed() {
+    let (repo, fetch_side, push_side) = with_separate_push_destination();
+    pushed_tag(&repo, "v1");
+    assert!(remote_has(&repo, &push_side, "v1"));
+    assert!(!remote_has(&repo, &fetch_side, "v1"));
+
+    let outcome = everywhere(&repo, "origin", "v1").unwrap();
+
+    assert_eq!(
+        outcome,
+        TagDeletion::Deleted {
+            remote: "origin".into()
+        }
+    );
+    assert!(!remote_has(&repo, &push_side, "v1"));
+    assert_eq!(repo.git(&["tag", "--list"]), "");
+}
+
+#[test]
+fn deleting_everywhere_reports_absence_at_the_push_destination_not_the_fetch_url() {
+    let (repo, fetch_side, push_side) = with_separate_push_destination();
+    create_tag(&repo.path, "v1", None, None).unwrap();
+    repo.git(&[
+        "push",
+        "-q",
+        fetch_side.to_str().unwrap(),
+        "refs/tags/v1:refs/tags/v1",
+    ]);
+
+    let outcome = everywhere(&repo, "origin", "v1").unwrap();
+
+    assert_eq!(
+        outcome,
+        TagDeletion::AbsentOnRemote {
+            remote: "origin".into()
+        }
+    );
+    assert!(!remote_has(&repo, &push_side, "v1"));
+    assert!(remote_has(&repo, &fetch_side, "v1"));
+    assert_eq!(repo.git(&["tag", "--list"]), "");
 }

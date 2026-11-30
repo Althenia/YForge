@@ -341,8 +341,14 @@ describe("reset confirmation", () => {
 });
 
 describe("tag delete confirmations", () => {
+  it("offers the origin copy as an option that is on by default, and off with the reason when there is no origin", () => {
+    expect(deleteTagCopy("v1", "origin").option).toMatchObject({ label: "Also delete v1 from origin", checked: true });
+    expect(deleteTagCopy("v1", "origin").option?.disabledReason).toBeUndefined();
+    expect(deleteTagCopy("v1", undefined).option).toMatchObject({ checked: false, disabledReason: "This repository has no origin remote" });
+  });
+
   it("separates the local delete from the remote delete and names the remote", () => {
-    expect(deleteTagCopy("v1").consequences[0]).toMatch(/remote stays there/);
+    expect(deleteTagCopy("v1", "origin").option?.detail.off).toMatch(/stays until you delete it there/);
     const remote = deleteRemoteTagCopy("v1", "origin");
     expect(remote.title).toBe("Delete v1 from origin?");
     expect(remote.confirmLabel).toBe("Delete from origin");

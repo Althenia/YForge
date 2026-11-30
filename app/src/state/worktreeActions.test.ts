@@ -22,7 +22,8 @@ function setup(handler: (call: Call) => unknown, worktrees: WorktreeStatus[] = [
     calls.push(call);
     if (cmd === "worktree_list") return worktrees;
     if (cmd === "repo_open") return { root: "/r" };
-    return handler(call);
+    const result = handler(call);
+    return cmd === "worktree_remove" && result == null ? { kind: "removed" } : result;
   });
   const opened: string[] = [];
   const closed: string[] = [];
@@ -92,9 +93,9 @@ describe("worktree actions", () => {
       await actions.remove("/w/repo-feature");
       expect(actions.confirm()?.copy.title).toBe("Remove the worktree at /w/repo-feature?");
       expect(calls.some((call) => call.cmd === "worktree_remove")).toBe(false);
-      await actions.confirm()?.run();
+      await actions.confirm()?.run(false);
 
-      expect(calls.find((call) => call.cmd === "worktree_remove")?.args).toEqual({ path: "/r", worktree: "/w/repo-feature", force: false });
+      expect(calls.find((call) => call.cmd === "worktree_remove")?.args).toEqual({ path: "/r", worktree: "/w/repo-feature", force: false, deleteBranch: false });
       expect(closed).toEqual(["/w/repo-feature"]);
       expect(calls.some((call) => call.cmd === "repo_open")).toBe(true);
     });
@@ -105,8 +106,8 @@ describe("worktree actions", () => {
       await actions.remove("/w/repo-fix");
 
       expect(actions.confirm()?.copy).toMatchObject({ title: "Remove the worktree at /w/repo-fix and discard its changes?", confirmLabel: "Remove and discard changes" });
-      await actions.confirm()?.run();
-      expect(calls.find((call) => call.cmd === "worktree_remove")?.args).toEqual({ path: "/r", worktree: "/w/repo-fix", force: true });
+      await actions.confirm()?.run(false);
+      expect(calls.find((call) => call.cmd === "worktree_remove")?.args).toEqual({ path: "/r", worktree: "/w/repo-fix", force: true, deleteBranch: false });
       expect(closed).toEqual(["/w/repo-fix"]);
     });
 
@@ -117,10 +118,10 @@ describe("worktree actions", () => {
       });
       await actions.remove("/w/repo-feature");
 
-      await actions.confirm()?.run();
+      await actions.confirm()?.run(false);
 
       expect(actions.confirm()?.copy.confirmLabel).toBe("Remove and discard changes");
-      await actions.confirm()?.run();
+      await actions.confirm()?.run(false);
       expect(calls.filter((call) => call.cmd === "worktree_remove").map((call) => call.args.force)).toEqual([false, true]);
     });
 
@@ -142,6 +143,85 @@ describe("worktree actions", () => {
     });
   });
 
+  describe("remove with branch cleanup", () => {
+    const branchOf = (calls: Call[]) => calls.find((call) => call.cmd === "worktree_remove")?.args;
+
+    it("offers the branch as an unchecked option and removes only the worktree when it stays unchecked", async () => {
+      const { actions, calls, notices } = setup(() => null);
+
+      await actions.remove("/w/repo-feature");
+
+      expect(actions.confirm()?.copy.option).toMatchObject({ label: "Also delete the branch feature/x", checked: false });
+      expect(actions.confirm()?.copy.option?.disabledReason).toBeUndefined();
+      await actions.confirm()?.run(false);
+      expect(branchOf(calls)).toEqual({ path: "/r", worktree: "/w/repo-feature", force: false, deleteBranch: false });
+      expect(notices).toEqual([]);
+    });
+
+    it("asks the core to delete the branch after the removal and reports the deletion", async () => {
+      const { actions, calls, notices, closed } = setup((call) => (call.cmd === "worktree_remove" ? { kind: "branch_deleted", branch: "feature/x" } : null));
+
+      await actions.remove("/w/repo-feature");
+      await actions.confirm()?.run(true);
+
+      expect(branchOf(calls)).toEqual({ path: "/r", worktree: "/w/repo-feature", force: false, deleteBranch: true });
+      expect(closed).toEqual(["/w/repo-feature"]);
+      expect(notices).toEqual(["Removed the worktree and deleted the branch feature/x"]);
+    });
+
+    it("keeps an unmerged branch, says why, and still closes the removed worktree", async () => {
+      const { actions, notices, closed } = setup((call) => (call.cmd === "worktree_remove" ? { kind: "branch_kept", branch: "feature/x", reason: "it is not fully merged" } : null));
+
+      await actions.remove("/w/repo-feature");
+      await actions.confirm()?.run(true);
+
+      expect(closed).toEqual(["/w/repo-feature"]);
+      expect(notices).toEqual(["Removed the worktree. The branch feature/x was kept: it is not fully merged"]);
+    });
+
+    it("leaves the branch alone and says so when the removal fails", async () => {
+      const { actions, closed, session, notices } = setup((call) => {
+        if (call.cmd === "worktree_remove") throw rejection("git_failed", "could not remove /w/repo-feature");
+        return null;
+      });
+
+      await actions.remove("/w/repo-feature");
+      await actions.confirm()?.run(true);
+
+      expect(closed).toEqual([]);
+      expect(notices).toEqual([]);
+      expect(session.notice()).toBe("Worktree remove failed: could not remove repo-feature. The branch feature/x was not touched.");
+    });
+
+    it("carries the choice into the forced confirmation of a dirty worktree", async () => {
+      const { actions, calls } = setup((call) => {
+        if (call.cmd === "worktree_remove" && call.args.force === false) throw rejection("worktree_dirty", "/w/repo-feature has changes");
+        return null;
+      });
+      await actions.remove("/w/repo-feature");
+
+      await actions.confirm()?.run(true);
+
+      expect(actions.confirm()?.copy.option).toMatchObject({ checked: true });
+      await actions.confirm()?.run(true);
+      expect(calls.filter((call) => call.cmd === "worktree_remove").map((call) => [call.args.force, call.args.deleteBranch])).toEqual([[false, true], [true, true]]);
+    });
+
+    it("disables the option with the reason for a detached HEAD, the main branch, and a branch checked out elsewhere", async () => {
+      const detached = lane({ path: "/w/repo-detached", branch: null, current: false });
+      const onMain = lane({ path: "/w/repo-on-main", branch: "main", current: false });
+      const shared = lane({ path: "/w/repo-shared", branch: "feature/x", current: false });
+      const { actions } = setup(() => null, [main, feature, detached, onMain, shared]);
+
+      await actions.remove("/w/repo-detached");
+      expect(actions.confirm()?.copy.option).toMatchObject({ checked: false, disabledReason: "repo-detached has a detached HEAD, so there is no branch to delete" });
+      await actions.remove("/w/repo-on-main");
+      expect(actions.confirm()?.copy.option?.disabledReason).toBe("main is the branch of the main worktree");
+      await actions.remove("/w/repo-shared");
+      expect(actions.confirm()?.copy.option?.disabledReason).toBe("feature/x is also checked out in /w/repo-feature");
+    });
+  });
+
   describe("remove several", () => {
     const spare = lane({ path: "/w/repo-spare", branch: "spare", current: false });
 
@@ -152,10 +232,10 @@ describe("worktree actions", () => {
 
       expect(actions.confirm()?.copy).toMatchObject({ title: "Remove 2 worktrees and discard changes?", names: ["/w/repo-feature", "/w/repo-fix"], confirmLabel: "Remove and discard changes", warning: true });
       expect(calls.some((call) => call.cmd === "worktree_remove")).toBe(false);
-      await actions.confirm()?.run();
+      await actions.confirm()?.run(false);
       expect(calls.filter((call) => call.cmd === "worktree_remove").map((call) => call.args)).toEqual([
-        { path: "/r", worktree: "/w/repo-feature", force: false },
-        { path: "/r", worktree: "/w/repo-fix", force: true },
+        { path: "/r", worktree: "/w/repo-feature", force: false, deleteBranch: false },
+        { path: "/r", worktree: "/w/repo-fix", force: true, deleteBranch: false },
       ]);
       expect(closed).toEqual(["/w/repo-feature", "/w/repo-fix"]);
       expect(calls.some((call) => call.cmd === "repo_open")).toBe(true);
@@ -186,7 +266,7 @@ describe("worktree actions", () => {
       }, [main, feature, spare]);
 
       await actions.removeMany(["/w/repo-feature", "/w/repo-spare"]);
-      await actions.confirm()?.run();
+      await actions.confirm()?.run(false);
 
       expect(calls.filter((call) => call.cmd === "worktree_remove")).toHaveLength(1);
       expect(closed).toEqual([]);

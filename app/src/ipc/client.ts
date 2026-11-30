@@ -88,6 +88,8 @@ import type { HookOperation } from "./bindings/HookOperation";
 import type { OptionalHook } from "./bindings/OptionalHook";
 import type { WorktreeStatus } from "./bindings/WorktreeStatus";
 import type { WorktreeIntegration } from "./bindings/WorktreeIntegration";
+import type { WorktreeRemoval } from "./bindings/WorktreeRemoval";
+import type { TagDeletion } from "./bindings/TagDeletion";
 import type { SnapshotInfo } from "./bindings/SnapshotInfo";
 import type { SnapshotChange } from "./bindings/SnapshotChange";
 import type { ReflogEntry } from "./bindings/ReflogEntry";
@@ -304,7 +306,8 @@ export const client = {
   worktreeSuggestPath: (path: string, branch: string) => call<string>("worktree_suggest_path", { path, branch }),
   worktreeCreate: (path: string, branch: string, create: boolean, start: string | null, destination: string) =>
     call<string>("worktree_create", { path, branch, create, start, destination }),
-  worktreeRemove: (path: string, worktree: string, force: boolean) => call<null>("worktree_remove", { path, worktree, force }),
+  worktreeRemove: (path: string, worktree: string, force: boolean, deleteBranch: boolean) =>
+    call<WorktreeRemoval>("worktree_remove", { path, worktree, force, deleteBranch }),
   worktreeIntegrate: (path: string, worktree: string, target: string, cleanup: boolean) =>
     call<WorktreeIntegration>("worktree_integrate", { path, worktree, target, cleanup }),
   reflogRefs: (path: string) => call<string[]>("reflog_refs", { path }),
@@ -342,6 +345,8 @@ export const client = {
   deleteTag: (path: string, name: string) => call<null>("delete_tag", { path, name }),
   deleteTags: (path: string, names: readonly string[]) => call<BatchOutcome>("delete_tags", { path, names }),
   pushTag: (path: string, id: string, remote: string, name: string) => call<null>("push_tag", { path, id, remote, name }),
+  deleteTagEverywhere: (path: string, id: string, remote: string, name: string) =>
+    call<TagDeletion>("delete_tag_everywhere", { path, id, remote, name }),
   deleteRemoteTag: (path: string, id: string, remote: string, name: string) =>
     call<null>("delete_remote_tag", { path, id, remote, name }),
   conflictFile: (path: string, file: string) => call<ConflictFile>("conflict_file", { path, file }),

@@ -18,7 +18,10 @@ export type ConfirmCopy = {
   lead?: string;
   namesHeading?: string;
   also?: { heading: string; names: string[]; total?: number };
+  option?: ConfirmOption;
 };
+
+export type ConfirmOption = { label: string; checked: boolean; disabledReason?: string; detail: { on: string; off: string } };
 
 const formatCount = (count: number) => count.toLocaleString("en-US");
 
@@ -301,12 +304,21 @@ export function resetCopy(mode: ResetMode, current: string, target: string, leav
   return copy;
 }
 
-export function deleteTagCopy(name: string): ConfirmCopy {
+export function deleteTagCopy(name: string, remote: string | undefined): ConfirmCopy {
   return {
     title: `Delete tag ${name}?`,
-    consequences: ["The tag is removed from this repository. No commit changes. A copy on a remote stays there until you delete it from the remote too."],
+    consequences: ["The tag is removed from this repository. No commit changes."],
     names: [],
     confirmLabel: "Delete tag",
+    option: {
+      label: `Also delete ${name} from origin`,
+      checked: remote !== undefined,
+      ...(remote === undefined ? { disabledReason: "This repository has no origin remote" } : {}),
+      detail: {
+        on: `origin loses ${name} for everyone who fetches from it. A branch named ${name} is not touched.`,
+        off: "The copy on origin stays until you delete it there too.",
+      },
+    },
   };
 }
 

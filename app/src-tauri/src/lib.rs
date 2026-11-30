@@ -39,8 +39,8 @@ use yforge_core::{
     RepoChanged, RepoRemoved, RepoSettings, RepoSnapshot, RepoUiPrefs, RepoWatcher, Repositories,
     Rescan, ResetMode, RevisionRange, ScannedFolder, SearchResult, Secrets, SnapshotChange,
     SnapshotInfo, SqlitePassphrases, SshKey, StashDetails, StashDraft, StashRestore, StashTarget,
-    Submodule, SwitchStash, TabSession, UrlIdentity, UsageRecord, WorktreeIntegration,
-    WorktreeStatus,
+    Submodule, SwitchStash, TabSession, TagDeletion, UrlIdentity, UsageRecord, WorktreeIntegration,
+    WorktreeRemoval, WorktreeStatus,
 };
 use yforge_core::{
     BranchComparison, MergePrediction, MergePredictor, PullChecks, PullRequestDisclosure,
@@ -2437,6 +2437,42 @@ async fn delete_remote_tag<R: Runtime>(
 }
 
 #[tauri::command]
+async fn delete_tag_everywhere<R: Runtime>(
+    app: AppHandle<R>,
+    log: State<'_, ActivityLog>,
+    operations: State<'_, Operations>,
+    path: String,
+    id: String,
+    remote: String,
+    name: String,
+) -> Result<TagDeletion, ErrorPayload> {
+    log::debug!("delete_tag_everywhere path={path} id={id} remote={remote} name={name}");
+    let meta = track(&path, OperationKind::DeleteTag, false, true);
+    let label = name.clone();
+    let result = network(&app, &log, &operations)
+        .run(
+            meta,
+            id,
+            true,
+            move |outcome: &TagDeletion| labels::tag_deleted(&label, outcome),
+            move |cancel, progress| {
+                yforge_core::delete_tag_everywhere(
+                    Path::new(&path),
+                    &name,
+                    &remote,
+                    cancel,
+                    progress,
+                )
+            },
+        )
+        .await;
+    log_outcome("delete_tag_everywhere", &result, |outcome| {
+        format!("{outcome:?}")
+    });
+    result
+}
+
+#[tauri::command]
 async fn conflict_file(path: String, file: String) -> Result<ConflictFile, ErrorPayload> {
     log::debug!("conflict_file path={path} file={file}");
     let result = blocking(move || yforge_core::conflict_file(Path::new(&path), &file)).await;
@@ -4434,18 +4470,23 @@ async fn worktree_remove<R: Runtime>(
     path: String,
     worktree: String,
     force: bool,
-) -> Result<(), ErrorPayload> {
-    log::debug!("worktree_remove path={path} worktree={worktree} force={force}");
+    delete_branch: bool,
+) -> Result<WorktreeRemoval, ErrorPayload> {
+    log::debug!(
+        "worktree_remove path={path} worktree={worktree} force={force} delete_branch={delete_branch}"
+    );
     let target = path.clone();
-    let label = labels::worktree_removed(&worktree);
+    let folder = worktree.clone();
     let result = recorder(&app, &log)
         .recorded(
             track(&path, OperationKind::RemoveWorktree, true, true),
-            move |()| label,
-            move || yforge_core::remove_worktree(Path::new(&target), &worktree, force),
+            move |outcome: &WorktreeRemoval| labels::worktree_removed(&folder, outcome),
+            move || {
+                yforge_core::remove_worktree(Path::new(&target), &worktree, force, delete_branch)
+            },
         )
         .await;
-    log_outcome("worktree_remove", &result, |()| String::new());
+    log_outcome("worktree_remove", &result, |outcome| format!("{outcome:?}"));
     result
 }
 
@@ -6211,6 +6252,7 @@ fn register_parts<R: Runtime>(
             delete_tags,
             push_tag,
             delete_remote_tag,
+            delete_tag_everywhere,
             conflict_file,
             conflict_resolve,
             conflict_take_side,

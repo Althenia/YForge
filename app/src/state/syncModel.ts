@@ -2,6 +2,7 @@ import { relativeAge } from "../format";
 import type { PullMode } from "../ipc/bindings/PullMode";
 import type { PullOutcome } from "../ipc/bindings/PullOutcome";
 import type { RepoSnapshot } from "../ipc/bindings/RepoSnapshot";
+import type { TagDeletion } from "../ipc/bindings/TagDeletion";
 import type { MenuEntry } from "./refMenu";
 import { SHORTCUTS } from "./shortcuts";
 
@@ -10,6 +11,14 @@ export const FRESH_SECONDS = 15 * 60;
 export type NextStep = "pull" | "push";
 
 export type OperationResult = { outcome: string; next: NextStep | undefined };
+
+export function tagDeletionMessage(name: string, deletion: TagDeletion): string {
+  const { remote } = deletion;
+  if (deletion.kind === "deleted") return `Deleted tag ${name} and its copy on ${remote}`;
+  if (deletion.kind === "no_remote") return `Deleted tag ${name} locally. There is no ${remote} remote, so nothing was deleted there.`;
+  if (deletion.kind === "absent_on_remote") return `Deleted tag ${name} locally. ${remote} has no tag ${name}, so nothing was deleted there.`;
+  return `Deleted tag ${name} locally, but ${remote} kept its copy: ${deletion.reason}`;
+}
 
 export type SyncState =
   | { kind: "idle" }

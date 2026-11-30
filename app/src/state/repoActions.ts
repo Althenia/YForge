@@ -18,6 +18,7 @@ import type { PullMode } from "../ipc/bindings/PullMode";
 import type { PullOutcome } from "../ipc/bindings/PullOutcome";
 import type { PullStash } from "../ipc/bindings/PullStash";
 import type { PushTarget } from "../ipc/bindings/PushTarget";
+import type { TagDeletion } from "../ipc/bindings/TagDeletion";
 import type { StashEntry } from "../ipc/bindings/StashEntry";
 import type { StashRestore } from "../ipc/bindings/StashRestore";
 import type { IconName } from "../iconNames";
@@ -71,7 +72,7 @@ import { announceOperation } from "./operationLabels";
 import { createFileOps } from "./fileOps";
 import { failureNotice } from "./errorNotice";
 import type { FileViewTarget } from "./fileView";
-import { authFailure, authFix, fetchedCommits, fetchMenu, fetchResult, isDiverged, nextStepOf, pullMenu, pullResult, pushResult, refsKey, type AuthFix, type OperationResult, type SyncState } from "./syncModel";
+import { authFailure, authFix, fetchedCommits, fetchMenu, fetchResult, isDiverged, nextStepOf, pullMenu, pullResult, pushResult, refsKey, tagDeletionMessage, type AuthFix, type OperationResult, type SyncState } from "./syncModel";
 
 const PREVIEW_CONCURRENCY = 4;
 
@@ -108,9 +109,9 @@ export type HistoryRow = { root?: boolean; squashReason?: string; refs?: readonl
 
 export type StripNotice = { id: string; text: string; icon?: IconName; detail?: string; dismiss?: boolean; actions: Array<{ label: string; run: () => void | Promise<void> }> };
 
-export type DialogState = { copy: ConfirmCopy; run: () => void | Promise<void> };
+export type DialogState = { copy: ConfirmCopy; run: (option: boolean) => void | Promise<void> };
 
-type SyncName = "Fetch" | "Pull" | "Push" | "Push to" | "Publish" | "Force push" | "Push tag" | "Delete remote tag" | "Delete remote branch" | "Maintain";
+type SyncName = "Fetch" | "Pull" | "Push" | "Push to" | "Publish" | "Force push" | "Push tag" | "Delete tag" | "Delete remote tag" | "Delete remote branch" | "Maintain";
 
 const progressive: Record<SyncName, string> = {
   Fetch: "Fetching",
@@ -120,6 +121,7 @@ const progressive: Record<SyncName, string> = {
   Publish: "Publishing",
   "Force push": "Force pushing",
   "Push tag": "Pushing tag",
+  "Delete tag": "Deleting tag",
   "Delete remote tag": "Deleting remote tag",
   "Delete remote branch": "Deleting remote branch",
   Maintain: "Running maintenance",
@@ -247,7 +249,7 @@ export function createRepoActions(session: RepoSession, deps: RepoActionDeps) {
     return head.kind === "branch" ? head.name : undefined;
   };
   const fail = (failure: unknown) => session.report(failure);
-  const confirm = (copy: ConfirmCopy, run: () => void | Promise<void>) => setDialog({ copy, run });
+  const confirm = (copy: ConfirmCopy, run: (option: boolean) => void | Promise<void>) => setDialog({ copy, run });
   const busy = () => sync().kind === "running";
   const addNotice = (notice: StripNotice) => setNotices((list) => [...list.filter((entry) => entry.id !== notice.id), notice]);
   let pendingPullStash: string | undefined;
@@ -751,16 +753,18 @@ export function createRepoActions(session: RepoSession, deps: RepoActionDeps) {
 
   const copyRefName = (target: RefTarget) => copyText(target.name, target.kind === "tag" ? "Copy tag name" : "Copy branch name");
 
-  async function copyCommitSha(target: RefTarget): Promise<void> {
+  async function copyResolvedSha(startPoint: string): Promise<void> {
     let sha: string;
     try {
-      sha = await client.resolveStartPoint(path, target.startPoint);
+      sha = await client.resolveStartPoint(path, startPoint);
     } catch (failure) {
       session.report(failure, "Copy commit SHA");
       return;
     }
     await copyText(sha, "Copy commit SHA");
   }
+
+  const copyCommitSha = (target: RefTarget) => copyResolvedSha(target.startPoint);
   const currentLabel = () => currentBranch() ?? "HEAD";
 
   async function integrate(verb: string, step: () => Promise<OperationOutcome>): Promise<void> {
@@ -955,6 +959,7 @@ export function createRepoActions(session: RepoSession, deps: RepoActionDeps) {
     else if (id === "edit_history") void openRebaseEditor(sha);
     else if (id === "squash") setHistory({ kind: "squash", shas: selection });
     else if (id === "recompose") void openRecomposeFrom(sha);
+    else if (id === "copy_sha") void copyResolvedSha(sha);
   }
 
   function openCommitMenu(sha: string, merge: boolean, anchor: Anchor, selection: readonly string[] = [sha], row: HistoryRow = {}): void {
@@ -993,7 +998,21 @@ export function createRepoActions(session: RepoSession, deps: RepoActionDeps) {
 
   const openRenameBranch = (name: string, anchor: Anchor) => setPopover({ kind: "rename_branch", anchor, name });
 
-  const deleteLocalTag = (name: string) => confirm(deleteTagCopy(name), () => void session.mutate(() => client.deleteTag(path, name)));
+  const hasOrigin = () => snapshot().remotes.includes("origin");
+
+  function deleteTagWithOrigin(name: string): Promise<unknown> {
+    const outcome = (deletion: TagDeletion): OperationResult | undefined => {
+      if (deletion.kind === "deleted") return { outcome: tagDeletionMessage(name, deletion), next: undefined };
+      session.inform(tagDeletionMessage(name, deletion));
+      return undefined;
+    };
+    return runSync("Delete tag", (id) => client.deleteTagEverywhere(path, id, "origin", name), undefined, outcome);
+  }
+
+  const deleteLocalTag = (name: string) =>
+    confirm(deleteTagCopy(name, hasOrigin() ? "origin" : undefined), async (withOrigin) => {
+      await (withOrigin ? deleteTagWithOrigin(name) : session.mutate(() => client.deleteTag(path, name)));
+    });
 
   const deleteTags = (names: readonly string[]) => confirm(deleteTagsCopy(names), () => runBatch(names.length, "Delete tags", () => client.deleteTags(path, names)));
 

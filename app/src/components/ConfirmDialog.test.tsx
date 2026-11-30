@@ -13,10 +13,10 @@ afterEach(() => {
 
 const names = (count: number) => Array.from({ length: count }, (_, index) => `abc000${index} Commit ${index}`);
 
-function mount(copy: ConfirmCopy) {
+function mount(copy: ConfirmCopy, onConfirm: (option: boolean) => void = () => undefined) {
   const host = document.createElement("div");
   document.body.append(host);
-  dispose = render(() => <ConfirmDialog copy={copy} onConfirm={() => undefined} onCancel={() => undefined} />, host);
+  dispose = render(() => <ConfirmDialog copy={copy} onConfirm={onConfirm} onCancel={() => undefined} />, host);
   return host;
 }
 
@@ -40,5 +40,40 @@ describe("ConfirmDialog name list", () => {
     const host = mount({ ...base, names: ["x"], also: { heading: "Left without a name", names: names(20), total: 1500 } });
 
     expect(host.querySelector(".dialog-names li:not(.ref)")?.textContent).toBe("and 1,492 more");
+  });
+});
+
+describe("ConfirmDialog option", () => {
+  const option = { label: "Also delete tag v1 from origin", checked: true, detail: { on: "origin loses v1.", off: "origin keeps v1." } };
+  const checkbox = (host: HTMLElement) => host.querySelector<HTMLInputElement>(".dialog input[type=checkbox]");
+  const confirmButton = (host: HTMLElement) => host.querySelector<HTMLButtonElement>(".foot .btn:last-child");
+
+  it("shows no checkbox when the copy has no option", () => {
+    expect(checkbox(mount(base))).toBeNull();
+  });
+
+  it("starts as the copy says, names the consequence of the current state, and hands the choice to the confirmation", () => {
+    const chosen: boolean[] = [];
+    const host = mount({ ...base, option }, (value) => chosen.push(value));
+
+    expect(checkbox(host)?.checked).toBe(true);
+    expect(host.querySelector("label.check")?.textContent).toContain("Also delete tag v1 from origin");
+    expect(host.querySelector(".dialog-option-detail")?.textContent).toBe("origin loses v1.");
+
+    checkbox(host)?.click();
+    expect(host.querySelector(".dialog-option-detail")?.textContent).toBe("origin keeps v1.");
+    confirmButton(host)?.click();
+    expect(chosen).toEqual([false]);
+  });
+
+  it("shows the reason instead of the consequence and confirms false when the option is unavailable", () => {
+    const chosen: boolean[] = [];
+    const host = mount({ ...base, option: { ...option, checked: false, disabledReason: "This repository has no origin remote" } }, (value) => chosen.push(value));
+
+    expect(checkbox(host)?.disabled).toBe(true);
+    expect(checkbox(host)?.checked).toBe(false);
+    expect(host.querySelector(".dialog-option-detail")?.textContent).toBe("This repository has no origin remote");
+    confirmButton(host)?.click();
+    expect(chosen).toEqual([false]);
   });
 });

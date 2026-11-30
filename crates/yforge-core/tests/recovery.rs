@@ -726,7 +726,7 @@ fn a_forced_worktree_removal_takes_a_snapshot_of_that_worktree() {
     yforge_core::create_worktree(&repo.path, "side", true, None, &path).unwrap();
     fs::write(path.join("a.txt"), "worktree edit\n").unwrap();
     fs::write(path.join("loose.txt"), "worktree file\n").unwrap();
-    remove_worktree(&repo.path, path.to_str().unwrap(), true).unwrap();
+    remove_worktree(&repo.path, path.to_str().unwrap(), true, false).unwrap();
     let reference = only_snapshot(&repo, "remove_worktree");
     assert_eq!(
         repo.git(&["show", &format!("{reference}:a.txt")]),
@@ -745,7 +745,7 @@ fn removing_a_clean_worktree_without_force_takes_no_snapshot() {
     let repo = repo();
     let path = repo.sibling("repo-side");
     yforge_core::create_worktree(&repo.path, "side", true, None, &path).unwrap();
-    remove_worktree(&repo.path, path.to_str().unwrap(), false).unwrap();
+    remove_worktree(&repo.path, path.to_str().unwrap(), false, false).unwrap();
     assert!(actions(&repo).is_empty());
 }
 
@@ -766,7 +766,12 @@ fn a_failed_snapshot_refuses_every_destructive_action_and_changes_nothing() {
         kind(discard_files(&repo.path, &["a.txt".to_owned()])),
         kind(reset(&repo.path, &first, ResetMode::Hard)),
         kind(delete_branch(&repo.path, "spare", true)),
-        kind(remove_worktree(&repo.path, side.to_str().unwrap(), true)),
+        kind(remove_worktree(
+            &repo.path,
+            side.to_str().unwrap(),
+            true,
+            false,
+        )),
         kind(squash_commits(
             &repo.path,
             &[middle.clone(), second.clone()],

@@ -77,6 +77,7 @@ All commands are async. Argument names are camelCase on the wire; the current co
 | `delete_tag` | `path`, `name: string` | `null` |
 | `delete_tags` | `path`, `names: string[]` | `BatchOutcome` |
 | `push_tag`, `delete_remote_tag` | `path`, `id: string`, `remote: string`, `name: string` | `null` |
+| `delete_tag_everywhere` | `path`, `id: string`, `remote: string`, `name: string` | `TagDeletion` |
 | `conflict_file` | `path`, `file: string` | `ConflictFile` |
 | `conflict_resolve` | `path`, `file: string`, `content: string` | `null` |
 | `conflict_take_side` | `path`, `file: string`, `side: "current" \| "incoming"` | `null` |
@@ -146,7 +147,7 @@ All commands are async. Argument names are camelCase on the wire; the current co
 | `worktree_list` | `path` | `WorktreeStatus[] { path, head, branch, bare, locked, prunable, current, dirty }` |
 | `worktree_suggest_path` | `path`, `branch` | `string` |
 | `worktree_create` | `path`, `branch`, `create`, `start: string \| null`, `destination` (absolute) | `string`: the location |
-| `worktree_remove` | `path`, `worktree`, `force` | `null` |
+| `worktree_remove` | `path`, `worktree`, `force`, `deleteBranch: boolean` | `WorktreeRemoval` |
 | `worktree_integrate` | `path`, `worktree`, `target`, `cleanup` | `WorktreeIntegration` |
 | `reflog_refs` | `path` | `string[]`: `HEAD` (when its reflog is not empty), then `refs/heads/<name>` for each local branch that has a reflog |
 | `reflog_list` | `path`, `reference: string`, `before: number \| null`, `limit: number` | `ReflogEntry[]` |
@@ -330,6 +331,7 @@ These run against the checked-out branch and fail with `invalid_request` while a
 
 - `create_tag`: `at` is a commit id or full ref (default `HEAD`). A `message` makes an annotated tag (a blank message is `invalid_request`); `null` makes a lightweight tag. An existing or malformed name is `invalid_request`.
 - `delete_tag`: local only.
+- `delete_tag_everywhere`: deletes the local tag, then deletes the exact ref `refs/tags/<name>` on `remote`; an unknown local tag is `invalid_request` and nothing changes. The result is `deleted`, `no_remote` (`remote` is not configured), `absent_on_remote` (the remote's push destination has no such tag), or `remote_failed` with the `reason` the remote or transport gave; in every case but `deleted` the remote copy was not removed, and in all four the local tag is gone. It streams `operation-progress` under `id` and is cancelled with `operation_cancel`.
 - `delete_branches`, `delete_tags`, and `drop_stashes` run their single-item verb for each name in one call and attempt every item: items that fail are listed in `failed` with the error text and the rest still run. `drop_stashes` drops from the highest index down so every `index`/`sha` pair is still current when its turn comes. An empty list is `invalid_request`; when every item fails the first item's error is the call's error. `forced` lists the branches deleted with `force`; the others keep the unmerged check.
 - `push_tag`, `delete_remote_tag`: stream `operation-progress` under `id`, are cancelled with `operation_cancel`, and classify authentication and rejection like the sync commands. `remote` must be a remote of the repository.
 
@@ -384,7 +386,7 @@ These run against the checked-out branch and fail with `invalid_request` while a
 
 - `worktree_suggest_path` returns `<parent of the main worktree>/<repo>-<branch with / replaced by ->`.
 - `worktree_create` runs `git worktree add`: `create: true` adds `-b <branch> [start]` (start points follow `create_branch`); `false` checks out an existing local branch not held by another worktree. The destination must be absolute and absent or an empty folder.
-- `worktree_remove` is refused with `worktree_dirty` when the worktree has changes or untracked files and `force` is false, and with `invalid_request` for the main, the current, a locked, or an unknown worktree. A worktree whose directory is gone is removed with `--force`.
+- `worktree_remove` is refused with `worktree_dirty` when the worktree has changes or untracked files and `force` is false, and with `invalid_request` for the main, the current, a locked, or an unknown worktree. A worktree whose directory is gone is removed with `--force`. With `deleteBranch`, the call is refused with `invalid_request` before anything changes when the worktree has a detached HEAD or its branch is the main worktree's branch, the current branch, or checked out in another worktree. Otherwise the branch is deleted with `git branch --delete` only after the removal succeeded: the result is `removed`, `branch_deleted`, or `branch_kept` with the `reason` Git refused (for example `it is not fully merged`). A failed removal returns its error and leaves the branch alone.
 - `worktree_integrate` needs a settled (`operation_in_progress`) and clean (`worktree_dirty`) source and a target checked out in some worktree. It runs `git rebase refs/heads/<target>` in the source worktree, then `git merge --ff-only refs/heads/<branch>` in the target's worktree, then with `cleanup: true` `git worktree remove` and `git branch --delete --force`. The result is identical to running those commands in a terminal (fixture test compares the resulting graphs). Rebase conflicts return `{ kind: "conflicts", worktree }` and leave the rebase in place; success is `{ kind: "integrated", target_sha, cleaned_up }`. Create, remove, and integrate record activity with no undo.
 
 ### History editing
@@ -544,7 +546,7 @@ Every command rejects with a tagged `ErrorPayload { kind, message, output }`. `o
 - Each call runs its own git processes and returns one response. The shared state is the single repository watcher held by the shell (`repo_watch`) and the core's graph layout cache.
 - Mutating commands take git's own locks; a concurrent git process in the terminal surfaces as `git_failed` with git's message.
 - `repo_graph` and `search_commits` reuse one computed history and layout per repository root. The cache key is every ref and its target (`git for-each-ref`), the HEAD commit, the stash commits, the commit tips of the requested visibility, and whether the working tree has changes; any difference recomputes the full layout, and the working-tree summary text is always read fresh. Pages are consistent only while the key does not change between calls. The ignored test `crates/yforge-core/tests/graph_perf.rs` gates the first page at under 1 s for 10k commits and under 3 s for 100k commits (`cargo test --release -p yforge-core -- --ignored`).
-- `fetch`, `pull`, `push`, `push_force`, `push_tag`, `delete_remote_tag`, `publish`, and `clone_repo` register their `id` in a registry held by the shell (`OperationRegistry`); `operation_cancel` sets the cancel flag of the registered operation, and the id is removed when the call ends.
+- `fetch`, `pull`, `push`, `push_force`, `push_tag`, `delete_remote_tag`, `delete_tag_everywhere`, `publish`, and `clone_repo` register their `id` in a registry held by the shell (`OperationRegistry`); `operation_cancel` sets the cancel flag of the registered operation, and the id is removed when the call ends.
 - `merge_prediction` and `ai_compose_pull_request` are also cancellable through the operation registry. Incremental layout remains deferred.
 
 ## Authentication prompts

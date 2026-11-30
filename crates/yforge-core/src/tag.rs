@@ -3,10 +3,11 @@ use std::path::Path;
 use crate::branch::{self, ref_exists};
 use crate::error::CoreError;
 use crate::git::{self, CancelToken};
+use crate::model::TagDeletion;
 use crate::refs;
 use crate::repo;
 use crate::signing;
-use crate::sync::{run_network, Progress};
+use crate::sync::{run_network, run_routed, Progress};
 
 fn validated_name(root: &Path, name: &str) -> Result<(), CoreError> {
     if name.is_empty() {
@@ -113,4 +114,64 @@ pub fn delete_remote_tag(
         cancel,
         on_progress,
     )
+}
+
+fn remote_failure_reason(error: &CoreError) -> String {
+    let detail = match error {
+        CoreError::PushRejected { detail } | CoreError::AuthFailed { detail, .. } => {
+            detail.as_str()
+        }
+        CoreError::GitFailed { stderr, .. } => stderr.as_str(),
+        _ => "",
+    };
+    detail
+        .lines()
+        .map(str::trim)
+        .find(|line| line.contains("[remote rejected]") || line.contains("[rejected]"))
+        .map_or_else(
+            || error.to_string(),
+            |line| line.trim_start_matches("! ").to_owned(),
+        )
+}
+
+pub fn delete_tag_everywhere(
+    path: &Path,
+    name: &str,
+    remote: &str,
+    cancel: &CancelToken,
+    on_progress: &mut dyn FnMut(Progress),
+) -> Result<TagDeletion, CoreError> {
+    let root = repo::open(path)?;
+    require_tag(&root, name)?;
+    let has_remote = refs::read_remotes(&root)?
+        .iter()
+        .any(|known| known == remote);
+    git::run(&root, &["tag", "--delete", name])?;
+    let remote = remote.to_owned();
+    if !has_remote {
+        return Ok(TagDeletion::NoRemote { remote });
+    }
+    let full = format!("refs/tags/{name}");
+    let outcome = match git::run(&root, &["remote", "get-url", "--push", &remote]) {
+        Err(error) => Err(error),
+        Ok(output) => {
+            let destination = output.trim();
+            let listing = ["ls-remote", "--exit-code", "--tags", destination, &full];
+            let routed = cancel.toward(Some(destination));
+            match run_routed(&root, &listing, &remote, &routed, on_progress) {
+                Err(CoreError::GitFailed {
+                    status: Some(2), ..
+                }) => return Ok(TagDeletion::AbsentOnRemote { remote }),
+                Err(error) => Err(error),
+                Ok(()) => delete_remote_tag(path, &remote, name, cancel, on_progress),
+            }
+        }
+    };
+    Ok(match outcome {
+        Ok(()) => TagDeletion::Deleted { remote },
+        Err(error) => TagDeletion::RemoteFailed {
+            reason: remote_failure_reason(&error),
+            remote,
+        },
+    })
 }

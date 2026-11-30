@@ -1,4 +1,4 @@
-use yforge_core::{PullOutcome, PullStash, RebaseOutcome};
+use yforge_core::{PullOutcome, PullStash, RebaseOutcome, TagDeletion, WorktreeRemoval};
 
 pub fn leaf(path: &str) -> &str {
     path.trim_end_matches(['/', '\\'])
@@ -54,8 +54,32 @@ pub fn worktree_created(branch: &str) -> String {
     format!("Created worktree {branch}")
 }
 
-pub fn worktree_removed(worktree: &str) -> String {
-    format!("Removed worktree {}", leaf(worktree))
+pub fn worktree_removed(worktree: &str, outcome: &WorktreeRemoval) -> String {
+    let removed = format!("Removed worktree {}", leaf(worktree));
+    match outcome {
+        WorktreeRemoval::Removed => removed,
+        WorktreeRemoval::BranchDeleted { branch } => {
+            format!("{removed} and deleted branch {branch}")
+        }
+        WorktreeRemoval::BranchKept { branch, reason } => {
+            format!("{removed}; kept branch {branch}: {reason}")
+        }
+    }
+}
+
+pub fn tag_deleted(name: &str, outcome: &TagDeletion) -> String {
+    match outcome {
+        TagDeletion::Deleted { remote } => format!("Deleted tag {name} and its copy on {remote}"),
+        TagDeletion::NoRemote { remote } => {
+            format!("Deleted tag {name}; there is no {remote} remote")
+        }
+        TagDeletion::AbsentOnRemote { remote } => {
+            format!("Deleted tag {name}; {remote} had no copy")
+        }
+        TagDeletion::RemoteFailed { remote, reason } => {
+            format!("Deleted tag {name}; {remote} kept its copy: {reason}")
+        }
+    }
 }
 
 pub fn worktree_conflicts(worktree: &str) -> String {
@@ -158,8 +182,18 @@ mod tests {
             "Created worktree performance-analysis"
         );
         assert_eq!(
-            worktree_removed(DEEP),
+            worktree_removed(DEEP, &WorktreeRemoval::Removed),
             "Removed worktree performance-analysis"
+        );
+        assert_eq!(
+            worktree_removed(
+                DEEP,
+                &WorktreeRemoval::BranchKept {
+                    branch: "perf".into(),
+                    reason: "it is not fully merged".into()
+                }
+            ),
+            "Removed worktree performance-analysis; kept branch perf: it is not fully merged"
         );
         assert_eq!(
             worktree_conflicts(DEEP),

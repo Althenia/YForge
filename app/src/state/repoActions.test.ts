@@ -79,7 +79,7 @@ describe("checkout", () => {
     const dialog = actions.dialog();
     expect(dialog?.copy.title).toBe("Check out v1 as a detached HEAD?");
     expect(dialog?.copy.consequences.join(" ")).toMatch(/belong to no branch/);
-    await dialog?.run();
+    await dialog?.run(false);
     expect(calls[0]?.args).toMatchObject({ target: { kind: "tag", name: "v1" }, stash: false });
   });
 
@@ -98,7 +98,7 @@ describe("checkout", () => {
     const dialog = actions.dialog();
     expect(dialog?.copy.confirmLabel).toBe("Stash and switch");
     expect(session.notice()).toBeUndefined();
-    await dialog?.run();
+    await dialog?.run(false);
     const checkouts = calls.filter((call) => call.cmd === "checkout");
     expect(checkouts.map((call) => call.args.stash)).toEqual([false, true]);
     expect(checkouts.map((call) => call.args.leaveStashed)).toEqual([undefined, true]);
@@ -213,7 +213,7 @@ describe("checkout", () => {
 
     expect(calls.filter((call) => call.cmd === "fast_forward" || call.cmd === "checkout").map((call) => call.cmd)).toEqual(["fast_forward", "checkout"]);
     expect(actions.dialog()?.copy.confirmLabel).toBe("Stash and switch");
-    await actions.dialog()?.run();
+    await actions.dialog()?.run(false);
     expect(calls.filter((call) => call.cmd === "checkout").map((call) => call.args.stash)).toEqual([false, true]);
     expect(calls.filter((call) => call.cmd === "fast_forward")).toHaveLength(1);
   });
@@ -334,7 +334,7 @@ describe("branch creation, rename, and deletion", () => {
     const dialog = actions.dialog();
     expect(dialog?.copy.names).toEqual(["aaaaaaa Topic work"]);
     expect(calls.some((call) => call.cmd === "delete_branch")).toBe(false);
-    await dialog?.run();
+    await dialog?.run(false);
     expect(calls.find((call) => call.cmd === "delete_branch")?.args).toMatchObject({ name: "feature", force: true });
   });
 
@@ -515,7 +515,7 @@ describe("sync", () => {
     const { actions, calls } = setup((call) => (call.cmd === "push_plan" ? plan : null), snapshot({ upstream: { name: "origin/main", ahead_behind: { ahead: 2, behind: 1 } } }));
     await actions.push();
     expect(actions.dialog()).toBeDefined();
-    await actions.dialog()?.run();
+    await actions.dialog()?.run(false);
     expect(calls.find((call) => call.cmd === "push_force")?.args).toMatchObject({ lease: plan.lease });
     expect(calls.some((call) => call.cmd === "push")).toBe(false);
     expect(actions.sync()).toEqual({ kind: "idle" });
@@ -578,7 +578,7 @@ describe("stash", () => {
 
     expect(dialog?.copy.confirmLabel).toBe("Drop stash");
     expect(calls.some((call) => call.cmd === "stash_drop")).toBe(false);
-    await dialog?.run();
+    await dialog?.run(false);
     expect(calls.find((call) => call.cmd === "stash_drop")?.args).toEqual({ path: "/r", index: 0, sha: "s0" });
   });
 
@@ -622,7 +622,7 @@ describe("operations in progress", () => {
 
     expect(dialog?.copy.title).toBe("Abort the merge?");
     expect(calls).toEqual([]);
-    await dialog?.run();
+    await dialog?.run(false);
     expect(calls[0]).toEqual({ cmd: "operation_abort", args: { path: "/r" } });
   });
 
@@ -698,7 +698,7 @@ describe("integration actions", () => {
     expect(dialog?.copy.title).toBe("Rebase main onto feature?");
     expect(dialog?.copy.names).toEqual(["1234567 Mine"]);
     expect(calls.some((call) => call.cmd === "rebase")).toBe(false);
-    await dialog?.run();
+    await dialog?.run(false);
     expect(calls.find((call) => call.cmd === "rebase")?.args).toEqual({ path: "/r", onto: "feature" });
   });
 
@@ -798,7 +798,7 @@ describe("integration actions", () => {
     actions.closeDialog();
     expect(calls.some((call) => call.cmd === "reset")).toBe(false);
 
-    await dialog?.run();
+    await dialog?.run(false);
     expect(calls.find((call) => call.cmd === "reset")?.args).toEqual({ path: "/r", target: "bbbbbbbbbbbbbbbb", mode: "hard" });
   });
 
@@ -839,13 +839,13 @@ describe("integration actions", () => {
     actions.openRefMenu(tag, { left: 1, top: 2 });
     actions.menu()?.run("delete_tag");
     expect(actions.dialog()?.copy.title).toBe("Delete tag v1?");
-    await actions.dialog()?.run();
+    await actions.dialog()?.run(false);
     expect(calls[0]).toEqual({ cmd: "delete_tag", args: { path: "/r", name: "v1" } });
 
     actions.openRefMenu(tag, { left: 1, top: 2 });
     actions.menu()?.run("delete_remote_tag");
     expect(actions.dialog()?.copy.title).toBe("Delete v1 from origin?");
-    await actions.dialog()?.run();
+    await actions.dialog()?.run(false);
     expect(calls.find((call) => call.cmd === "delete_remote_tag")?.args).toMatchObject({ path: "/r", remote: "origin", name: "v1" });
   });
 
@@ -1011,7 +1011,7 @@ describe("phase 3b actions", () => {
     const dialog = actions.dialog();
     expect(dialog?.copy.title).toBe("Undo the force push?");
     expect(dialog?.copy.lead).toBe(scope);
-    await dialog?.run();
+    await dialog?.run(false);
     expect(calls.find((call) => call.cmd === "undo_last")?.args).toEqual({ path: "/r", id: 7 });
   });
 
@@ -1036,6 +1036,81 @@ describe("phase 3b actions", () => {
     await unselected.actions.undo(7);
     expect(unselected.names()).not.toContain("search_commits");
     expect(gone).toBe(1);
+  });
+
+  describe("deleting a tag with its copy on origin", () => {
+    const tag = { kind: "tag", name: "v1", startPoint: "refs/tags/v1" } as const;
+    const open = (actions: ReturnType<typeof setup>["actions"]) => {
+      actions.openRefMenu(tag, { left: 1, top: 2 });
+      actions.menu()?.run("delete_tag");
+    };
+
+    it("defaults to also deleting the tag from origin and names what each choice does", () => {
+      const { actions } = setup(() => null);
+
+      open(actions);
+
+      expect(actions.dialog()?.copy.option).toMatchObject({ label: "Also delete v1 from origin", checked: true });
+      expect(actions.dialog()?.copy.option?.disabledReason).toBeUndefined();
+      expect(actions.dialog()?.copy.option?.detail.on).toBe("origin loses v1 for everyone who fetches from it. A branch named v1 is not touched.");
+      expect(actions.dialog()?.copy.option?.detail.off).toBe("The copy on origin stays until you delete it there too.");
+    });
+
+    it("deletes locally and from origin through one operation on the exact tag name", async () => {
+      const { actions, calls } = setup((call) => (call.cmd === "delete_tag_everywhere" ? { kind: "deleted", remote: "origin" } : null));
+
+      open(actions);
+      await actions.dialog()?.run(true);
+
+      const sent = calls.find((call) => call.cmd === "delete_tag_everywhere");
+      expect(sent?.args).toMatchObject({ path: "/r", remote: "origin", name: "v1" });
+      expect(calls.some((call) => call.cmd === "delete_tag" || call.cmd === "delete_remote_tag")).toBe(false);
+      expect(actions.sync()).toMatchObject({ kind: "done", outcome: "Deleted tag v1 and its copy on origin" });
+    });
+
+    it("deletes only the local tag when the option is cleared", async () => {
+      const { actions, calls } = setup(() => null);
+
+      open(actions);
+      await actions.dialog()?.run(false);
+
+      expect(calls.filter((call) => call.cmd === "delete_tag").map((call) => call.args)).toEqual([{ path: "/r", name: "v1" }]);
+      expect(calls.some((call) => call.cmd === "delete_tag_everywhere")).toBe(false);
+    });
+
+    it.each([
+      [{ kind: "no_remote", remote: "origin" }, "Deleted tag v1 locally. There is no origin remote, so nothing was deleted there."],
+      [{ kind: "absent_on_remote", remote: "origin" }, "Deleted tag v1 locally. origin has no tag v1, so nothing was deleted there."],
+      [{ kind: "remote_failed", remote: "origin", reason: "the remote rejected the deletion" }, "Deleted tag v1 locally, but origin kept its copy: the remote rejected the deletion"],
+    ])("reports %j accurately", async (outcome, message) => {
+      const { actions, session } = setup((call) => (call.cmd === "delete_tag_everywhere" ? outcome : null));
+
+      open(actions);
+      await actions.dialog()?.run(true);
+
+      expect(session.notice()).toBe(message);
+      expect(actions.sync().kind).toBe("idle");
+    });
+
+    it("reports a failure of the operation itself without claiming a deletion", async () => {
+      const { actions, session } = setup((call) => {
+        if (call.cmd === "delete_tag_everywhere") throw rejection("invalid_request", "there is no tag v1");
+        return null;
+      });
+
+      open(actions);
+      await actions.dialog()?.run(true);
+
+      expect(session.notice()).toBe("Delete tag failed: there is no tag v1");
+    });
+
+    it("disables the option with the reason when the repository has no origin", () => {
+      const { actions } = setup(() => null, snapshot({ remotes: ["backup"] }));
+
+      open(actions);
+
+      expect(actions.dialog()?.copy.option).toMatchObject({ checked: false, disabledReason: "This repository has no origin remote" });
+    });
   });
 
   it("opens the create tag, rename, and delete flows used by the palette", () => {
@@ -1145,7 +1220,7 @@ describe("pull with a dirty working tree", () => {
       const { actions, calls } = await pulled((cmd) => (cmd === "stash_pop" ? "applied" : undefined));
 
       actions.abortOperation();
-      await actions.dialog()?.run();
+      await actions.dialog()?.run(false);
       await new Promise((resolve) => setTimeout(resolve, 20));
 
       expect(calls.some((call) => call.cmd === "operation_abort")).toBe(true);
@@ -1253,7 +1328,7 @@ describe("remote branches", () => {
 
     expect(actions.dialog()?.copy.title).toBe("Delete origin/remote-only from origin?");
     expect(calls.some((call) => call.cmd === "delete_remote_branch")).toBe(false);
-    await actions.dialog()?.run();
+    await actions.dialog()?.run(false);
     expect(calls.find((call) => call.cmd === "delete_remote_branch")?.args).toMatchObject({ path: "/r", remote: "origin", name: "remote-only" });
     expect(actions.sync()).toEqual({ kind: "idle" });
   });
@@ -1263,7 +1338,7 @@ describe("remote branches", () => {
 
     actions.openRefMenu({ kind: "local_branch", name: "main", remoteName: "origin/main", startPoint: "a" }, { left: 0, top: 0 });
     actions.menu()?.run("delete_remote");
-    await actions.dialog()?.run();
+    await actions.dialog()?.run(false);
 
     expect(calls.find((call) => call.cmd === "delete_remote_branch")?.args).toMatchObject({ remote: "origin", name: "main" });
   });
@@ -1278,7 +1353,7 @@ describe("remote branches", () => {
 
     expect(actions.dialog()?.copy.title).toBe("Delete feature and origin/feature?");
     expect(actions.dialog()?.copy.names).toEqual(["aaaaaaa Topic work"]);
-    await actions.dialog()?.run();
+    await actions.dialog()?.run(false);
     const order = names().filter((name) => name === "delete_branch" || name === "delete_remote_branch");
     expect(order).toEqual(["delete_branch", "delete_remote_branch"]);
     expect(calls.find((call) => call.cmd === "delete_branch")?.args).toMatchObject({ name: "feature", force: true });
@@ -1293,7 +1368,7 @@ describe("remote branches", () => {
     actions.openRefMenu({ kind: "local_branch", name: "feature", remoteName: "origin/feature", startPoint: "a" }, { left: 0, top: 0 });
     actions.menu()?.run("delete_both");
     await later();
-    await actions.dialog()?.run();
+    await actions.dialog()?.run(false);
 
     expect(names()).not.toContain("delete_remote_branch");
     expect(session.notice()).toBe("Delete branch failed: Cannot delete");
@@ -1490,7 +1565,7 @@ describe("commit menu on a row with refs", () => {
 
     actions.openCommitMenu("bbbbbbbb", false, { left: 1, top: 2 }, ["bbbbbbbb"], { refs: [] });
 
-    expect(idsOf(actions)).toEqual(["cherry_pick", "revert", "create_branch", "create_tag", "reset", "edit_history", "squash", "recompose"]);
+    expect(idsOf(actions)).toEqual(["cherry_pick", "revert", "create_branch", "create_tag", "copy_sha", "reset", "edit_history", "squash", "recompose"]);
     expect(actions.menu()?.entries.find((entry) => entry.kind === "item" && entry.id === "squash")).toMatchObject({ disabledReason: "Select two or more commits to squash" });
   });
 
@@ -1633,7 +1708,7 @@ describe("bulk branch and stash actions", () => {
     expect(dialog?.copy).toMatchObject({ title: "Delete 2 branches?", names: ["feature", "spare"], confirmLabel: "Delete branches", warning: true });
     expect(dialog?.copy.also).toEqual({ heading: "Commits left without a name", names: ["feature: aaaaaaa Topic work"], total: 1 });
     expect(calls.some((call) => call.cmd === "delete_branches")).toBe(false);
-    await dialog?.run();
+    await dialog?.run(false);
     expect(calls.filter((call) => call.cmd === "delete_branches").map((call) => call.args)).toEqual([{ path: "/r", names: ["feature", "spare"], forced: ["feature"] }]);
     expect(calls.some((call) => call.cmd === "delete_branch")).toBe(false);
     expect(calls.some((call) => call.cmd === "repo_open")).toBe(true);
@@ -1667,7 +1742,7 @@ describe("bulk branch and stash actions", () => {
     });
 
     await actions.deleteBranches(["feature", "spare"]);
-    await actions.dialog()?.run();
+    await actions.dialog()?.run(false);
     await settle();
 
     expect(session.notice()).toBe("Delete branches failed: 1 of 2: feature: feature is checked out in worktree x");
@@ -1681,7 +1756,7 @@ describe("bulk branch and stash actions", () => {
     });
 
     await actions.deleteBranches(["feature"]);
-    await actions.dialog()?.run();
+    await actions.dialog()?.run(false);
     await settle();
 
     expect(session.notice()).toBe("Delete branches failed: the branch is checked out in another worktree");
@@ -1695,7 +1770,7 @@ describe("bulk branch and stash actions", () => {
 
     expect(dialog?.copy).toMatchObject({ title: "Delete 2 tags?", names: ["v1.0", "v2.0"], confirmLabel: "Delete tags" });
     expect(calls.some((call) => call.cmd === "delete_tags")).toBe(false);
-    await dialog?.run();
+    await dialog?.run(false);
     expect(calls.filter((call) => call.cmd === "delete_tags").map((call) => call.args)).toEqual([{ path: "/r", names: ["v1.0", "v2.0"] }]);
     expect(calls.some((call) => call.cmd === "delete_tag")).toBe(false);
   });
@@ -1704,7 +1779,7 @@ describe("bulk branch and stash actions", () => {
     const { actions, session } = setup((call) => (call.cmd === "delete_tags" ? batch(["v1.0"], [{ name: "v2.0", reason: "there is no tag v2.0" }]) : null));
 
     actions.deleteTags(["v1.0", "v2.0"]);
-    await actions.dialog()?.run();
+    await actions.dialog()?.run(false);
     await settle();
 
     expect(session.notice()).toBe("Delete tags failed: 1 of 2: v2.0: there is no tag v2.0");
@@ -1718,7 +1793,7 @@ describe("bulk branch and stash actions", () => {
 
     expect(dialog?.copy).toMatchObject({ title: "Drop 2 stashes?", names: ["stash@{0} On main: one", "stash@{2} On main: three"], confirmLabel: "Drop stashes" });
     expect(calls.some((call) => call.cmd === "drop_stashes")).toBe(false);
-    await dialog?.run();
+    await dialog?.run(false);
     expect(calls.filter((call) => call.cmd === "drop_stashes").map((call) => call.args)).toEqual([
       {
         path: "/r",
@@ -1794,7 +1869,7 @@ describe("file operations", () => {
     expect(dialog?.copy.neutral).toBeUndefined();
     expect(dialog?.copy.consequences.join(" ")).toMatch(/Undo/);
     expect(calls.some((call) => call.cmd === "file_delete")).toBe(false);
-    await dialog?.run();
+    await dialog?.run(false);
     expect(calls.find((call) => call.cmd === "file_delete")?.args).toEqual({ path: "/r", file: "src/a.txt" });
     expect(calls.some((call) => call.cmd === "repo_open")).toBe(true);
   });
@@ -1863,7 +1938,7 @@ describe("file operations", () => {
     });
     const run = actions.dialog()?.run;
     actions.closeDialog();
-    await run?.();
+    await run?.(false);
     await settle();
 
     expect(actions.files.editing()?.file).toBe("c.txt");
@@ -1905,7 +1980,7 @@ describe("file operations", () => {
     expect(dialog?.copy.consequences.join(" ")).toMatch(/untracked/);
     expect(dialog?.copy.consequences.join(" ")).toMatch(/Undo/);
     expect(calls.some((call) => call.cmd === "discard_all")).toBe(false);
-    await dialog?.run();
+    await dialog?.run(false);
     expect(calls.find((call) => call.cmd === "discard_all")?.args).toEqual({ path: "/r" });
   });
 
@@ -2147,7 +2222,7 @@ describe("operation pill and result chip (S73)", () => {
     actions.menu()?.run("mixed");
     await settle();
 
-    void actions.dialog()?.run();
+    void actions.dialog()?.run(false);
     expect(actions.sync()).toMatchObject({ kind: "running", label: "Resetting main to bbbbbbb", cancellable: false });
     await vi.waitFor(() => expect(actions.sync()).toMatchObject({ kind: "done", outcome: "Reset main to bbbbbbb", next: undefined }));
   });
@@ -2290,6 +2365,42 @@ describe("ref menu worktree, copy, message, and graph visibility items", () => {
     expect(written).toEqual(["feature", "origin/remote-only", sha]);
     expect(calls.find((call) => call.cmd === "resolve_start_point")?.args).toEqual({ path: "/r", start: "refs/remotes/origin/remote-only" });
     expect(session.notice()).toBe(`Copied ${sha}`);
+  });
+
+  it("copies the full 40-character SHA from a commit menu even when the row shows the abbreviated one", async () => {
+    stubClipboard();
+    const sha = "abcdef0123456789abcdef0123456789abcdef01";
+    const { actions, calls, session } = setupWith((call) => (call.cmd === "resolve_start_point" ? sha : null));
+
+    actions.openCommitMenu("abcdef0", false, { left: 1, top: 2 });
+    actions.menu()?.run("copy_sha");
+    await settle();
+
+    expect(calls.find((call) => call.cmd === "resolve_start_point")?.args).toEqual({ path: "/r", start: "abcdef0" });
+    expect(written).toEqual([sha]);
+    expect(written[0]).toHaveLength(40);
+    expect(session.notice()).toBe(`Copied ${sha}`);
+  });
+
+  it("copies a full commit SHA unchanged and refuses a commit that no longer exists", async () => {
+    stubClipboard();
+    const sha = "f".repeat(40);
+    const { actions, session } = setupWith((call) => {
+      if (call.cmd !== "resolve_start_point") return null;
+      if (call.args.start === "dead000") throw rejection("invalid_request", "dead000 is not a commit in this repository");
+      return call.args.start;
+    });
+
+    actions.openCommitMenu(sha, false, { left: 1, top: 2 });
+    actions.menu()?.run("copy_sha");
+    await settle();
+    expect(written).toEqual([sha]);
+
+    actions.openCommitMenu("dead000", false, { left: 1, top: 2 });
+    actions.menu()?.run("copy_sha");
+    await settle();
+    expect(written).toEqual([sha]);
+    expect(session.notice()).toBe("Copy commit SHA failed: dead000 is not a commit in this repository");
   });
 
   it("reports a clipboard refusal and an unresolved ref through the session notice", async () => {

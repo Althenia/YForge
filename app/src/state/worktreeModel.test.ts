@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { WorktreeStatus } from "../ipc/bindings/WorktreeStatus";
 import {
+  branchDeleteBlock,
   createBlock,
   createPrefill,
   defaultIntegrationTarget,
@@ -48,15 +49,41 @@ describe("removing a worktree", () => {
   });
 
   it("asks once, and again with force for a worktree with changes, naming what is lost and the snapshot taken", () => {
-    const plain = removeCopy(feature, false);
+    const plain = removeCopy(feature, false, all);
     expect(plain).toMatchObject({ title: "Remove the worktree at /w/repo-feature?", confirmLabel: "Remove worktree", names: ["/w/repo-feature"] });
     expect(plain.consequences.join(" ")).toContain("The folder is deleted from disk");
-    expect(plain.consequences.join(" ")).toContain("feature/x stays");
+    expect(plain.option?.detail.off).toBe("feature/x stays as a branch.");
+    expect(plain.option?.detail.on).toContain("only if it is fully merged");
 
-    const forced = removeCopy(fix, true);
+    const forced = removeCopy(fix, true, all);
     expect(forced).toMatchObject({ title: "Remove the worktree at /w/repo-fix and discard its changes?", confirmLabel: "Remove and discard changes" });
     expect(forced.consequences.join(" ")).toContain("uncommitted changes and untracked files");
     expect(forced.consequences.join(" ")).toContain("safety snapshot");
+  });
+});
+
+describe("deleting the branch of a removed worktree", () => {
+  it("qualifies a branch that only this worktree holds", () => {
+    expect(branchDeleteBlock(fix, all)).toBeUndefined();
+    expect(removeCopy(fix, false, all).option).toMatchObject({ label: "Also delete the branch fix", checked: false });
+    expect(removeCopy(fix, false, all).option?.disabledReason).toBeUndefined();
+  });
+
+  it("names the reason for a detached HEAD, the main worktree's branch, the branch open here, and a branch held by another worktree", () => {
+    const sharedWithMain = lane({ path: "/w/repo-main-copy", branch: "main" });
+    const sharedWithHere = lane({ path: "/w/repo-here-copy", branch: "feature/x" });
+    const sharedWithFix = lane({ path: "/w/repo-fix-copy", branch: "fix" });
+
+    expect(branchDeleteBlock(detached, all)).toBe("repo-detached has a detached HEAD, so there is no branch to delete");
+    expect(branchDeleteBlock(sharedWithMain, [...all, sharedWithMain])).toBe("main is the branch of the main worktree");
+    expect(branchDeleteBlock(sharedWithHere, [...all, sharedWithHere])).toBe("feature/x is the branch checked out here");
+    expect(branchDeleteBlock(sharedWithFix, [...all, sharedWithFix])).toBe("fix is also checked out in /w/repo-fix");
+  });
+
+  it("shows the reason on a disabled, unchecked option even when the choice was carried over", () => {
+    const option = removeCopy(detached, false, all, true).option;
+
+    expect(option).toMatchObject({ label: "Also delete the branch", checked: false, disabledReason: "repo-detached has a detached HEAD, so there is no branch to delete" });
   });
 });
 

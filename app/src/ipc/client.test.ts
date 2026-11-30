@@ -235,6 +235,7 @@ describe("typed IPC client", () => {
     await client.deleteTags("/r", ["v1", "v2"]);
     await client.pushTag("/r", "op-5", "origin", "v1");
     await client.deleteRemoteTag("/r", "op-6", "origin", "v1");
+    await client.deleteTagEverywhere("/r", "op-6b", "origin", "v1");
     await client.conflictFile("/r", "a.txt");
     await client.conflictResolve("/r", "a.txt", "x\n");
     await client.conflictTakeSide("/r", "a.txt", "incoming");
@@ -256,6 +257,7 @@ describe("typed IPC client", () => {
       { cmd: "delete_tags", args: { path: "/r", names: ["v1", "v2"] } },
       { cmd: "push_tag", args: { path: "/r", id: "op-5", remote: "origin", name: "v1" } },
       { cmd: "delete_remote_tag", args: { path: "/r", id: "op-6", remote: "origin", name: "v1" } },
+      { cmd: "delete_tag_everywhere", args: { path: "/r", id: "op-6b", remote: "origin", name: "v1" } },
       { cmd: "conflict_file", args: { path: "/r", file: "a.txt" } },
       { cmd: "conflict_resolve", args: { path: "/r", file: "a.txt", content: "x\n" } },
       { cmd: "conflict_take_side", args: { path: "/r", file: "a.txt", side: "incoming" } },
@@ -674,7 +676,7 @@ describe("typed IPC client", () => {
     await client.worktreeSuggestPath("/r", "feature/x");
     await client.worktreeCreate("/r", "feature/x", true, "refs/heads/main", "/w/r-feature-x");
     await client.worktreeCreate("/r", "spare", false, null, "/w/r-spare");
-    await client.worktreeRemove("/r", "/w/r-spare", true);
+    await client.worktreeRemove("/r", "/w/r-spare", true, true);
     await client.worktreeIntegrate("/r", "/w/r-feature-x", "main", true);
     await client.reflogRefs("/r");
     await client.reflogList("/r", "HEAD", null, 50);
@@ -695,7 +697,7 @@ describe("typed IPC client", () => {
       { cmd: "worktree_suggest_path", args: { path: "/r", branch: "feature/x" } },
       { cmd: "worktree_create", args: { path: "/r", branch: "feature/x", create: true, start: "refs/heads/main", destination: "/w/r-feature-x" } },
       { cmd: "worktree_create", args: { path: "/r", branch: "spare", create: false, start: null, destination: "/w/r-spare" } },
-      { cmd: "worktree_remove", args: { path: "/r", worktree: "/w/r-spare", force: true } },
+      { cmd: "worktree_remove", args: { path: "/r", worktree: "/w/r-spare", force: true, deleteBranch: true } },
       { cmd: "worktree_integrate", args: { path: "/r", worktree: "/w/r-feature-x", target: "main", cleanup: true } },
       { cmd: "reflog_refs", args: { path: "/r" } },
       { cmd: "reflog_list", args: { path: "/r", reference: "HEAD", before: null, limit: 50 } },

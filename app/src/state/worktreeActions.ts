@@ -1,6 +1,7 @@
 import { createSignal } from "solid-js";
 import type { WorktreeStatus } from "../ipc/bindings/WorktreeStatus";
 import { client, IpcError } from "../ipc/client";
+import { failureNotice } from "./errorNotice";
 import { basename } from "../format";
 import type { ConfirmCopy } from "./confirmCopy";
 import type { RepoSession } from "./repoSession";
@@ -16,7 +17,7 @@ import {
 
 export type WorktreeDialog = { kind: "create"; prefill?: CreatePrefill } | { kind: "integrate"; worktree: WorktreeStatus; all: readonly WorktreeStatus[] };
 
-export type WorktreeConfirm = { copy: ConfirmCopy; run: () => Promise<void> };
+export type WorktreeConfirm = { copy: ConfirmCopy; run: (option: boolean) => Promise<void> };
 
 export type CreateRequest = { mode: CreateMode; branch: string; start: string; destination: string };
 
@@ -47,12 +48,16 @@ export function createWorktreeActions(session: RepoSession, deps: WorktreeDeps) 
     }
   }
 
-  async function runRemove(worktree: WorktreeStatus, force: boolean): Promise<void> {
+  async function runRemove(worktree: WorktreeStatus, all: readonly WorktreeStatus[], force: boolean, deleteBranch: boolean): Promise<void> {
     try {
-      await client.worktreeRemove(path, worktree.path, force);
+      const removal = await client.worktreeRemove(path, worktree.path, force, deleteBranch);
       deps.closeTabsAt(worktree.path);
+      if (removal.kind === "branch_deleted") deps.notify(`Removed the worktree and deleted the branch ${removal.branch}`);
+      else if (removal.kind === "branch_kept") deps.notify(`Removed the worktree. The branch ${removal.branch} was kept: ${removal.reason}`);
     } catch (failure) {
-      if (failure instanceof IpcError && failure.kind === "worktree_dirty" && !force) setConfirm({ copy: removeCopy(worktree, true), run: () => runRemove(worktree, true) });
+      if (failure instanceof IpcError && failure.kind === "worktree_dirty" && !force) {
+        setConfirm({ copy: removeCopy(worktree, true, all, deleteBranch), run: (option) => runRemove(worktree, all, true, option) });
+      } else if (deleteBranch && worktree.branch !== null) session.inform(`${failureNotice(failure)}. The branch ${worktree.branch} was not touched.`);
       else session.report(failure);
     }
     await session.refresh();
@@ -61,7 +66,7 @@ export function createWorktreeActions(session: RepoSession, deps: WorktreeDeps) 
   async function runRemoveMany(targets: readonly WorktreeStatus[]): Promise<void> {
     try {
       for (const worktree of targets) {
-        await client.worktreeRemove(path, worktree.path, worktree.dirty);
+        await client.worktreeRemove(path, worktree.path, worktree.dirty, false);
         deps.closeTabsAt(worktree.path);
       }
     } catch (failure) {
@@ -98,7 +103,7 @@ export function createWorktreeActions(session: RepoSession, deps: WorktreeDeps) 
         deps.notify(block);
         return;
       }
-      setConfirm({ copy: removeCopy(found.worktree, found.worktree.dirty), run: () => runRemove(found.worktree, found.worktree.dirty) });
+      setConfirm({ copy: removeCopy(found.worktree, found.worktree.dirty, found.all), run: (option) => runRemove(found.worktree, found.all, found.worktree.dirty, option) });
     },
     async removeMany(targets: readonly string[]): Promise<void> {
       let all: WorktreeStatus[];

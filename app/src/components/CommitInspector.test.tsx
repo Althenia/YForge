@@ -92,6 +92,7 @@ function mount(sha: string, options: { body?: string; pushed?: boolean; operatio
     const summary = options.summaries?.[(args as { sha?: string } | undefined)?.sha ?? ""];
     if (cmd === "commit_details" && summary !== undefined) return { ...details((args as { sha: string }).sha), summary };
     if (cmd === "commit_details") return { ...details(sha), body: options.body ?? "Because.", summary: options.jira === undefined ? "Tune retries" : "Retry login (ABC-142)", author: options.author ?? person, files: options.files ?? [], parents: options.parents ?? [OLDER], refs: options.refs ?? [] };
+    if (cmd === "resolve_start_point") return (args as { start: string }).start === sha.slice(0, 7) ? sha : (args as { start: string }).start;
     if (cmd === "amend_info") return { sha: HEAD, summary: "Tune retries", description: "Because.", pushed: options.pushed ?? false };
     if (cmd === "repo_open") return options.operation === true ? { ...snapshot, operation: "rebase" } : snapshot;
     if (cmd === "integration_preview") return { incoming: { count: 0, commits: [] }, outgoing: { count: 1, commits: [] }, fast_forward: false };
@@ -281,7 +282,7 @@ describe("commit verbs in the header", () => {
 
     expect(actions.dialog()?.copy.title).toContain(OLDER.slice(0, 7));
     expect(calls.some((call) => call.cmd === "reset")).toBe(false);
-    await actions.dialog()?.run();
+    await actions.dialog()?.run(false);
     await flush(60);
     expect(calls.find((call) => call.cmd === "reset")?.args).toMatchObject({ path: "/r", target: OLDER, mode: "mixed" });
   });
@@ -835,5 +836,44 @@ describe("commit continuity (S72)", () => {
       delete (HTMLElement.prototype as { animate?: unknown }).animate;
       document.documentElement.style.removeProperty("--motion-quick");
     }
+  });
+});
+
+describe("SHA of the selected commit", () => {
+  const FULL = "abcdef0123456789abcdef0123456789abcdef01";
+  const clipboard: string[] = [];
+
+  it("shows the abbreviated SHA in the header, with the full SHA as its tooltip and accessible name", async () => {
+    const { host } = mount(FULL);
+    await flush(60);
+
+    const sha = host.querySelector<HTMLElement>(".ihead .ref");
+    expect(sha?.textContent).toBe("abcdef0");
+    expect(sha?.getAttribute("data-tip")).toBe(FULL);
+    expect(sha?.getAttribute("aria-label")).toBe(`Commit SHA ${FULL}`);
+    expect(FULL).toHaveLength(40);
+  });
+
+  it("copies the full 40-character SHA from the commit context menu, also when it is opened with the abbreviated one", async () => {
+    vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText: async (text: string) => void clipboard.push(text) } });
+    clipboard.length = 0;
+    const { host, actions, session } = mount(FULL);
+    await flush(60);
+    const copy = () => [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((entry) => entry.textContent?.startsWith("Copy commit SHA"));
+
+    actions.openCommitMenu(FULL, false, { left: 1, top: 2 });
+    await flush(20);
+    expect(copy()?.textContent).toContain("abcdef0");
+    copy()?.click();
+    await flush(60);
+    actions.openCommitMenu(FULL.slice(0, 7), false, { left: 1, top: 2 });
+    await flush(20);
+    copy()?.click();
+    await flush(60);
+
+    expect(clipboard).toEqual([FULL, FULL]);
+    expect(clipboard.every((text) => text.length === 40)).toBe(true);
+    expect(session.notice()).toBe(`Copied ${FULL}`);
+    expect(host.querySelector(".ihead .ref")?.textContent).toBe("abcdef0");
   });
 });

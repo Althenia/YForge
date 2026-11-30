@@ -1219,6 +1219,81 @@ fn tag_commands_create_push_and_delete_locally_and_on_the_remote() {
 }
 
 #[test]
+fn deleting_a_tag_everywhere_reports_each_outcome_over_ipc() {
+    let (_app, window) = app();
+    let remote = repository_with_remote();
+    let path = remote.repo.path();
+    for name in ["v1", "v2"] {
+        git(path, &["tag", name]);
+    }
+    git(path, &["push", "-q", "origin", "refs/tags/v1:refs/tags/v1"]);
+
+    let deleted = invoke(
+        &window,
+        "delete_tag_everywhere",
+        json!({ "path": path, "id": "tag-3", "remote": "origin", "name": "v1" }),
+    )
+    .expect("delete_tag_everywhere");
+    assert_eq!(deleted, json!({ "kind": "deleted", "remote": "origin" }));
+    assert_eq!(git_output(remote.bare.path(), &["tag", "--list"]), "");
+
+    let absent = invoke(
+        &window,
+        "delete_tag_everywhere",
+        json!({ "path": path, "id": "tag-4", "remote": "origin", "name": "v2" }),
+    )
+    .expect("absent on origin");
+    assert_eq!(
+        absent,
+        json!({ "kind": "absent_on_remote", "remote": "origin" })
+    );
+    assert_eq!(git_output(path, &["tag", "--list"]), "");
+
+    let unknown = invoke(
+        &window,
+        "delete_tag_everywhere",
+        json!({ "path": path, "id": "tag-5", "remote": "origin", "name": "v2" }),
+    )
+    .expect_err("unknown tag");
+    assert_eq!(unknown["kind"], "invalid_request");
+}
+
+#[test]
+fn removing_a_worktree_can_delete_its_merged_branch_over_ipc() {
+    let (_app, window) = app();
+    let repo = fixture_repository();
+    let path = repo.path();
+    git(path, &["add", "-A"]);
+    git(path, &["commit", "-q", "-m", "Second commit"]);
+    let linked = path.parent().unwrap().join("linked-feature");
+    git(
+        path,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "feature",
+            linked.to_str().unwrap(),
+        ],
+    );
+
+    let removed = invoke(
+        &window,
+        "worktree_remove",
+        json!({ "path": path, "worktree": linked, "force": false, "deleteBranch": true }),
+    )
+    .expect("worktree_remove");
+
+    assert_eq!(
+        removed,
+        json!({ "kind": "branch_deleted", "branch": "feature" })
+    );
+    assert!(!linked.exists());
+    assert_eq!(git_output(path, &["branch", "--list", "feature"]), "");
+}
+
+#[test]
 fn conflict_commands_read_regions_resolve_take_a_side_and_reset() {
     let (_app, window) = app();
     let repo = diverged_repository();

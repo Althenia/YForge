@@ -638,9 +638,9 @@ export function Workspace(props: { view: Extract<WorkspaceView, { status: "ready
           {(pending) => (
             <ConfirmDialog
               copy={pending.copy}
-              onConfirm={() => {
+              onConfirm={(option) => {
                 worktrees.closeConfirm();
-                void pending.run();
+                void pending.run(option);
               }}
               onCancel={worktrees.closeConfirm}
             />
@@ -669,10 +669,10 @@ export function Workspace(props: { view: Extract<WorkspaceView, { status: "ready
           {(dialog) => (
             <ConfirmDialog
               copy={dialog.copy}
-              onConfirm={() => {
+              onConfirm={(option) => {
                 const run = dialog.run;
                 actions.closeDialog();
-                void run();
+                void run(option);
               }}
               onCancel={actions.closeDialog}
             />

@@ -1,4 +1,4 @@
-import { createUniqueId, For, onCleanup, onMount } from "solid-js";
+import { createSignal, createUniqueId, For, onCleanup, onMount, Show } from "solid-js";
 import type { ConfirmCopy } from "../state/confirmCopy";
 import { Icon } from "./Icon";
 
@@ -6,12 +6,14 @@ const MAX_NAMES = 8;
 
 const moreCount = (total: number) => (total - MAX_NAMES).toLocaleString("en-US");
 
-export function ConfirmDialog(props: { copy: ConfirmCopy; onConfirm: () => void; onCancel: () => void }) {
+export function ConfirmDialog(props: { copy: ConfirmCopy; onConfirm: (option: boolean) => void; onCancel: () => void }) {
   const titleId = createUniqueId();
   const bodyId = createUniqueId();
+  let dialog: HTMLDivElement | undefined;
   let cancel: HTMLButtonElement | undefined;
-  let confirm: HTMLButtonElement | undefined;
   const opener = document.activeElement;
+  const unavailable = props.copy.option?.disabledReason !== undefined;
+  const [option, setOption] = createSignal(!unavailable && props.copy.option?.checked === true);
 
   onMount(() => cancel?.focus());
   onCleanup(() => {
@@ -25,13 +27,15 @@ export function ConfirmDialog(props: { copy: ConfirmCopy; onConfirm: () => void;
       props.onCancel();
     } else if (event.key === "Tab") {
       event.preventDefault();
-      (document.activeElement === cancel ? confirm : cancel)?.focus();
+      const stops = Array.from(dialog?.querySelectorAll<HTMLElement>("input:not(:disabled), button") ?? []);
+      const next = (stops.indexOf(document.activeElement as HTMLElement) + (event.shiftKey ? -1 : 1) + stops.length) % stops.length;
+      stops[next]?.focus();
     }
   };
 
   return (
     <div class="scrim" onPointerDown={(event) => event.target === event.currentTarget && props.onCancel()}>
-      <div class="dialog" role="alertdialog" aria-modal="true" aria-labelledby={titleId} aria-describedby={bodyId} onKeyDown={onKeyDown}>
+      <div class="dialog" ref={dialog} role="alertdialog" aria-modal="true" aria-labelledby={titleId} aria-describedby={bodyId} onKeyDown={onKeyDown}>
         <h3 id={titleId}>
           {props.copy.warning && <Icon name="warning" />}
           {props.copy.title}
@@ -55,12 +59,23 @@ export function ConfirmDialog(props: { copy: ConfirmCopy; onConfirm: () => void;
             </>
           )}
           <For each={props.copy.consequences}>{(line) => <p>{line}</p>}</For>
+          <Show when={props.copy.option}>
+            {(choice) => (
+              <div class="dialog-option">
+                <label class="check">
+                  <input type="checkbox" checked={option()} disabled={unavailable} onChange={(event) => setOption(event.currentTarget.checked)} />
+                  {choice().label}
+                </label>
+                <p class="dialog-option-detail">{choice().disabledReason ?? (option() ? choice().detail.on : choice().detail.off)}</p>
+              </div>
+            )}
+          </Show>
         </div>
         <div class="foot">
           <button type="button" class="btn" ref={cancel} onClick={props.onCancel}>
             Cancel
           </button>
-          <button type="button" class="btn" classList={{ danger: props.copy.neutral !== true, primary: props.copy.neutral === true }} ref={confirm} onClick={props.onConfirm}>
+          <button type="button" class="btn" classList={{ danger: props.copy.neutral !== true, primary: props.copy.neutral === true }} onClick={() => props.onConfirm(option())}>
             {props.copy.confirmLabel}
           </button>
         </div>

@@ -27,14 +27,39 @@ export function removeBlock(worktree: WorktreeStatus, all: readonly WorktreeStat
   return undefined;
 }
 
-export function removeCopy(worktree: WorktreeStatus, force: boolean): ConfirmCopy {
-  const branch = worktree.branch === null ? [] : [`${worktree.branch} stays as a branch.`];
+export function branchDeleteBlock(worktree: WorktreeStatus, all: readonly WorktreeStatus[]): string | undefined {
+  const branch = worktree.branch;
+  if (branch === null) return `${basename(worktree.path)} has a detached HEAD, so there is no branch to delete`;
+  if (all[0]?.branch === branch) return `${branch} is the branch of the main worktree`;
+  if (all.some((other) => other.current && other.branch === branch)) return `${branch} is the branch checked out here`;
+  const holder = all.find((other) => other.path !== worktree.path && other.branch === branch);
+  return holder === undefined ? undefined : `${branch} is also checked out in ${holder.path}`;
+}
+
+function branchOption(worktree: WorktreeStatus, all: readonly WorktreeStatus[], deleteBranch: boolean): ConfirmCopy["option"] {
+  const branch = worktree.branch;
+  const block = branchDeleteBlock(worktree, all);
+  const name = branch ?? "The branch";
+  return {
+    label: branch === null ? "Also delete the branch" : `Also delete the branch ${branch}`,
+    checked: block === undefined && deleteBranch,
+    ...(block === undefined ? {} : { disabledReason: block }),
+    detail: {
+      on: `${name} is deleted after the worktree is removed, only if it is fully merged; otherwise it stays and you see why.`,
+      off: `${name} stays as a branch.`,
+    },
+  };
+}
+
+export function removeCopy(worktree: WorktreeStatus, force: boolean, all: readonly WorktreeStatus[], deleteBranch = false): ConfirmCopy {
+  const option = branchOption(worktree, all, deleteBranch);
   if (!force) {
     return {
       title: `Remove the worktree at ${worktree.path}?`,
-      consequences: ["The folder is deleted from disk.", ...branch],
+      consequences: ["The folder is deleted from disk."],
       names: [worktree.path],
       confirmLabel: "Remove worktree",
+      option,
     };
   }
   return {
@@ -42,11 +67,11 @@ export function removeCopy(worktree: WorktreeStatus, force: boolean): ConfirmCop
     consequences: [
       "It has uncommitted changes and untracked files that are deleted with the folder.",
       "A safety snapshot of them is saved first; restore it from Recovery while it is kept (30 days).",
-      ...branch,
     ],
     names: [worktree.path],
     confirmLabel: "Remove and discard changes",
     warning: true,
+    option,
   };
 }
 
