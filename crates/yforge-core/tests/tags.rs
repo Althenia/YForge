@@ -333,3 +333,79 @@ fn deleting_everywhere_reports_absence_at_the_push_destination_not_the_fetch_url
     assert!(remote_has(&repo, &fetch_side, "v1"));
     assert_eq!(repo.git(&["tag", "--list"]), "");
 }
+
+fn with_two_push_destinations() -> (Fixture, PathBuf, PathBuf) {
+    let (repo, _, _) = with_remote();
+    let bare = |name: &str| {
+        let path = repo.sibling(name);
+        repo.run_in(
+            repo.path.parent().unwrap(),
+            &["init", "-q", "--bare", "-b", "main", path.to_str().unwrap()],
+        );
+        path
+    };
+    let (first, second) = (bare("push-one.git"), bare("push-two.git"));
+    repo.git(&[
+        "config",
+        "--add",
+        "remote.origin.pushurl",
+        first.to_str().unwrap(),
+    ]);
+    repo.git(&[
+        "config",
+        "--add",
+        "remote.origin.pushurl",
+        second.to_str().unwrap(),
+    ]);
+    (repo, first, second)
+}
+
+#[test]
+fn deleting_everywhere_finds_a_tag_that_exists_only_at_a_later_push_destination() {
+    let (repo, first, second) = with_two_push_destinations();
+    create_tag(&repo.path, "v1", None, None).unwrap();
+    repo.git(&[
+        "push",
+        "-q",
+        second.to_str().unwrap(),
+        "refs/tags/v1:refs/tags/v1",
+    ]);
+    repo.git(&["branch", "v1"]);
+    repo.git(&[
+        "push",
+        "-q",
+        second.to_str().unwrap(),
+        "refs/heads/v1:refs/heads/v1",
+    ]);
+    assert!(!remote_has(&repo, &first, "v1"));
+    assert!(remote_has(&repo, &second, "v1"));
+
+    let outcome = everywhere(&repo, "origin", "v1").unwrap();
+
+    assert_eq!(
+        outcome,
+        TagDeletion::Deleted {
+            remote: "origin".into()
+        }
+    );
+    assert!(!remote_has(&repo, &second, "v1"));
+    assert_eq!(repo.run_in(&second, &["branch", "--list", "v1"]), "v1");
+    assert_eq!(repo.git(&["tag", "--list"]), "");
+}
+
+#[test]
+fn deleting_everywhere_reports_absence_only_when_no_push_destination_has_the_tag() {
+    let (repo, first, second) = with_two_push_destinations();
+    create_tag(&repo.path, "v1", None, None).unwrap();
+
+    let outcome = everywhere(&repo, "origin", "v1").unwrap();
+
+    assert_eq!(
+        outcome,
+        TagDeletion::AbsentOnRemote {
+            remote: "origin".into()
+        }
+    );
+    assert!(!remote_has(&repo, &first, "v1") && !remote_has(&repo, &second, "v1"));
+    assert_eq!(repo.git(&["tag", "--list"]), "");
+}
