@@ -13,6 +13,7 @@ fn info(id: &str, name: &str, window: Option<u32>) -> ModelInfo {
         id: id.to_owned(),
         display_name: name.to_owned(),
         context_window: window,
+        reasoning_efforts: None,
     }
 }
 

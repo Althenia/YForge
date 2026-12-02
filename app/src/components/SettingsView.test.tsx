@@ -831,3 +831,73 @@ describe("search results in This repository (S58, S57)", () => {
     expect(document.activeElement?.id).toBe("setting-git-flow");
   });
 });
+
+describe("AI routing in Settings", () => {
+  it("updates inherited tools, keeps explicit overrides, and saves context and effort per tool", async () => {
+    const providers = ["one", "two"].map((id) => ({
+      config: { id, name: id === "one" ? "Provider One" : "Provider Two", kind: "openai_compatible", auth_mode: "api_key", has_api_key: false, created_at: 1 },
+      status: { kind: "ready" },
+    }));
+    type Route = { provider_id: string; model_id: string };
+    let appDefault: Route = { provider_id: "one", model_id: "a" };
+    let override = { ...appDefault, feature: "recompose", prompt_template: "Keep my prompt {context}", context_window: undefined as number | undefined, reasoning_effort: undefined as string | undefined };
+    const result = () => [
+      { feature: "generate_commit", config: null, enabled: true, available: true, effective: appDefault, default_prompt_template: "{context}" },
+      { feature: "recompose", config: override, enabled: false, available: false,
+        effective: override.provider_id === "" ? appDefault : override, default_prompt_template: "{context}" },
+    ];
+    const calls = install(({ cmd, args }) => {
+      switch (cmd) {
+        case "ai_providers_list": return providers;
+        case "ai_default_model": return appDefault;
+        case "ai_default_model_set": appDefault = args.selection as Route; return appDefault;
+        case "ai_feature_config_list": return result();
+        case "ai_feature_config_set": {
+          override = {
+            feature: "recompose", provider_id: String(args.providerId), model_id: String(args.modelId), prompt_template: String(args.promptTemplate),
+            context_window: args.contextWindow as number | undefined, reasoning_effort: args.reasoningEffort as string | undefined,
+          };
+          return result()[1];
+        }
+        case "ai_models": return args.providerId === "one"
+          ? [{ id: "a", display_name: "Model A", context_window: 8000 }]
+          : [{ id: "b", display_name: "Model B", context_window: 16000, reasoning_efforts: ["low", "high"] }];
+        default: return undefined;
+      }
+    });
+    const { host, dispose: unmount } = mountWithApp(() => <SettingsView section="ai" />);
+    dispose = unmount;
+    await flush(70);
+    const commit = host.querySelector<HTMLElement>('section[aria-label="Generate commit message"]')!;
+    const recompose = host.querySelector<HTMLElement>('section[aria-label="Propose with AI in Recompose"]')!;
+    expect(commit.textContent).toContain("Provider One");
+    expect(recompose.textContent).toContain("Provider One");
+
+    await choose(host, "Default AI provider", "Provider Two");
+    host.querySelector<HTMLButtonElement>('button[aria-label="Default AI model"]')!.click();
+    await flush();
+    document.querySelector<HTMLButtonElement>('[role="option"][data-value="b"]')!.click();
+    await flush(70);
+    expect(commit.textContent).toContain("Provider Two");
+    expect(recompose.textContent).toContain("Provider One");
+    buttonNamed(recompose, "Use default")!.click();
+    await flush(70);
+    expect(recompose.textContent).toContain("Provider Two");
+    expect(recompose.querySelector('[role="switch"]')?.getAttribute("aria-checked")).toBe("false");
+    expect(override.prompt_template).toBe("Keep my prompt {context}");
+
+    const window = recompose.querySelector<HTMLInputElement>('input[aria-label$="context window"]')!;
+    window.focus();
+    type(window, "10000");
+    window.blur();
+    await flush(70);
+    expect(override.context_window).toBe(10000);
+    await choose(recompose, "Propose with AI in Recompose reasoning effort", "high");
+    await flush(70);
+    expect(override.reasoning_effort).toBe("high");
+    buttonNamed(recompose, "Reset window")!.click();
+    await flush(70);
+    expect(override.context_window).toBeUndefined();
+    expect(calls.filter((call) => call.cmd === "ai_default_model_set")).toHaveLength(1);
+  });
+});

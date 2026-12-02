@@ -110,6 +110,7 @@ describe("per-feature AI settings", () => {
     const { calls } = await mount(features());
 
     const target = card("Propose with AI in Recompose") as HTMLElement;
+    buttonNamed(target, "Override")?.click();
     target.querySelector<HTMLButtonElement>('button[aria-label="Propose with AI in Recompose provider"]')?.click();
     await flush();
     [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((option) => option.textContent?.includes("Local"))?.click();
@@ -132,6 +133,7 @@ describe("per-feature AI settings", () => {
 
     const target = card("Propose with AI in Recompose") as HTMLElement;
     expect(buttonNamed(target, "Save")).toBeUndefined();
+    buttonNamed(target, "Override")?.click();
     target.querySelector<HTMLButtonElement>('button[aria-label="Propose with AI in Recompose provider"]')?.click();
     await flush();
     [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((option) => option.textContent?.includes("Local"))?.click();

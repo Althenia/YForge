@@ -374,6 +374,8 @@ pub async fn configure(h: &Harness, ai: &Ai, id: &str, model: &str) {
             provider_id: id.to_owned(),
             model_id: model.to_owned(),
             prompt_template: summary.default_prompt_template,
+            context_window: None,
+            reasoning_effort: None,
         };
         yforge_core::ai_feature_config_set(h.dir(), &config).unwrap();
     }

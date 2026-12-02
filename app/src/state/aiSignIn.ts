@@ -12,12 +12,12 @@ export type SignInState =
   | { kind: "done"; status: ProviderStatus }
   | { kind: "failed"; message: string };
 
-export function createSignIn(queryClient: QueryClient, provider: string) {
+export function createSignIn(queryClient: QueryClient, provider: string, reconnect: () => boolean = () => false) {
   const [status, setStatus] = createSignal<SignInState>({ kind: "idle" });
   const mutation = useMutation(
     () => ({
-      mutationFn: (input: { method: AiSignInMethod; operation: string }) => client.aiSignIn(provider, input.operation, input.method),
-      onSettled: () => refreshProviders(queryClient, provider),
+      mutationFn: (input: { method: AiSignInMethod; operation: string }) => client.aiSignIn(provider, input.operation, input.method, reconnect()),
+      onSettled: () => refreshProviders(queryClient, provider, false),
     }),
     () => queryClient,
   );
@@ -26,7 +26,10 @@ export function createSignIn(queryClient: QueryClient, provider: string) {
     if (current.kind !== "running" || event.operation !== current.operation || event.stage.kind !== "device_code") return;
     setStatus({ ...current, device: { url: event.stage.url, code: event.stage.code } });
   });
-  onCleanup(() => void listening.then((stop) => stop()));
+  onCleanup(() => {
+    cancel();
+    void listening.then((stop) => stop());
+  });
 
   async function start(method: AiSignInMethod): Promise<void> {
     const operation = nextAiId();

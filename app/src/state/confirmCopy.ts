@@ -411,7 +411,7 @@ export function clearHistoryCopy(repository: string): ConfirmCopy {
 
 export function removeProviderCopy(name: string, usedBy: readonly string[]): ConfirmCopy {
   const consequences = ["Any saved API key or sign-in token is deleted from the YForge database. Claude Code's own sign-in is not changed."];
-  if (usedBy.length > 0) consequences.push(`It is set up for ${usedBy.join(" and ")}, so ${usedBy.length === 1 ? "that feature loses its setup and turns" : "those features lose their setup and turn"} off.`);
+  if (usedBy.length > 0) consequences.push(`It is set up for ${usedBy.join(" and ")}, so ${usedBy.length === 1 ? "that tool pauses" : "those tools pause"} until you choose a replacement. Saved prompts and tool settings are kept.`);
   return { title: "Remove this AI provider?", names: [name], consequences, confirmLabel: "Remove provider" };
 }
 

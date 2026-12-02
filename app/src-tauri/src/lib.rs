@@ -20,27 +20,27 @@ use std::time::Instant;
 use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 use yforge_ai::{Ai, AiError, CachedStore, SecretStore, Selection, SqliteSecrets};
 use yforge_core::{
-    ActivityEntry, AiFeature, AiFeatureConfig, AiFeatureSummary, AiSignInEvent, AiSignInMethod,
-    AiSignInStage, AmendInfo, AppInfo, AppSettings, AppUiPrefs, AuthReply, BatchOutcome, BlameRun,
-    CachedPassphrases, CancelToken, ChangeArea, CheckoutOutcome, CheckoutTarget, CliInstall,
-    CommitDetails, CommitDraft, ComposeGroup, ComposeProposal, ConflictFile, ConflictProposal,
-    ConflictSide, CoreError, CrashRecord, CrashReport, CreatePull, DiffHunk, ErrorKind,
-    ErrorPayload, Explanation, FileAtRevision, FileDiff, FileRevision, FolderRemoved, FolderScan,
-    ForceLease, ForcePushPlan, GitHost, GitHostDraft, GitHostProblem, GitHostProvider,
-    GitHostSignInEvent, GitHostSignInMethod, GitHostSignInOptions, GraphPage, GraphVisibility,
-    Identity, IdentityField, IntegrationPreview, JiraConnection, JiraIssueList, JiraIssueLookup,
-    JiraKind, LaunchpadPulls, LostCommit, ManagedRepo, MatchedRepo, MergeMode, MessageEdit,
-    ModelInfo, OperationKind, OperationOutcome, OperationProgress, PassphraseStore, Planned,
-    PlatformConnection, PlatformKind, PlatformOAuthMethod, PlatformOAuthStage, PlatformSignInEvent,
-    PrDetail, Progress, ProviderInput, ProviderKind, ProviderStatus, ProviderSummary,
-    ProviderUpdate, PullList, PullMode, PullOutcome, PullReport, PullRequest, PushTarget,
-    RebaseOutcome, RebasePlan, RebaseResult, RebaseStep, RecentRepo, RecentStatus, RecomposeGroup,
-    RecomposePreview, RecomposeProposal, RecomposeResult, ReflogEntry, RemoteInfo, RepoAlias,
-    RepoChanged, RepoRemoved, RepoSettings, RepoSnapshot, RepoUiPrefs, RepoWatcher, Repositories,
-    Rescan, ResetMode, RevisionRange, ScannedFolder, SearchResult, Secrets, SnapshotChange,
-    SnapshotInfo, SqlitePassphrases, SshKey, StashDetails, StashDraft, StashRestore, StashTarget,
-    Submodule, SwitchStash, TabSession, TagDeletion, UrlIdentity, UsageRecord, WorktreeIntegration,
-    WorktreeRemoval, WorktreeStatus,
+    ActivityEntry, AiFeature, AiFeatureConfig, AiFeatureSummary, AiModelSelection, AiSignInEvent,
+    AiSignInMethod, AiSignInStage, AmendInfo, AppInfo, AppSettings, AppUiPrefs, AuthReply,
+    BatchOutcome, BlameRun, CachedPassphrases, CancelToken, ChangeArea, CheckoutOutcome,
+    CheckoutTarget, CliInstall, CommitDetails, CommitDraft, ComposeGroup, ComposeProposal,
+    ConflictFile, ConflictProposal, ConflictSide, CoreError, CrashRecord, CrashReport, CreatePull,
+    DiffHunk, ErrorKind, ErrorPayload, Explanation, FileAtRevision, FileDiff, FileRevision,
+    FolderRemoved, FolderScan, ForceLease, ForcePushPlan, GitHost, GitHostDraft, GitHostProblem,
+    GitHostProvider, GitHostSignInEvent, GitHostSignInMethod, GitHostSignInOptions, GraphPage,
+    GraphVisibility, Identity, IdentityField, IntegrationPreview, JiraConnection, JiraIssueList,
+    JiraIssueLookup, JiraKind, LaunchpadPulls, LostCommit, ManagedRepo, MatchedRepo, MergeMode,
+    MessageEdit, ModelInfo, OperationKind, OperationOutcome, OperationProgress, PassphraseStore,
+    Planned, PlatformConnection, PlatformKind, PlatformOAuthMethod, PlatformOAuthStage,
+    PlatformSignInEvent, PrDetail, Progress, ProviderInput, ProviderKind, ProviderStatus,
+    ProviderSummary, ProviderUpdate, PullList, PullMode, PullOutcome, PullReport, PullRequest,
+    PushTarget, RebaseOutcome, RebasePlan, RebaseResult, RebaseStep, RecentRepo, RecentStatus,
+    RecomposeGroup, RecomposePreview, RecomposeProposal, RecomposeResult, ReflogEntry, RemoteInfo,
+    RepoAlias, RepoChanged, RepoRemoved, RepoSettings, RepoSnapshot, RepoUiPrefs, RepoWatcher,
+    Repositories, Rescan, ResetMode, RevisionRange, ScannedFolder, SearchResult, Secrets,
+    SnapshotChange, SnapshotInfo, SqlitePassphrases, SshKey, StashDetails, StashDraft,
+    StashRestore, StashTarget, Submodule, SwitchStash, TabSession, TagDeletion, UrlIdentity,
+    UsageRecord, WorktreeIntegration, WorktreeRemoval, WorktreeStatus,
 };
 use yforge_core::{
     BranchComparison, MergePrediction, MergePredictor, PullChecks, PullRequestDisclosure,
@@ -4711,6 +4711,44 @@ async fn ai_models(
 }
 
 #[tauri::command]
+async fn ai_default_model(
+    data: State<'_, DataDir>,
+    ai: State<'_, AiState>,
+) -> Result<Option<AiModelSelection>, ErrorPayload> {
+    ai.0.default_model(&data_dir(&data))
+        .await
+        .map_err(ai_payload)
+}
+
+#[tauri::command]
+async fn ai_default_model_set(
+    data: State<'_, DataDir>,
+    ai: State<'_, AiState>,
+    selection: Option<AiModelSelection>,
+) -> Result<Option<AiModelSelection>, ErrorPayload> {
+    ai.0.set_default_model(&data_dir(&data), selection)
+        .await
+        .map_err(ai_payload)
+}
+
+#[tauri::command]
+async fn ai_reconnect_key(
+    data: State<'_, DataDir>,
+    ai: State<'_, AiState>,
+    operations: State<'_, Operations>,
+    provider: String,
+    id: String,
+    key: Option<String>,
+) -> Result<ProviderStatus, ErrorPayload> {
+    let token = operations.running.register(&id, CancelToken::new())?;
+    let result =
+        ai.0.reconnect_key(&data_dir(&data), &provider, key.as_deref(), &token)
+            .await;
+    operations.running.finish(&id);
+    result.map_err(ai_payload)
+}
+
+#[tauri::command]
 async fn ai_feature_config_list(
     data: State<'_, DataDir>,
     ai: State<'_, AiState>,
@@ -4729,6 +4767,7 @@ async fn ai_feature_config_list(
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 async fn ai_feature_config_set(
     data: State<'_, DataDir>,
     ai: State<'_, AiState>,
@@ -4736,6 +4775,8 @@ async fn ai_feature_config_set(
     provider_id: String,
     model_id: String,
     prompt_template: String,
+    context_window: Option<u32>,
+    reasoning_effort: Option<String>,
 ) -> Result<AiFeatureSummary, ErrorPayload> {
     log::debug!(
         "ai_feature_config_set feature={feature:?} provider_id={provider_id} model_id={model_id} prompt_chars={}",
@@ -4746,6 +4787,8 @@ async fn ai_feature_config_set(
         provider_id,
         model_id,
         prompt_template,
+        context_window,
+        reasoning_effort,
     };
     let result =
         ai.0.set_feature(&data_dir(&data), config)
@@ -4810,6 +4853,7 @@ fn stage_name(stage: &AiSignInStage) -> &'static str {
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 async fn ai_sign_in<R: Runtime>(
     app: AppHandle<R>,
     data: State<'_, DataDir>,
@@ -4818,31 +4862,38 @@ async fn ai_sign_in<R: Runtime>(
     provider: String,
     id: String,
     method: AiSignInMethod,
+    reconnect: Option<bool>,
 ) -> Result<ProviderStatus, ErrorPayload> {
     log::debug!("ai_sign_in provider={provider} id={id} method={method:?}");
     let token = operations.running.register(&id, CancelToken::new())?;
     let emitter = app.clone();
     let (operation, target) = (id.clone(), provider.clone());
-    let result =
-        ai.0.sign_in(&data_dir(&data), &provider, method, &token, &move |stage| {
-            log::debug!(
-                "ai-sign-in operation={operation} stage={}",
-                stage_name(&stage)
-            );
-            if let AiSignInStage::Browser { url } = &stage {
-                open_in_browser(url);
-            }
-            let event = AiSignInEvent {
-                operation: operation.clone(),
-                provider: target.clone(),
-                stage,
-            };
-            if let Err(error) = emitter.emit(AI_SIGN_IN_EVENT, event) {
-                log::warn!("could not emit {AI_SIGN_IN_EVENT}: {error}");
-            }
-        })
-        .await
-        .map_err(ai_payload);
+    let on_stage = move |stage| {
+        log::debug!(
+            "ai-sign-in operation={operation} stage={}",
+            stage_name(&stage)
+        );
+        if let AiSignInStage::Browser { url } = &stage {
+            open_in_browser(url);
+        }
+        let event = AiSignInEvent {
+            operation: operation.clone(),
+            provider: target.clone(),
+            stage,
+        };
+        if let Err(error) = emitter.emit(AI_SIGN_IN_EVENT, event) {
+            log::warn!("could not emit {AI_SIGN_IN_EVENT}: {error}");
+        }
+    };
+    let dir = data_dir(&data);
+    let result = if reconnect == Some(true) {
+        ai.0.reconnect_subscription(&dir, &provider, method, &token, &on_stage)
+            .await
+    } else {
+        ai.0.sign_in(&dir, &provider, method, &token, &on_stage)
+            .await
+    }
+    .map_err(ai_payload);
     operations.running.finish(&id);
     log_outcome("ai_sign_in", &result, |status| format!("{status:?}"));
     result
@@ -5255,9 +5306,11 @@ async fn ai_compose_pull_request<R: Runtime>(
     source: String,
     target: String,
     template: String,
+    expected_model: Option<AiModelSelection>,
 ) -> Result<PullRequestDraft, ErrorPayload> {
     log::debug!("ai_compose_pull_request path={path} id={id} source={source} target={target}");
-    let result = compose_pull_request(&app, path, id, source, target, template).await;
+    let result =
+        compose_pull_request(&app, path, id, source, target, template, expected_model).await;
     log_outcome("ai_compose_pull_request", &result, |draft| {
         format!("title_trimmed={}", draft.title_trimmed)
     });
@@ -5271,6 +5324,7 @@ async fn compose_pull_request<R: Runtime>(
     source: String,
     target: String,
     template: String,
+    expected_model: Option<AiModelSelection>,
 ) -> Result<PullRequestDraft, ErrorPayload> {
     let ai = app.state::<AiState>();
     let log = app.state::<ActivityLog>();
@@ -5279,6 +5333,14 @@ async fn compose_pull_request<R: Runtime>(
         ai.0.resolve(&app.state::<DataDir>().0, AiFeature::ComposePullRequest)
             .await
             .map_err(ai_payload)?;
+    if expected_model.is_some_and(|expected| {
+        expected.provider_id != selection.config.id || expected.model_id != selection.model
+    }) {
+        return Err(ai_payload(AiError::NotConfigured {
+            detail: "The AI provider or model changed. Review what Generate sends and try again."
+                .to_owned(),
+        }));
+    }
     let call = AiCall {
         app,
         log: log.inner(),
@@ -6404,6 +6466,9 @@ fn register_parts<R: Runtime>(
             ai_provider_sign_out,
             ai_models,
             ai_feature_config_list,
+            ai_default_model,
+            ai_default_model_set,
+            ai_reconnect_key,
             ai_feature_config_set,
             ai_feature_config_enable,
             ai_feature_config_reset,

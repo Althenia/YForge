@@ -40,7 +40,7 @@ export const CONTEXT_TOKEN = "{context}";
 
 export const featuresOptions = () => ({ queryKey: aiKeys.features, queryFn: () => client.aiFeatureConfigList() });
 
-export type FeatureDraft = { providerId: string; modelId: string; promptTemplate: string };
+export type FeatureDraft = { providerId: string; modelId: string; promptTemplate: string; contextWindow?: number; reasoningEffort?: string };
 
 export type FeatureProblems = { providerId?: string; modelId?: string; promptTemplate?: string };
 
@@ -50,6 +50,8 @@ export function featureDraft(summary: AiFeatureSummary | undefined): FeatureDraf
     providerId: config?.provider_id ?? "",
     modelId: config?.model_id ?? "",
     promptTemplate: config?.prompt_template ?? summary?.default_prompt_template ?? "",
+    ...(config?.context_window === undefined ? {} : { contextWindow: config.context_window }),
+    ...(config?.reasoning_effort === undefined ? {} : { reasoningEffort: config.reasoning_effort }),
   };
 }
 
@@ -73,7 +75,7 @@ export function featureFailure(failure: unknown): string | undefined {
 export const SWITCH_REASON = "Choose a provider and model to turn this on";
 
 export function featureSwitchReason(summary: AiFeatureSummary | undefined): string | undefined {
-  return summary?.config === null || summary?.config === undefined ? SWITCH_REASON : undefined;
+  return summary?.effective === undefined && !summary?.config?.provider_id ? SWITCH_REASON : undefined;
 }
 
 export function featureAvailable(summaries: readonly AiFeatureSummary[] | undefined, feature: AiFeature): boolean {

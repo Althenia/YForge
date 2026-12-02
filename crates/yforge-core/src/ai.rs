@@ -144,6 +144,7 @@ pub struct ProviderUpdate {
 pub enum ProviderStatus {
     Ready,
     SignedOut,
+    Expired,
     KeyMissing,
     KeyRejected,
     Unreachable { message: String },
@@ -156,12 +157,15 @@ pub struct ProviderSummary {
     pub status: ProviderStatus,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct ModelInfo {
     pub id: String,
     pub display_name: String,
     #[ts(optional = nullable)]
     pub context_window: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub reasoning_efforts: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -242,11 +246,23 @@ pub struct PullRequestDraft {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct AiModelSelection {
+    pub provider_id: String,
+    pub model_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct AiFeatureConfig {
     pub feature: AiFeature,
     pub provider_id: String,
     pub model_id: String,
     pub prompt_template: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub context_window: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub reasoning_effort: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
@@ -256,6 +272,12 @@ pub struct AiFeatureSummary {
     pub config: Option<AiFeatureConfig>,
     pub enabled: bool,
     pub available: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub effective: Option<AiModelSelection>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub unavailable_reason: Option<String>,
     pub default_prompt_template: String,
 }
 
