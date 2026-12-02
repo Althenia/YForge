@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { RepoSnapshot } from "../ipc/bindings/RepoSnapshot";
-import { authFailure, authFix, AUTH_HINT, DEFAULT_PULL_MODE, fetchMenu, freshness, FRESH_SECONDS, isDiverged, OFFLINE_REASON, pullMenu, pullModes, runningText, syncMenu } from "./syncModel";
+import { authFailure, authFix, AUTH_HINT, DEFAULT_PULL_MODE, fetchMenu, freshness, FRESH_SECONDS, OFFLINE_REASON, pullMenu, pullModes, pushMenu, runningText, syncMenu } from "./syncModel";
 import type { MenuEntry } from "./refMenu";
 import { fetchResult, nextStepOf, pullResult, refsKey } from "./syncModel";
 
@@ -128,13 +128,11 @@ describe("sync menu", () => {
 });
 
 describe("diverged branches", () => {
-  it("is diverged only when both ahead and behind are positive", () => {
-    const counts = (ahead: number, behind: number) => snapshot({ upstream: { name: "o/m", ahead_behind: { ahead, behind } } });
-    expect(isDiverged(counts(2, 1))).toBe(true);
-    expect(isDiverged(counts(2, 0))).toBe(false);
-    expect(isDiverged(counts(0, 3))).toBe(false);
-    expect(isDiverged(snapshot({ upstream: null }))).toBe(false);
-    expect(isDiverged(snapshot({ upstream: { name: "o/m", ahead_behind: null } }))).toBe(false);
+  it.each([0, 2])("offers explicit force push when %i ahead and behind", (ahead) => {
+    const tracked = snapshot({ upstream: { name: "origin/main", ahead_behind: { ahead, behind: 1 } } });
+    expect(pushMenu(tracked, false)).toContainEqual(expect.objectContaining({ id: "force_push", label: ["Force Push with Lease…"] }));
+    expect(reasons(pushMenu(tracked, true)).force_push).toBe("Another sync is running");
+    expect(reasons(pushMenu(tracked, false, true)).force_push).toBe("You are offline");
   });
 
   it("enables Push on a diverged branch while retaining offline and busy restrictions", () => {

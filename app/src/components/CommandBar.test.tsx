@@ -99,6 +99,7 @@ function mountActions(shape: RepoSnapshot, sync: SyncState = { kind: "idle" }, w
     openFetchMenu: () => calls.push("fetch-menu"),
     openPullMenu: () => calls.push("pull-menu"),
     openPushTo: () => calls.push("push-to"),
+    openPushMenu: () => calls.push("push-menu"),
     openStashForm: () => calls.push("stash"),
     openBranchPicker: () => calls.push("branch-picker"),
     openCreateBranch: () => calls.push("branch"),
@@ -155,9 +156,9 @@ describe("fetch, pull, and push", () => {
     host.querySelector<HTMLButtonElement>('button[aria-label="Pull menu"]')?.click();
     button("Push")?.click();
     expect(host.querySelector('[role="group"][aria-label="Push"] button[aria-haspopup="menu"]')).not.toBeNull();
-    host.querySelector<HTMLButtonElement>('[role="group"][aria-label="Push"] button[aria-label="Push to…"]')?.click();
+    host.querySelector<HTMLButtonElement>('[role="group"][aria-label="Push"] button[aria-label="Push menu"]')?.click();
 
-    expect(calls).toEqual(["fetch", "fetch-menu", "pull", "pull-menu", "push", "push-to"]);
+    expect(calls).toEqual(["fetch", "fetch-menu", "pull", "pull-menu", "push", "push-menu"]);
     expect(host.querySelector('[role="group"][aria-label="Fetch"] button[aria-haspopup="menu"]')).not.toBeNull();
     expect(host.querySelector('[role="group"][aria-label="Pull"] button[aria-haspopup="menu"]')).not.toBeNull();
     expect(button("Push")?.getAttribute("aria-haspopup")).toBeNull();
@@ -179,7 +180,7 @@ describe("fetch, pull, and push", () => {
     expect(dirty.button("Push")?.disabled).toBe(true);
     expect(dirty.host.querySelector<HTMLButtonElement>('button[aria-label="Fetch menu"]')?.disabled).toBe(true);
     expect(dirty.host.querySelector<HTMLButtonElement>('button[aria-label="Pull menu"]')?.disabled).toBe(true);
-    expect(dirty.host.querySelector<HTMLButtonElement>('[role="group"][aria-label="Push"] button[aria-label="Push to…"]')?.disabled).toBe(true);
+    expect(dirty.host.querySelector<HTMLButtonElement>('[role="group"][aria-label="Push"] button[aria-label="Push menu"]')?.disabled).toBe(true);
   });
 
   it("enables Push when the branch has diverged and routes it through the ordinary Push action", () => {
@@ -188,7 +189,7 @@ describe("fetch, pull, and push", () => {
     expect(button("Push")?.disabled).toBe(false);
     button("Push")?.click();
     expect(calls).toEqual(["push"]);
-    expect(host.querySelector<HTMLButtonElement>('[role="group"][aria-label="Push"] button[aria-label="Push to…"]')?.disabled).toBe(false);
+    expect(host.querySelector<HTMLButtonElement>('[role="group"][aria-label="Push"] button[aria-label="Push menu"]')?.disabled).toBe(false);
     expect(button("Pull")?.disabled).toBe(false);
     expect(button("Fetch")?.disabled).toBe(false);
     expect(button("Stash")?.disabled).toBe(false);

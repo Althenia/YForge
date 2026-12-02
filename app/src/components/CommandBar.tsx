@@ -8,7 +8,7 @@ import { changeTotal } from "../state/changes";
 import { pushRemote, type MenuEntry } from "../state/refMenu";
 import type { Anchor, RepoActions } from "../state/repoActions";
 import { SHORTCUTS } from "../state/shortcuts";
-import { DEFAULT_PULL_MODE, fetchMenu, pullMenu, syncMenu } from "../state/syncModel";
+import { DEFAULT_PULL_MODE, fetchMenu, pullMenu, pushMenu, syncMenu } from "../state/syncModel";
 import { createToolbarLabels } from "../state/viewport";
 import { Icon } from "./Icon";
 import { tip } from "./Tooltip";
@@ -142,7 +142,7 @@ export function CommandBar(props: {
   const fetchReason = () => reasonOf(fetchMenu(props.snapshot, syncing(), offline()), "fetch");
   const pullReason = () => reasonOf(pullMenu(props.snapshot, syncing(), mode(), offline()), `pull:${mode()}`);
   const pushReason = () => reasonOf(syncMenu(props.snapshot, syncing(), mode(), offline()), "push");
-  const pushToReason = () => reasonOf(syncMenu(props.snapshot, syncing(), mode(), offline()), "push_to");
+  const pushToReason = () => reasonOf(pushMenu(props.snapshot, syncing(), offline()), "push_to");
   const stashReason = () => {
     if (syncing()) return "A sync is running";
     const counts = props.snapshot.counts;
@@ -233,9 +233,9 @@ export function CommandBar(props: {
             reason={pushReason()}
             menuDisabled={pushToReason() !== undefined}
             menuReason={pushToReason()}
-            menuLabel="Push to…"
+            menuLabel="Push menu"
             onClick={() => void props.actions.push()}
-            onMenu={(event) => props.actions.openPushTo(below(event.currentTarget))}
+            onMenu={(event) => props.actions.openPushMenu(below(event.currentTarget))}
           />
         }
       >

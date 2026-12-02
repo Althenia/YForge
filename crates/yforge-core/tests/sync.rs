@@ -456,6 +456,84 @@ fn force_with_lease_replaces_the_remote_branch_after_a_rewrite() {
 }
 
 #[test]
+fn force_with_lease_can_move_a_behind_only_upstream_without_pushing_tags() {
+    let pair = pair();
+    let local = pair.repo.git(&["rev-parse", "HEAD"]);
+    let remote = pair
+        .repo
+        .commit_in(&pair.other, "behind.txt", "b", "Remote-only change");
+    pair.repo.run_in(&pair.other, &["push", "-q"]);
+    pair.repo.git(&["fetch", "-q"]);
+    pair.repo.git(&["tag", "-am", "Local tag", "local-only"]);
+
+    let plan = push_plan(&pair.repo.path).unwrap();
+    assert_eq!(plan.lease.local_sha, local);
+    assert_eq!(plan.lease.expected_sha, remote);
+    assert_eq!(plan.replaced.count, 1);
+    assert_eq!(
+        push(&pair.repo.path, &CancelToken::new(), &mut no_progress())
+            .unwrap_err()
+            .kind(),
+        ErrorKind::PushRejected
+    );
+    assert_eq!(remote_head(&pair, "main"), remote);
+    pair.repo.git(&["config", "push.followTags", "true"]);
+    push_force(
+        &pair.repo.path,
+        &plan.lease,
+        &CancelToken::new(),
+        &mut no_progress(),
+    )
+    .unwrap();
+    assert_eq!(remote_head(&pair, "main"), local);
+    assert!(pair
+        .repo
+        .run_in(&pair.remote, &["tag", "--list"])
+        .is_empty());
+}
+
+#[test]
+fn force_with_lease_rejects_a_local_tip_that_changed_after_review() {
+    let pair = pair();
+    let rewritten = rewrite(&pair);
+    let plan = push_plan(&pair.repo.path).unwrap();
+    assert_eq!(plan.lease.local_sha, rewritten);
+    pair.repo
+        .commit("later.txt", "later", "Different local tip");
+
+    let error = push_force(
+        &pair.repo.path,
+        &plan.lease,
+        &CancelToken::new(),
+        &mut no_progress(),
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("local branch tip changed"));
+    assert_eq!(remote_head(&pair, "main"), plan.lease.expected_sha);
+}
+
+#[test]
+fn force_with_lease_respects_the_server_rejecting_non_fast_forwards() {
+    let pair = pair();
+    rewrite(&pair);
+    let plan = push_plan(&pair.repo.path).unwrap();
+    pair.repo.run_in(
+        &pair.remote,
+        &["config", "receive.denyNonFastForwards", "true"],
+    );
+
+    let error = push_force(
+        &pair.repo.path,
+        &plan.lease,
+        &CancelToken::new(),
+        &mut no_progress(),
+    )
+    .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::PushRejected);
+    assert_eq!(remote_head(&pair, "main"), plan.lease.expected_sha);
+}
+
+#[test]
 fn force_with_lease_is_rejected_when_the_remote_moved_after_the_plan() {
     let pair = pair();
     rewrite(&pair);
@@ -467,6 +545,10 @@ fn force_with_lease_is_rejected_when_the_remote_moved_after_the_plan() {
         .commit_in(&pair.other, "c.txt", "c\n", "Someone else's work");
     pair.repo.run_in(&pair.other, &["push", "-q"]);
 
+    // A background fetch may update tracking, but cannot replace the reviewed OID.
+    pair.repo.git(&["fetch", "-q"]);
+    assert_eq!(pair.repo.git(&["rev-parse", "@{upstream}"]), moved);
+
     let error = push_force(
         &pair.repo.path,
         &plan.lease,
@@ -477,6 +559,26 @@ fn force_with_lease_is_rejected_when_the_remote_moved_after_the_plan() {
 
     assert_eq!(error.kind(), ErrorKind::PushRejected);
     assert_eq!(remote_head(&pair, "main"), moved);
+}
+
+#[test]
+fn force_with_lease_reports_no_update_if_the_remote_already_has_the_reviewed_tip() {
+    let pair = pair();
+    let rewritten = rewrite(&pair);
+    let plan = push_plan(&pair.repo.path).unwrap();
+    pair.repo
+        .git(&["push", "-q", "origin", "+HEAD:refs/heads/main"]);
+
+    let error = push_force(
+        &pair.repo.path,
+        &plan.lease,
+        &CancelToken::new(),
+        &mut no_progress(),
+    )
+    .unwrap_err();
+
+    assert!(error.to_string().contains("Nothing was replaced"));
+    assert_eq!(remote_head(&pair, "main"), rewritten);
 }
 
 #[test]

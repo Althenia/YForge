@@ -90,11 +90,6 @@ export const pullModes: ReadonlyArray<{ mode: PullMode; label: string }> = [
 
 export const DEFAULT_PULL_MODE: PullMode = "fast_forward_or_merge";
 
-export function isDiverged(snapshot: Pick<RepoSnapshot, "upstream">): boolean {
-  const counts = snapshot.upstream?.ahead_behind;
-  return counts != null && counts.ahead > 0 && counts.behind > 0;
-}
-
 export const OFFLINE_REASON = "You are offline";
 
 const withReason = (reason: string | undefined) => (reason === undefined ? {} : { disabledReason: reason });
@@ -131,6 +126,15 @@ export function pullMenu(snapshot: RepoSnapshot, busy: boolean, defaultMode: Pul
     ...(entry.mode === defaultMode ? { note: "default", shortcut: SHORTCUTS.pull } : {}),
     ...withReason(reason),
   }));
+}
+
+export function pushMenu(snapshot: RepoSnapshot, busy: boolean, offline = false): MenuEntry[] {
+  const reason = syncReasons(snapshot, busy, offline).push;
+  const forceReason = reason ?? (snapshot.upstream === null ? "Set an upstream branch first" : undefined);
+  return [
+    { kind: "item", id: "push_to", label: ["Push to…"], icon: "push", ...withReason(reason) },
+    { kind: "item", id: "force_push", label: ["Force Push with Lease…"], icon: "push", ...withReason(forceReason) },
+  ];
 }
 
 export function syncMenu(snapshot: RepoSnapshot, busy: boolean, defaultMode: PullMode = DEFAULT_PULL_MODE, offline = false): MenuEntry[] {

@@ -460,78 +460,31 @@ describe("sync", () => {
     expect(session.notice()).toBeUndefined();
   });
 
-  it("pushes a tracked branch and lets a rejected push with local commits offer the force-with-lease dialog", async () => {
-    const plan = { lease: { remote: "origin", branch: "main", remote_ref: "refs/heads/main", expected_sha: "f86d53a" }, upstream: "origin/main", replaced: { count: 0, commits: [] } };
-    const ahead = snapshot({ upstream: { name: "origin/main", ahead_behind: { ahead: 1, behind: 0 } } });
-    const { actions, calls } = setup((call) => {
-      if (call.cmd === "push") throw rejection("push_rejected", "The remote rejected the push");
-      return call.cmd === "push_plan" ? plan : null;
-    }, ahead);
-
-    await actions.push();
-    await new Promise((resolve) => setTimeout(resolve, 0));
-
-    expect(calls.map((call) => call.cmd)).toContain("push_plan");
-    expect(actions.dialog()?.copy.title).toBe("Force push with lease");
-  });
-
-  it("tells the user to pull when a rejected push has nothing of theirs to force", async () => {
-    const { actions, session } = setup((call) => {
-      if (call.cmd === "push") throw rejection("push_rejected", "The remote rejected the push");
+  it.each([0, 2])("keeps ordinary Push safe when %i ahead and behind", async (ahead) => {
+    const upstream = { name: "origin/main", ahead_behind: { ahead, behind: 1 } };
+    const { actions, names, session } = setup((call) => {
+      if (call.cmd === "push") throw rejection("push_rejected", "The remote rejected the push", "! [rejected] main -> main (non-fast-forward)");
       return null;
-    });
+    }, snapshot({ upstream }));
 
     await actions.push();
 
-    expect(session.notice()).toBe("Push failed: the remote has commits you do not have; pull first");
+    expect(names()).toEqual(["push", "repo_open"]);
+    expect(session.notice()).toContain("Push menu → Force Push with Lease");
     expect(actions.dialog()).toBeUndefined();
-  });
-
-  it("opens the force-with-lease confirmation directly on diverged Push, with no strip notice, and Cancel changes nothing", async () => {
-    const plan = { lease: { remote: "origin", branch: "main", remote_ref: "refs/heads/main", expected_sha: "c4d5e6f" }, upstream: "origin/main", replaced: { count: 1, commits: [{ sha: "c4d5e6fabc", summary: "Fix the proxy timeout" }] } };
-    const diverged = snapshot({ upstream: { name: "origin/main", ahead_behind: { ahead: 2, behind: 1 } } });
-    const { actions, names, session } = setup((call) => (call.cmd === "push_plan" ? plan : null), diverged);
-
-    expect(actions.notices()).toEqual([]);
-    expect(names()).toEqual([]);
-    await actions.push();
-    await new Promise((resolve) => setTimeout(resolve, 0));
-
-    expect(names()).toEqual(["push_plan"]);
-    expect(actions.dialog()?.copy.title).toBe("Force push with lease");
-    expect(actions.dialog()?.copy.names).toContain("c4d5e6f Fix the proxy timeout");
-    expect(actions.dialog()?.copy.warning).toBe(true);
-    expect(actions.dialog()?.copy.consequences.join(" ")).toContain("Lease: origin/main must still be at c4d5e6f");
-    expect(actions.notices()).toEqual([]);
-    actions.closeDialog();
-    expect(actions.dialog()).toBeUndefined();
-    expect(names()).toEqual(["push_plan"]);
-    expect(actions.sync()).toEqual({ kind: "idle" });
-    expect(session.snapshot().upstream).toEqual(diverged.upstream);
-  });
-
-  it("confirms diverged Push with the reviewed lease and no result chip", async () => {
-    const plan = { lease: { remote: "origin", branch: "main", remote_ref: "refs/heads/main", expected_sha: "c4d5e6f" }, upstream: "origin/main", replaced: { count: 1, commits: [{ sha: "c4d5e6fabc", summary: "Fix the proxy timeout" }] } };
-    const { actions, calls } = setup((call) => (call.cmd === "push_plan" ? plan : null), snapshot({ upstream: { name: "origin/main", ahead_behind: { ahead: 2, behind: 1 } } }));
-    await actions.push();
-    expect(actions.dialog()).toBeDefined();
-    await actions.dialog()?.run(false);
-    expect(calls.find((call) => call.cmd === "push_force")?.args).toMatchObject({ lease: plan.lease });
-    expect(calls.some((call) => call.cmd === "push")).toBe(false);
-    expect(actions.sync()).toEqual({ kind: "idle" });
   });
 
   it("force pushes with the lease from the plan and reports a rejected lease", async () => {
-    const plan = { lease: { remote: "origin", branch: "main", remote_ref: "refs/heads/main", expected_sha: "f86d53a" }, upstream: "origin/main", replaced: { count: 0, commits: [] } };
+    const plan = { lease: { remote: "origin", branch: "main", remote_ref: "refs/heads/main", expected_sha: "f86d53a", local_sha: "a".repeat(40) }, upstream: "origin/main", replaced: { count: 0, commits: [] } };
     const { actions, calls, session } = setup((call) => {
-      if (call.cmd === "push_force") throw rejection("push_rejected", "The remote rejected the push");
+      if (call.cmd === "push_force") throw rejection("push_rejected", "The remote rejected the push", "! [rejected] (stale info)");
       return null;
     });
 
     await actions.confirmForcePush(plan);
 
     expect(calls.find((call) => call.cmd === "push_force")?.args).toMatchObject({ lease: plan.lease });
-    expect(session.notice()).toMatch(/nothing was replaced/);
+    expect(session.notice()).toMatch(/Nothing was replaced/);
     expect(actions.dialog()).toBeUndefined();
   });
 
@@ -2201,7 +2154,7 @@ describe("operation pill and result chip (S73)", () => {
 
   it("shows Force push stage, progress and Cancel while running, then clears without a result chip", async () => {
     let release: () => void = () => undefined;
-    const plan = { lease: { remote: "origin", branch: "main", remote_ref: "refs/heads/main", expected_sha: "c4d5e6f" }, upstream: "origin/main", replaced: { count: 0, commits: [] } };
+    const plan = { lease: { remote: "origin", branch: "main", remote_ref: "refs/heads/main", expected_sha: "c4d5e6f", local_sha: "a".repeat(40) }, upstream: "origin/main", replaced: { count: 0, commits: [] } };
     const { actions } = operations((call) => call.cmd === "push_force" ? new Promise<void>((resolve) => { release = resolve; }) : null, tracking(2, 1));
     const pushing = actions.confirmForcePush(plan);
     const running = actions.sync();
