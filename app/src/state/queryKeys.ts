@@ -20,6 +20,8 @@ export const gitHostKeys = {
 
 export const aiKeys = {
   providers: ["ai", "providers"] as const,
+  modelSettings: (provider: string, model: string) => ["ai", "model-settings", provider, model] as const,
+  defaultModel: ["ai", "default-model"] as const,
   features: ["ai", "features"] as const,
   models: (id: string) => ["ai", "models", id] as const,
 };

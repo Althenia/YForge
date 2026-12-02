@@ -274,3 +274,48 @@ async fn a_refresh_the_server_rejects_asks_to_sign_in_to_claude_code_again() {
     }
     assert!(h.secrets.accounts().is_empty());
 }
+
+#[tokio::test]
+async fn reconnect_rejects_bad_claude_code_credentials_without_overwriting_the_cached_sign_in() {
+    let h = Harness::new();
+    let fake = HttpFake::start(|request| {
+        assert!(request.path.starts_with("/v1/models"));
+        assert_eq!(request.method, "GET");
+        assert!(request.body.is_empty());
+        if request.header("authorization") == Some("Bearer rejected") {
+            Reply::status(401, "rejected")
+        } else {
+            Reply::ok(r#"{"data":[{"id":"claude-x"}]}"#)
+        }
+    });
+    let ai = h.ai_at(endpoints(&fake));
+    let id = claude_provider(&h, &ai).await;
+    let old =
+        json!({"accessToken": "old-good", "refreshToken": "old-refresh", "expiresAt": FAR_FUTURE})
+            .to_string();
+    store_tokens(&h, &id, &old);
+    h.claude_code_signs_in(&claude_blob("rejected", "r", FAR_FUTURE));
+
+    let cancel = CancelToken::new();
+    let sink = |_| {};
+    let reconnect =
+        || ai.reconnect_subscription(h.dir(), &id, AiSignInMethod::Browser, &cancel, &sink);
+    assert!(reconnect().await.is_err());
+    assert_eq!(
+        h.secrets.get(&format!("{id}:oauth")).unwrap().as_deref(),
+        Some(old.as_str())
+    );
+    assert_eq!(
+        ai.list(h.dir()).await.unwrap()[0].status,
+        ProviderStatus::Ready
+    );
+
+    h.claude_code_signs_in(&claude_blob("accepted", "r", FAR_FUTURE));
+    assert_eq!(reconnect().await.unwrap(), ProviderStatus::Ready);
+    let secret = h.secrets.get(&format!("{id}:oauth")).unwrap().unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&secret).unwrap()["accessToken"],
+        "accepted"
+    );
+    assert_eq!(ai.list(h.dir()).await.unwrap()[0].config.id, id);
+}

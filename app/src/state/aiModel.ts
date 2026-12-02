@@ -63,6 +63,8 @@ export function statusView(status: ProviderStatus): StatusView {
   switch (status.kind) {
     case "ready":
       return { label: "Ready", tone: "ok", icon: "check" };
+    case "expired":
+      return { label: "Expired", tone: "attention", icon: "warning", detail: "Reconnect to renew this sign-in." };
     case "signed_out":
       return { label: "Signed out", tone: "attention", icon: "warning" };
     case "key_missing":
@@ -142,10 +144,10 @@ export function aiFailure(failure: unknown): AiFailure | undefined {
 }
 
 export const PRIVACY_LINES: readonly string[] = [
-  "Nothing is sent until you run an AI action, and only to the provider you chose here.",
+  "Repository content is sent only when you run an AI action, and only to the tool’s effective provider. Connection checks and model lists send no repository content.",
   "Generate commit sends your staged diff and the subjects of your last 10 commits. Propose resolution sends each conflict's current, incoming, and base text with 3 lines of context. Propose with AI in Recompose sends the changes of the unpushed commits.",
   "Files named .env*, *.pem, *.key, id_rsa*, or credentials* are never sent; their names are listed as withheld. Large diffs are cut and binary files go by name only.",
   "Answers are drafts you review. Nothing is committed, rewritten, or written to a file for you.",
   "API keys, sign-in tokens, platform and Jira tokens, and saved SSH key passphrases are stored unencrypted in YForge's database on this Mac, so anyone who can read the database or its backups can read them. YForge never shows a saved secret again.",
-  "For a Claude Code subscription YForge reads Claude Code's sign-in from the macOS Keychain without changing it, and keeps its own copy of a token it refreshes in its database. YForge does not read the Codex CLI's sign-in.",
+  "For a Claude Code subscription YForge reads Claude Code's sign-in from the macOS Keychain without changing it, and keeps its own copy of a token it reconnects or refreshes in its database. YForge does not read the Codex CLI's sign-in.",
 ];

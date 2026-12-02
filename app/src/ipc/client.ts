@@ -95,6 +95,8 @@ import type { SnapshotChange } from "./bindings/SnapshotChange";
 import type { ReflogEntry } from "./bindings/ReflogEntry";
 import type { LostCommit } from "./bindings/LostCommit";
 import type { ModelInfo } from "./bindings/ModelInfo";
+import type { AiModelSettings } from "./bindings/AiModelSettings";
+import type { AiModelSelection } from "./bindings/AiModelSelection";
 import type { AiFeature } from "./bindings/AiFeature";
 import type { AiFeatureSummary } from "./bindings/AiFeatureSummary";
 import type { AiSignInEvent } from "./bindings/AiSignInEvent";
@@ -366,12 +368,17 @@ export const client = {
   aiProviderRemove: (id: string) => call<null>("ai_provider_remove", { id }),
   aiProviderTest: (id: string) => call<ProviderStatus>("ai_provider_test", { id }),
   aiProviderModels: (id: string) => call<ModelInfo[]>("ai_models", { providerId: id }),
+  aiModelSettings: (selection: AiModelSelection) => call<AiModelSettings>("ai_model_settings", { selection }),
+  aiModelSettingsSet: (selection: AiModelSelection, settings: AiModelSettings) => call<AiModelSettings>("ai_model_settings_set", { selection, settings }),
+  aiDefaultModel: () => call<AiModelSelection | null>("ai_default_model"),
+  aiDefaultModelSet: (selection: AiModelSelection | null) => call<AiModelSelection | null>("ai_default_model_set", { selection }),
+  aiReconnectKey: (provider: string, id: string, key: string | null) => call<ProviderStatus>("ai_reconnect_key", { provider, id, key }),
   aiFeatureConfigList: () => call<AiFeatureSummary[]>("ai_feature_config_list"),
-  aiFeatureConfigSet: (feature: AiFeature, providerId: string, modelId: string, promptTemplate: string) =>
-    call<AiFeatureSummary>("ai_feature_config_set", { feature, providerId, modelId, promptTemplate }),
+  aiFeatureConfigSet: (feature: AiFeature, providerId: string, modelId: string, promptTemplate: string, contextWindow?: number, reasoningEffort?: string) =>
+    call<AiFeatureSummary>("ai_feature_config_set", { feature, providerId, modelId, promptTemplate, ...(contextWindow === undefined ? {} : { contextWindow }), ...(reasoningEffort === undefined ? {} : { reasoningEffort }) }),
   aiFeatureConfigEnable: (feature: AiFeature, enabled: boolean) => call<AiFeatureSummary>("ai_feature_config_enable", { feature, enabled }),
   aiFeatureConfigReset: (feature: AiFeature) => call<AiFeatureSummary>("ai_feature_config_reset", { feature }),
-  aiSignIn: (provider: string, id: string, method: AiSignInMethod) => call<ProviderStatus>("ai_sign_in", { provider, id, method }),
+  aiSignIn: (provider: string, id: string, method: AiSignInMethod, reconnect = false) => call<ProviderStatus>("ai_sign_in", { provider, id, method, ...(reconnect ? { reconnect } : {}) }),
   aiGenerateCommitMessage: (path: string, id: string) => call<CommitDraft>("ai_generate_commit_message", { path, id }),
   aiGenerateAmendMessage: (path: string, id: string) => call<CommitDraft>("ai_generate_amend_message", { path, id }),
   lspStart: (path: string, file: string) => call<LspStarted>("lsp_start", { path, file }),
@@ -385,7 +392,7 @@ export const client = {
   composeApply: (path: string, groups: readonly ComposeGroup[]) => call<string[]>("compose_apply", { path, groups }),
   aiStashMessage: (path: string, id: string) => call<StashDraft>("ai_stash_message", { path, id }),
   aiPullRequestContext: (path: string, source: string, target: string) => call<PullRequestDisclosure>("ai_pull_request_context", { path, source, target }),
-  aiComposePullRequest: (path: string, id: string, source: string, target: string, template: string) => call<PullRequestDraft>("ai_compose_pull_request", { path, id, source, target, template }),
+  aiComposePullRequest: (path: string, id: string, source: string, target: string, template: string, expectedModel?: AiModelSelection) => call<PullRequestDraft>("ai_compose_pull_request", { path, id, source, target, template, ...(expectedModel === undefined ? {} : { expectedModel }) }),
   branchComparison: (path: string, source: string, target: string) => call<BranchComparison>("branch_comparison", { path, source, target }),
   mergePrediction: (path: string, id: string, ours: string, theirs: string) => call<MergePrediction>("merge_prediction", { path, id, ours, theirs }),
   pullRequestTemplate: (path: string) => call<string | null>("pull_request_template", { path }),

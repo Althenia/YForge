@@ -187,6 +187,8 @@ fn feature(feature: AiFeature, provider_id: &str, model_id: &str) -> AiFeatureCo
         provider_id: provider_id.to_owned(),
         model_id: model_id.to_owned(),
         prompt_template: format!("Do {} with {{context}}", feature.as_str()),
+        context_window: None,
+        reasoning_effort: None,
     }
 }
 
@@ -269,7 +271,7 @@ fn a_first_save_switches_a_feature_on_and_a_later_save_keeps_its_switch() {
 }
 
 #[test]
-fn a_feature_config_needs_an_existing_provider_and_dies_with_it() {
+fn an_override_requires_an_existing_provider_and_survives_its_removal() {
     let dir = data();
     let id = provider(dir.path(), "One");
     let other = provider(dir.path(), "Other");
@@ -283,7 +285,10 @@ fn a_feature_config_needs_an_existing_provider_and_dies_with_it() {
 
     assert_eq!(
         ai_feature_configs(dir.path()).unwrap(),
-        [(feature(AiFeature::ConflictFix, &other, "m"), true)]
+        [
+            (feature(AiFeature::Recompose, &id, "m"), true),
+            (feature(AiFeature::ConflictFix, &other, "m"), true)
+        ]
     );
 }
 
@@ -388,6 +393,8 @@ fn migration_seven_drops_the_provider_model_and_active_choice_and_keeps_features
                 provider_id: "openrouter-1".to_owned(),
                 model_id: "m/y".to_owned(),
                 prompt_template: "Do {context}".to_owned(),
+                context_window: None,
+                reasoning_effort: None,
             },
             true
         )]
@@ -480,5 +487,5 @@ fn migration_thirteen_keeps_saved_features_and_their_switches() {
     )
     .unwrap();
     ai_provider_delete(dir.path(), "openrouter-1").unwrap();
-    assert!(ai_feature_configs(dir.path()).unwrap().is_empty());
+    assert_eq!(ai_feature_configs(dir.path()).unwrap().len(), 3);
 }

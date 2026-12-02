@@ -75,16 +75,17 @@ export function ComposePullView(props: { session: RepoSession; platform: Platfor
   );
   const features = useQuery(featuresOptions, () => props.session.queryClient);
   const aiReady = () => featureAvailable(features.data, "compose_pull_request");
+  const aiRoute = () => features.data?.find((feature) => feature.feature === "compose_pull_request")?.effective;
   const disclosure = useQuery(
     () => ({
-      queryKey: [...repoKeys.all(path), "pull-ai-context", source(), targetRef()],
+      queryKey: [...repoKeys.all(path), "pull-ai-context", source(), targetRef(), aiRoute()?.provider_id, aiRoute()?.model_id],
       queryFn: () => client.aiPullRequestContext(path, source(), targetRef()),
       enabled: aiReady() && comparable(),
       retry: false,
     }),
     () => props.session.queryClient,
   );
-  const generation = createAiRun(props.session.queryClient, (id) => client.aiComposePullRequest(path, id, source(), targetRef(), template.data ?? ""));
+  const generation = createAiRun(props.session.queryClient, (id) => client.aiComposePullRequest(path, id, source(), targetRef(), template.data ?? "", aiRoute()));
   onCleanup(generation.cancel);
   const [replaced, setReplaced] = createSignal<{ title: string; body: string }>();
   const unpushed = () => source() !== "" && remote() !== "" && !snapshot().remote_branches.includes(`${remote()}/${source()}`);

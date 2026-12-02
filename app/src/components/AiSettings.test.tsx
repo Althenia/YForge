@@ -68,14 +68,14 @@ describe("AI providers", () => {
       summary("p2", { kind: "openrouter", name: "OpenRouter", has_api_key: true }, { kind: "key_rejected" }),
     ]);
 
-    expect(host.querySelector(".privacy-notice")?.textContent).toContain("Nothing is sent until you run an AI action");
+    expect(host.querySelector(".privacy-notice")?.textContent).toContain("Repository content is sent only when you run an AI action");
     expect(host.querySelector(".privacy-notice")?.textContent).toContain("Files named .env*");
     const storage = host.querySelector(".privacy-notice")?.textContent ?? "";
     expect(storage).toContain("stored unencrypted in YForge's database");
     expect(storage).toContain("anyone who can read the database or its backups can read them");
     expect(storage).toContain("never shows a saved secret again");
     expect(storage).toContain("reads Claude Code's sign-in from the macOS Keychain without changing it");
-    expect(storage).toContain("keeps its own copy of a token it refreshes in its database");
+    expect(storage).toContain("keeps its own copy of a token it reconnects or refreshes in its database");
     expect(storage).not.toContain("never reads");
     expect(storage).not.toContain("never in YForge's database");
     const rows = [...host.querySelectorAll(".provider-row")];
@@ -103,13 +103,13 @@ describe("AI providers", () => {
     expect(cards).toEqual(["ChatGPT", "Claude", "OpenRouter", "OpenAI-compatible"]);
   });
 
-  it("tells the add dialog's reader that each feature picks its own provider and model, never one provider to use", async () => {
+  it("explains that the add dialog sends repository content only for AI actions", async () => {
     const { host } = await mount([]);
 
     buttonNamed(host, "Add provider")?.click();
     await flush();
 
-    expect(dialog()?.textContent).toContain("Each feature picks its own provider and model in its card.");
+    expect(dialog()?.textContent).toContain("Repository content is sent only when you run an AI action.");
     expect(dialog()?.textContent).not.toContain("choose one to use");
   });
 
@@ -279,13 +279,42 @@ describe("AI providers", () => {
     expect(calls.find((call) => call.cmd === "ai_provider_remove")?.args).toEqual({ id: "p2" });
   });
 
-  it("names the features that lose their setup when their provider is removed", async () => {
+  it("names the tools that pause when their provider is removed", async () => {
     const used = featureList([{ config: { feature: "generate_commit", provider_id: "p2", model_id: "m", prompt_template: "{context}" }, enabled: true, available: true }]);
     const { host } = await mount([summary("p2", { kind: "openrouter", name: "OpenRouter", has_api_key: true })], () => undefined, used);
 
     host.querySelector<HTMLElement>('[aria-label="Remove OpenRouter"]')?.click();
     await flush();
 
-    expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain("It is set up for Generate commit message, so that feature loses its setup and turns off.");
+    expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain("It is set up for Generate commit message, so that tool pauses until you choose a replacement.");
+  });
+});
+
+describe("reconnecting an existing provider", () => {
+  it("checks a replacement key in place and surfaces failure without reloading models", async () => {
+    const { host, calls } = await mount([summary("p1", { kind: "openrouter", name: "OpenRouter", has_api_key: true })], ({ cmd }) =>
+      cmd === "ai_reconnect_key" ? Promise.reject({ kind: "ai_auth_required", message: "Replacement rejected" }) : undefined,
+    );
+    host.querySelector<HTMLButtonElement>('button[aria-label="Reconnect OpenRouter"]')!.click();
+    const input = dialog()?.querySelector<HTMLInputElement>('input[aria-label="Replacement API key"]');
+    type(input, "temporary-fixture-key");
+    buttonNamed(dialog()!, "Reconnect")!.click();
+    await flush(70);
+    expect(dialog()?.querySelector('[role="alert"]')?.textContent).toContain("Replacement rejected");
+    expect(host.querySelector(".provider-row")?.textContent).toContain("Ready");
+    expect(calls.filter((call) => ["ai_reconnect_key", "ai_models", "ai_provider_add", "ai_provider_update"].includes(call.cmd)))
+      .toEqual([{ cmd: "ai_reconnect_key", args: { provider: "p1", id: expect.any(String), key: "temporary-fixture-key" } }]);
+  });
+
+  it("opens the existing subscription reauthorization flow on the same provider record", async () => {
+    const { host, calls } = await mount([summary("p1", { kind: "chatgpt", name: "ChatGPT", auth_mode: "subscription" }, { kind: "expired" })],
+      ({ cmd }) => cmd === "ai_sign_in" ? { kind: "ready" } : undefined);
+    expect(host.querySelector(".provider-row")?.textContent).toContain("Expired");
+    host.querySelector<HTMLButtonElement>('button[aria-label="Reconnect ChatGPT"]')!.click();
+    buttonNamed(dialog()!, "Reconnect in browser")!.click();
+    await flush(70);
+    const call = calls.find((entry) => entry.cmd === "ai_sign_in");
+    expect(call?.args).toMatchObject({ provider: "p1", method: "browser", reconnect: true });
+    expect(calls.some((entry) => entry.cmd === "ai_models")).toBe(false);
   });
 });

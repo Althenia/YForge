@@ -73,10 +73,11 @@ pub async fn complete(
     connection: &Connection,
     model: &str,
     prompt: &Prompt,
+    effort: Option<&str>,
     limits: &Limits,
     cancel: &CancelToken,
 ) -> Result<String> {
-    let (path, body) = match connection.kind {
+    let (path, mut body) = match connection.kind {
         ProviderKind::Chatgpt => ("responses", responses_body(model, prompt)),
         ProviderKind::Claude => (
             "messages",
@@ -86,6 +87,18 @@ pub async fn complete(
             ("chat/completions", chat_body(model, prompt))
         }
     };
+    if let Some(effort) = effort {
+        match connection.kind {
+            ProviderKind::Chatgpt | ProviderKind::Openrouter => {
+                body["reasoning"] = json!({ "effort": effort });
+            }
+            ProviderKind::Claude => {
+                body["thinking"] = json!({ "type": "adaptive" });
+                body["output_config"] = json!({ "effort": effort });
+            }
+            ProviderKind::OpenaiCompatible => body["reasoning_effort"] = json!(effort),
+        }
+    }
     let request = Request::post(
         &connection.label,
         connection.url(path),
@@ -221,7 +234,37 @@ fn read_responses(connection: &Connection, stream: &str) -> Result<String> {
         .collect())
 }
 
+/// Probe authentication without sending any repository content.
+pub async fn check_connection(
+    connection: &Connection,
+    limits: &Limits,
+    cancel: Option<&CancelToken>,
+) -> Result<()> {
+    if connection.kind != ProviderKind::Openrouter {
+        return read_models(connection, limits, cancel).await.map(drop);
+    }
+    // OpenRouter's model catalog is public. /key authenticates the candidate key.
+    let request =
+        Request::get(&connection.label, connection.url("key")).headers(connection.headers());
+    let text = send(request, limits.status, cancel).await?.success()?;
+    let reply: Value = serde_json::from_str(&text)
+        .map_err(|_| connection.invalid("the key check did not return JSON"))?;
+    if reply.get("data").is_some_and(Value::is_object) {
+        Ok(())
+    } else {
+        Err(connection.invalid("the key check had no account data"))
+    }
+}
+
 pub async fn models(connection: &Connection, limits: &Limits) -> Result<Vec<ModelInfo>> {
+    read_models(connection, limits, None).await
+}
+
+async fn read_models(
+    connection: &Connection,
+    limits: &Limits,
+    cancel: Option<&CancelToken>,
+) -> Result<Vec<ModelInfo>> {
     let subscription_chatgpt =
         connection.kind == ProviderKind::Chatgpt && connection.mode == AuthMode::Subscription;
     let url = match (connection.kind, subscription_chatgpt) {
@@ -236,7 +279,7 @@ pub async fn models(connection: &Connection, limits: &Limits) -> Result<Vec<Mode
         _ => connection.url("models"),
     };
     let request = Request::get(&connection.label, url).headers(connection.headers());
-    let text = send(request, limits.status, None).await?.success()?;
+    let text = send(request, limits.status, cancel).await?.success()?;
     let value: Value = serde_json::from_str(&text)
         .map_err(|_| connection.invalid("the model list is not JSON"))?;
     let (key, id_field) = if subscription_chatgpt {
@@ -275,9 +318,11 @@ fn model_info(kind: ProviderKind, id_field: &str, entry: &Value) -> Option<Model
     };
     let limit = entry.get("limit");
     let context_window = [
+        entry.get("max_input_tokens"),
+        limit.and_then(|limit| limit.get("input")),
         entry.get(window_field),
         limit.and_then(|limit| limit.get("context")),
-        limit.and_then(|limit| limit.get("input")),
+        entry.get("max_context_window"),
     ]
     .into_iter()
     .flatten()
@@ -285,10 +330,107 @@ fn model_info(kind: ProviderKind, id_field: &str, entry: &Value) -> Option<Model
         tokens
             .as_u64()
             .and_then(|tokens| u32::try_from(tokens).ok())
+            .filter(|tokens| *tokens > 0)
     });
+    let api_window = match (kind, id_field, id.as_str()) {
+        (
+            ProviderKind::Chatgpt,
+            "id",
+            "gpt-5.5" | "gpt-5.5-2026-04-23" | "gpt-5.4" | "gpt-5.4-2026-03-05",
+        ) => Some(1_050_000),
+        (
+            ProviderKind::Chatgpt,
+            "id",
+            "gpt-5.4-mini"
+            | "gpt-5.4-mini-2026-03-17"
+            | "gpt-5.4-nano"
+            | "gpt-5.2"
+            | "gpt-5.2-2025-12-11",
+        ) => Some(400_000),
+        _ => None,
+    };
     Some(ModelInfo {
         id,
         display_name,
-        context_window,
+        context_window: context_window.or(api_window),
+        reasoning_efforts: reasoning_efforts(kind, entry, id_field).or_else(|| {
+            api_window
+                .filter(|_| {
+                    entry.get("supported_reasoning_efforts").is_none()
+                        && entry.pointer("/reasoning/supported_efforts").is_none()
+                })
+                .map(|_| {
+                    ["none", "low", "medium", "high", "xhigh"]
+                        .map(str::to_owned)
+                        .to_vec()
+                })
+        }),
     })
+}
+
+fn reasoning_efforts(kind: ProviderKind, entry: &Value, id_field: &str) -> Option<Vec<String>> {
+    let allowed: &[&str] = match kind {
+        ProviderKind::Claude => &["low", "medium", "high", "xhigh", "max"],
+        _ => &["none", "minimal", "low", "medium", "high", "xhigh"],
+    };
+    let mut values: Vec<&str> = [
+        entry.get("supported_reasoning_efforts"),
+        entry.pointer("/reasoning/supported_efforts"),
+    ]
+    .into_iter()
+    .flatten()
+    .filter_map(Value::as_array)
+    .flatten()
+    .filter_map(|item| item.as_str().or_else(|| item.get("effort")?.as_str()))
+    .filter(|value| allowed.contains(value))
+    .collect();
+
+    if kind == ProviderKind::Claude {
+        // Anthropic uses native effort only with models that support adaptive thinking.
+        let adaptive = entry
+            .pointer("/capabilities/thinking/types/adaptive/supported")
+            .and_then(Value::as_bool);
+        if adaptive == Some(false) {
+            return None;
+        }
+        let effort = entry.pointer("/capabilities/effort");
+        if effort
+            .and_then(|entry| entry.get("supported"))
+            .and_then(Value::as_bool)
+            == Some(false)
+        {
+            return None;
+        }
+        for value in allowed {
+            if effort
+                .and_then(|entry| entry.get(value))
+                .and_then(|level| level.get("supported"))
+                .and_then(Value::as_bool)
+                == Some(true)
+            {
+                values.push(value);
+            }
+        }
+        if values.is_empty()
+            && effort.is_none()
+            && entry.get("supported_reasoning_efforts").is_none()
+        {
+            let id = entry
+                .get(id_field)
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            // These explicitly documented models accept adaptive thinking with output effort.
+            match id {
+                "claude-opus-4-6" => values.extend(["low", "medium", "high", "max"]),
+                "claude-sonnet-4-6" => values.extend(["low", "medium", "high"]),
+                _ => {}
+            }
+        }
+    }
+    let ordered: Vec<String> = allowed
+        .iter()
+        .filter(|level| values.contains(level))
+        .map(|level| (*level).to_owned())
+        .collect();
+    (!ordered.is_empty()).then_some(ordered)
 }

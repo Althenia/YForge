@@ -1,13 +1,14 @@
 import { createForm } from "@tanstack/solid-form";
 import { useMutation, useQueryClient } from "@tanstack/solid-query";
 import { useQuery } from "../state/query";
-import { createMemo, createSignal, createUniqueId, For, Show } from "solid-js";
+import { createMemo, createSignal, createUniqueId, For, onCleanup, Show } from "solid-js";
 import type { ApiKeyChange } from "../ipc/bindings/ApiKeyChange";
 import type { AuthMode } from "../ipc/bindings/AuthMode";
 import type { ProviderKind } from "../ipc/bindings/ProviderKind";
 import type { ProviderSummary } from "../ipc/bindings/ProviderSummary";
-import { client } from "../ipc/client";
+import { client, IpcError } from "../ipc/client";
 import { cardOf, PROVIDER_CARDS, providerProblems, statusView, type ProviderCard, type ProviderDraft } from "../state/aiModel";
+import { nextAiId } from "../state/aiRun";
 import { providersOptions, refreshProviders } from "../state/aiProviders";
 import { Icon } from "./Icon";
 import { ProviderLogo } from "./ProviderLogo";
@@ -103,7 +104,7 @@ function ProviderFields(props: { card: ProviderCard; provider: ProviderSummary |
             {usesKey()
               ? "YForge calls the provider API with a key you paste here."
               : props.card.kind === "claude"
-                ? "YForge uses your Claude Code sign-in. It never copies or stores it."
+                ? "YForge reads your Claude Code sign-in from the macOS Keychain and keeps a local copy when it reconnects or refreshes."
                 : "YForge signs in directly, in your browser or with a code."}
           </span>
         </div>
@@ -204,7 +205,7 @@ function ProviderPanel(props: { id: string; onRemove: (summary: ProviderSummary)
     },
     onSuccess: refresh,
   }));
-  const test = useMutation(() => ({ mutationFn: () => client.aiProviderTest(props.id), onSuccess: refresh }));
+  const test = useMutation(() => ({ mutationFn: () => client.aiProviderTest(props.id), onSuccess: () => refreshProviders(queryClient, props.id, false) }));
 
   return (
     <Show when={summary()} fallback={<p class="setting-note">This provider no longer exists.</p>}>
@@ -231,7 +232,7 @@ function ProviderPanel(props: { id: string; onRemove: (summary: ProviderSummary)
             </Show>
             <Show when={current().config.auth_mode === "subscription" && current().config.kind === "claude"}>
               <p class="field-note">
-                <Icon name="lock" size={14} /> YForge reads your Claude Code sign-in from the macOS Keychain without changing it, and keeps its own copy of a token it refreshes in the YForge database (unencrypted). Run <code>claude</code> and sign in if this says signed out.
+                <Icon name="lock" size={14} /> YForge reads your Claude Code sign-in from the macOS Keychain without changing it, and keeps its own copy of a token it reconnects or refreshes in the YForge database (unencrypted). Run <code>claude</code> and sign in if this says signed out.
               </p>
             </Show>
             <ProviderFields
@@ -270,13 +271,83 @@ function ProviderPanel(props: { id: string; onRemove: (summary: ProviderSummary)
   );
 }
 
-export type ProviderDialogStart = { kind: "add" } | { kind: "edit"; id: string };
+function ReconnectKey(props: { provider: ProviderSummary; onDone: () => void }) {
+  const queryClient = useQueryClient();
+  const [key, setKey] = createSignal("");
+  const [operation, setOperation] = createSignal<string | undefined>();
+  const [failure, setFailure] = createSignal<string | undefined>();
+  const providerId = props.provider.config.id;
+  const optional = props.provider.config.kind === "openai_compatible";
+  const cancel = () => {
+    const id = operation();
+    if (id !== undefined) void client.operationCancel(id).catch(() => undefined);
+  };
+  onCleanup(cancel);
+  const submit = async () => {
+    if (operation() !== undefined || (!optional && key().trim() === "")) return;
+    const id = nextAiId();
+    setOperation(id);
+    setFailure(undefined);
+    try {
+      await client.aiReconnectKey(providerId, id, key().trim() || null);
+      setKey("");
+      setOperation(undefined);
+      await refreshProviders(queryClient, providerId, false);
+      props.onDone();
+    } catch (error) {
+      if (!(error instanceof IpcError) || error.kind !== "cancelled") setFailure(message(error));
+      setOperation(undefined);
+    }
+  };
+  return (
+    <form class="entry-form" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
+      <label class="field">
+        <span class="field-label">Replacement API key</span>
+        <span class="input"><input type="password" autocomplete="off" aria-label="Replacement API key" value={key()}
+          disabled={operation() !== undefined} onInput={(event) => setKey(event.currentTarget.value)} /></span>
+      </label>
+      <p class="field-note">YForge checks the connection before saving the new key. {optional ? "Leave it blank to check the current connection." : ""}</p>
+      <Show when={failure()}>{(text) => <p role="alert" class="field-note error">{text()}</p>}</Show>
+      <div class="foot">
+        <Show when={operation() !== undefined} fallback={<button type="button" class="btn" onClick={props.onDone}>Cancel</button>}>
+          <button type="button" class="btn" onClick={cancel}>Cancel reconnect</button>
+        </Show>
+        <button type="submit" class="btn primary" aria-busy={operation() !== undefined} disabled={operation() !== undefined || (!optional && key().trim() === "")}>
+          {operation() === undefined ? "Reconnect" : "Reconnecting…"}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+function ReconnectPanel(props: { id: string; onClose: () => void }) {
+  const providers = useQuery(providersOptions);
+  const provider = () => (providers.data ?? []).find((entry) => entry.config.id === props.id);
+  return (
+    <Show when={provider()} fallback={<p class="setting-note">This provider no longer exists.</p>}>
+      {(current) => (
+        <>
+          <div class="provider-head-row"><strong>{current().config.name}</strong><StatusBadge summary={current()} /></div>
+          <Show when={current().config.auth_mode === "subscription"} fallback={<ReconnectKey provider={current()} onDone={props.onClose} />}>
+            <Show when={current().config.kind === "claude"}>
+              <p class="field-note">Sign in to Claude Code, then read its sign-in here to reconnect this provider.</p>
+            </Show>
+            <SignInPanel provider={current()} deviceCode={current().config.kind === "chatgpt"} reconnect />
+            <div class="foot"><button type="button" class="btn" onClick={props.onClose}>Done</button></div>
+          </Show>
+        </>
+      )}
+    </Show>
+  );
+}
+
+export type ProviderDialogStart = { kind: "add" } | { kind: "edit" | "reconnect"; id: string };
 
 export function ProviderDialog(props: { start: ProviderDialogStart; onClose: () => void; onRemove: (summary: ProviderSummary) => void }) {
   const queryClient = useQueryClient();
   const titleId = createUniqueId();
   const [kind, setKind] = createSignal<ProviderKind | undefined>();
-  const [providerId, setProviderId] = createSignal<string | undefined>(props.start.kind === "edit" ? props.start.id : undefined);
+  const [providerId, setProviderId] = createSignal<string | undefined>(props.start.kind !== "add" ? props.start.id : undefined);
   const [failure, setFailure] = createSignal<string | undefined>();
   const add = useMutation(() => ({
     mutationFn: (draft: ProviderDraft) => {
@@ -292,7 +363,7 @@ export function ProviderDialog(props: { start: ProviderDialogStart; onClose: () 
     onSuccess: (summary) => refreshProviders(queryClient, summary.config.id),
   }));
   const step = () => (providerId() !== undefined ? "panel" : kind() !== undefined ? "form" : "choose");
-  const title = () => (step() === "choose" ? "Add an AI provider" : step() === "form" ? `Add ${cardOf(kind() as ProviderKind).title}` : "AI provider");
+  const title = () => (step() === "choose" ? "Add an AI provider" : step() === "form" ? `Add ${cardOf(kind() as ProviderKind).title}` : props.start.kind === "reconnect" ? "Reconnect provider" : "AI provider");
 
   return (
     <div class="scrim" onPointerDown={(event) => event.target === event.currentTarget && props.onClose()}>
@@ -318,7 +389,7 @@ export function ProviderDialog(props: { start: ProviderDialogStart; onClose: () 
           {title()}
         </h3>
         <Show when={step() === "choose"}>
-          <p class="setting-note">Nothing is sent to a provider until you run an AI action. Each feature picks its own provider and model in its card.</p>
+          <p class="setting-note">Repository content is sent only when you run an AI action.</p>
           <CardGrid onChoose={setKind} />
           <div class="foot">
             <button type="button" class="btn" onClick={props.onClose}>
@@ -347,7 +418,7 @@ export function ProviderDialog(props: { start: ProviderDialogStart; onClose: () 
             </>
           )}
         </Show>
-        <Show when={providerId()}>{(id) => <ProviderPanel id={id()} onRemove={props.onRemove} onDone={props.onClose} />}</Show>
+        <Show when={providerId()}>{(id) => props.start.kind === "reconnect" ? <ReconnectPanel id={id()} onClose={props.onClose} /> : <ProviderPanel id={id()} onRemove={props.onRemove} onDone={props.onClose} />}</Show>
       </div>
     </div>
   );

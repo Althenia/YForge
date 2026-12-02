@@ -5,43 +5,69 @@ import type { AiFeature } from "../ipc/bindings/AiFeature";
 import type { AiFeatureSummary } from "../ipc/bindings/AiFeatureSummary";
 import type { ProviderSummary } from "../ipc/bindings/ProviderSummary";
 import { client } from "../ipc/client";
-import { CONTEXT_TOKEN, FEATURE_BLURBS, FEATURE_ORDER, FEATURE_TITLES, featureDraft, featureFailure, featureProblems, featureSwitchReason, featuresOptions, type FeatureDraft } from "../state/aiFeatures";
+import { CONTEXT_TOKEN, FEATURE_BLURBS, FEATURE_ORDER, FEATURE_TITLES, featureDraft, featureFailure, featureProblems, featureSwitchReason, featuresOptions, modelSettingsOptions, type FeatureDraft } from "../state/aiFeatures";
 import { modelsOptions, providersOptions } from "../state/aiProviders";
 import { aiKeys } from "../state/queryKeys";
+import { AiModelPicker } from "./AiModelPicker";
 import { Icon } from "./Icon";
 import { Select } from "./Select";
 import { Switch } from "./Switch";
 import { TextArea } from "./TextArea";
-import { tip } from "./Tooltip";
 
 function FeatureCard(props: { feature: AiFeature; summary: AiFeatureSummary | undefined; providers: readonly ProviderSummary[] }) {
   const queryClient = useQueryClient();
   const [draft, setDraft] = createSignal(featureDraft(props.summary));
+  const [override, setOverride] = createSignal(Boolean(props.summary?.config?.provider_id));
+  const [contextText, setContextText] = createSignal(String(draft().contextWindow ?? ""));
   const [failure, setFailure] = createSignal<string | undefined>();
   const [savedNote, setSavedNote] = createSignal(false);
-  let loaded: AiFeatureSummary | undefined;
+  let loaded: string | undefined;
+  function load(summary: AiFeatureSummary | undefined) {
+    const next = featureDraft(summary);
+    setDraft(next);
+    setOverride(next.providerId !== "");
+    setContextText(String(next.contextWindow ?? ""));
+  }
   createEffect(() => {
     const summary = props.summary;
-    if (summary === loaded) return;
-    loaded = summary;
-    setDraft(featureDraft(summary));
+    const signature = JSON.stringify([summary?.config, summary?.default_prompt_template]);
+    if (signature !== loaded) {
+      loaded = signature;
+      load(summary);
+    }
   });
-  const models = useQuery(() => modelsOptions(draft().providerId));
+  const effective = () => props.summary?.effective ?? (props.summary?.config?.provider_id ? props.summary.config : undefined);
+  const effectiveProvider = () => props.providers.find((entry) => entry.config.id === effective()?.provider_id);
+  const models = useQuery(() => modelsOptions(effectiveProvider()?.config.id ?? ""));
+  const modelDefaults = useQuery(() => modelSettingsOptions(effective()));
+  const defaultWindow = () => modelDefaults.data?.context_window ?? model()?.context_window;
+  const model = () => models.data?.find((entry) => entry.id === effective()?.model_id);
+  const efforts = () => model()?.reasoning_efforts ?? [];
+  const effortOptions = () => {
+    const supported = efforts().map((effort) => ({ value: effort, label: effort }));
+    const saved = draft().reasoningEffort;
+    if (saved !== undefined && !efforts().includes(saved)) supported.push({ value: saved, label: `${saved} (unavailable)` });
+    return [{ value: "provider-default", label: modelDefaults.data?.reasoning_effort === undefined ? "Use model default" : `Use model default · ${modelDefaults.data.reasoning_effort}` }, ...supported];
+  };
   const refresh = () => queryClient.invalidateQueries({ queryKey: aiKeys.features });
   const save = useMutation(() => ({
-    mutationFn: (next: FeatureDraft) => client.aiFeatureConfigSet(props.feature, next.providerId, next.modelId.trim(), next.promptTemplate),
+    scope: { id: `ai-config:${props.feature}` },
+    mutationFn: (next: FeatureDraft) => client.aiFeatureConfigSet(props.feature, next.providerId, next.modelId.trim(), next.promptTemplate, next.contextWindow, next.reasoningEffort),
     onSuccess: refresh,
   }));
   const persist = async (next: FeatureDraft) => {
     const problems = featureProblems(next);
-    if (problems.providerId !== undefined || problems.modelId !== undefined) return;
+    if (override() && (problems.providerId !== undefined || problems.modelId !== undefined)) return;
     setSavedNote(false);
     if (problems.promptTemplate !== undefined) {
       setFailure(`Not saved: ${problems.promptTemplate}`);
       return;
     }
     const current = props.summary?.config;
-    if (current?.provider_id === next.providerId && current.model_id === next.modelId.trim() && current.prompt_template === next.promptTemplate) return;
+    if (current?.provider_id === next.providerId && current.model_id === next.modelId.trim() && current.prompt_template === next.promptTemplate
+      && current.context_window === next.contextWindow && current.reasoning_effort === next.reasoningEffort) return;
+    if (current == null && next.providerId === "" && next.promptTemplate === props.summary?.default_prompt_template
+      && next.contextWindow === undefined && next.reasoningEffort === undefined) return;
     setFailure(undefined);
     try {
       await save.mutateAsync(next);
@@ -49,6 +75,22 @@ function FeatureCard(props: { feature: AiFeature; summary: AiFeatureSummary | un
     } catch (error) {
       setFailure(`Not saved: ${featureFailure(error) ?? ""}`);
     }
+  };
+  const inherit = () => {
+    setOverride(false);
+    const next = { ...draft(), providerId: "", modelId: "" };
+    setDraft(next);
+    void persist(next);
+  };
+  const saveContext = (text: string) => {
+    if (text !== "" && (!/^\d+$/.test(text) || Number(text) < 512 || Number(text) > 16_000_000)) {
+      setFailure("Enter a context window between 512 and 16,000,000 tokens.");
+      return;
+    }
+    const next = { ...draft(), contextWindow: text === "" ? undefined : Number(text) };
+    setContextText(text);
+    setDraft(next);
+    void persist(next);
   };
   const reset = useMutation(() => ({ mutationFn: () => client.aiFeatureConfigReset(props.feature), onSuccess: refresh }));
   const toggle = useMutation(() => ({ mutationFn: (enabled: boolean) => client.aiFeatureConfigEnable(props.feature, enabled), onSuccess: refresh }));
@@ -82,57 +124,58 @@ function FeatureCard(props: { feature: AiFeature; summary: AiFeatureSummary | un
         </span>
       </div>
       <Show when={switchReason()}>{(reason) => <p class="setting-note">{reason()}</p>}</Show>
-      <Show when={enabled() && props.summary?.available === false}>
+      <Show when={props.summary?.unavailable_reason}>{(reason) => <p class="setting-note">{reason()}</p>}</Show>
+      <Show when={enabled() && props.summary?.available === false && props.summary?.unavailable_reason === undefined}>
         <p class="setting-note">The action stays hidden until this feature's provider is ready.</p>
+      </Show>
+      <div class="radio-row" role="group" aria-label={`${FEATURE_TITLES[props.feature]} model selection`}>
+        <button type="button" class="btn sm" classList={{ primary: !override() }} aria-pressed={!override()} disabled={save.isPending} onClick={inherit}>Use default</button>
+        <button type="button" class="btn sm" classList={{ primary: override() }} aria-pressed={override()} disabled={save.isPending} onClick={() => setOverride(true)}>Override</button>
+      </div>
+      <Show when={effective()}>
+        {(selection) => <p class="field-note">
+          Effective model: {effectiveProvider()?.config.name ?? "Removed provider"} · {model()?.display_name ?? selection().model_id}
+        </p>}
+      </Show>
+      <Show when={override()}>
+        <AiModelPicker label={FEATURE_TITLES[props.feature]} providerId={draft().providerId} modelId={draft().modelId} providers={props.providers}
+          disabled={save.isPending}
+          onProvider={(value) => setDraft({ ...draft(), providerId: value, modelId: "" })}
+          onModel={(value) => {
+            const next = { ...draft(), modelId: value };
+            setDraft(next);
+            void persist(next);
+          }} />
       </Show>
       <div class="feature-grid">
         <label class="field">
-          <span class="field-label">Provider</span>
-          <Select
-            label={`${FEATURE_TITLES[props.feature]} provider`}
-            value={draft().providerId}
-            options={props.providers.map((entry) => ({ value: entry.config.id, label: entry.config.name }))}
-            placeholder="Choose…"
-            onChange={(value) => setDraft({ ...draft(), providerId: value, modelId: "" })}
-          />
-        </label>
-        <label class="field">
-          <span class="field-label">Model</span>
+          <span class="field-label">Context window override</span>
           <span class="field-row">
-            <Select
-              label={`${FEATURE_TITLES[props.feature]} model`}
-              value={draft().modelId}
-              options={(models.data ?? []).map((entry) => ({
-                value: entry.id,
-                label: entry.display_name,
-                hint: entry.context_window === null || entry.context_window === undefined ? undefined : `${Math.round(entry.context_window / 1000)}k`,
-              }))}
-              placeholder={models.isFetching ? "Loading models…" : "Choose a model…"}
-              disabled={draft().providerId === ""}
-              disabledReason="Choose a provider first"
-              onChange={(value) => {
-                const next = { ...draft(), modelId: value };
-                setDraft(next);
-                void persist(next);
-              }}
-            />
-            <button
-              type="button"
-              class="icon-btn"
-              {...tip("Reload models")}
-              aria-busy={models.isFetching}
-              disabled={draft().providerId === "" || models.isFetching}
-              onClick={() => void models.refetch()}
-            >
-              <Icon name="sync" size={16} />
-            </button>
+            <span class="input">
+              <input type="text" inputmode="numeric" aria-label={`${FEATURE_TITLES[props.feature]} context window`}
+                placeholder={defaultWindow() === undefined ? "Automatic" : String(defaultWindow())}
+                value={contextText()} onInput={(event) => setContextText(event.currentTarget.value)}
+                onBlur={() => saveContext(contextText())} />
+            </span>
+            <button type="button" class="btn sm" disabled={draft().contextWindow === undefined || save.isPending} onClick={() => saveContext("")}>Reset window</button>
+          </span>
+          <span class="field-note">
+            {defaultWindow() === undefined ? "Automatic uses the provider limit when available." : `Inherited window: ${defaultWindow()?.toLocaleString()} tokens.`}
           </span>
         </label>
+        <label class="field">
+          <span class="field-label">Reasoning effort override</span>
+          <Select label={`${FEATURE_TITLES[props.feature]} reasoning effort`}
+            value={draft().reasoningEffort ?? "provider-default"} options={effortOptions()}
+            disabled={save.isPending || (efforts().length === 0 && draft().reasoningEffort === undefined)}
+            disabledReason="No supported reasoning settings reported for this model"
+            onChange={(value) => {
+              const next = { ...draft(), reasoningEffort: value === "provider-default" ? undefined : value };
+              setDraft(next);
+              void persist(next);
+            }} />
+        </label>
       </div>
-      <Show when={models.error}>{(error) => <p class="field-note error">{featureFailure(error())}</p>}</Show>
-      <Show when={models.isSuccess && (models.data ?? []).length === 0}>
-        <p class="field-note">The provider listed no models. Check the provider account, then reload.</p>
-      </Show>
       <label class="field">
         <span class="field-label">Prompt</span>
         <TextArea
@@ -162,7 +205,7 @@ function FeatureCard(props: { feature: AiFeature; summary: AiFeatureSummary | un
             setFailure(undefined);
             setSavedNote(false);
             void reset.mutateAsync().then(
-              (summary) => setDraft(featureDraft(summary)),
+              (summary) => load(summary),
               (error: unknown) => setFailure(featureFailure(error)),
             );
           }}
@@ -184,7 +227,7 @@ export function AiFeatures() {
   return (
     <section aria-label="Per-feature AI">
       <h3>Per-feature settings</h3>
-      <p class="setting-note">Each feature uses its own provider, model, and prompt. A feature's AI action shows only while the feature is on and its provider is ready.</p>
+      <p class="setting-note">Use the default model or choose a different provider and model for a tool. Each tool keeps its own prompt and controls.</p>
       <For each={FEATURE_ORDER}>
         {(feature) => (
           <FeatureCard feature={feature} summary={byFeature(feature)} providers={providers.data ?? []} />

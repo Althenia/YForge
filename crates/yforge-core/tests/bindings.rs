@@ -159,6 +159,8 @@ fn export_all(dir: &Path) {
     AuthMode::export_all(&config).expect("export AuthMode");
     AiFeature::export_all(&config).expect("export AiFeature");
     AiFeatureConfig::export_all(&config).expect("export AiFeatureConfig");
+    yforge_core::AiModelSettings::export_all(&config).expect("export AiModelSettings");
+    yforge_core::AiModelSelection::export_all(&config).expect("export AiModelSelection");
     AiFeatureSummary::export_all(&config).expect("export AiFeatureSummary");
     AiSignInMethod::export_all(&config).expect("export AiSignInMethod");
     AiSignInEvent::export_all(&config).expect("export AiSignInEvent");

@@ -69,10 +69,11 @@ pub use activity::{
     UndoStatus,
 };
 pub use ai::{
-    AiFeature, AiFeatureConfig, AiFeatureSummary, AiSignInEvent, AiSignInMethod, AiSignInStage,
-    ApiKeyChange, AuthMode, CommitDraft, ComposeGroup, ComposeProposal, ConflictProposal,
-    ConflictRegionProposal, Explanation, ExplanationItem, ModelInfo, ProviderConfig, ProviderInput,
-    ProviderKind, ProviderStatus, ProviderSummary, ProviderUpdate, RecomposeProposal, StashDraft,
+    AiFeature, AiFeatureConfig, AiFeatureSummary, AiModelSelection, AiModelSettings, AiSignInEvent,
+    AiSignInMethod, AiSignInStage, ApiKeyChange, AuthMode, CommitDraft, ComposeGroup,
+    ComposeProposal, ConflictProposal, ConflictRegionProposal, Explanation, ExplanationItem,
+    ModelInfo, ProviderConfig, ProviderInput, ProviderKind, ProviderStatus, ProviderSummary,
+    ProviderUpdate, RecomposeProposal, StashDraft,
 };
 pub use ai_context::{
     amend_commit_context, commit_changes_context, commit_context, cut_at_line, is_secret_file,
@@ -184,6 +185,7 @@ pub use pull_request::{
 };
 pub use recovery::{lost_commits, reflog_list, reflog_refs};
 pub use repo::{repo_snapshot, repository_root, with_repo_mutation_lock};
+#[cfg(target_os = "macos")]
 pub use secrets::NativeKeychain;
 pub use secrets::{LegacyKeychain, Namespace, Secrets};
 pub use signing::{
@@ -204,8 +206,9 @@ pub use stash::{
     stash_push_paths, stash_rename,
 };
 pub use store::{
-    activity_history, add_recent, ai_feature_config, ai_feature_config_enable,
-    ai_feature_config_reset, ai_feature_config_set, ai_feature_configs, ai_provider,
+    activity_history, add_recent, ai_default_model, ai_default_model_set, ai_feature_config,
+    ai_feature_config_enable, ai_feature_config_reset, ai_feature_config_set, ai_feature_configs,
+    ai_model_catalog, ai_model_catalog_set, ai_model_settings, ai_model_settings_set, ai_provider,
     ai_provider_add, ai_provider_delete, ai_provider_edit, ai_provider_key_flag, ai_providers,
     app_ui_prefs_load, app_ui_prefs_save, append_activity, clear_activity, dismiss_switch_stash,
     folder_scan, git_host_add, git_host_remove, git_host_update, git_hosts_list,

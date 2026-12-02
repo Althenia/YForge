@@ -31,14 +31,14 @@ function CopyField(props: { label: string; value: string }) {
   );
 }
 
-export function SignInPanel(props: { provider: ProviderSummary; deviceCode: boolean }) {
+export function SignInPanel(props: { provider: ProviderSummary; deviceCode: boolean; reconnect?: boolean }) {
   const queryClient = useQueryClient();
-  const signIn = createSignIn(queryClient, props.provider.config.id);
+  const signIn = createSignIn(queryClient, props.provider.config.id, () => props.reconnect === true || ready());
   const [signingOut, setSigningOut] = createSignal(false);
   const [signOutFailure, setSignOutFailure] = createSignal<string | undefined>();
   const ready = () => props.provider.status.kind === "ready";
   const primaryLabel = () =>
-    ready()
+    (props.reconnect === true || ready())
       ? props.provider.config.kind === "claude"
         ? "Refresh Claude Code sign-in"
         : "Reconnect in browser"
@@ -64,13 +64,13 @@ export function SignInPanel(props: { provider: ProviderSummary; deviceCode: bool
   };
   return (
     <section class="sign-in" aria-label="Sign in">
-      <h4>Sign in</h4>
+      <h4>{props.reconnect ? "Reconnect" : "Sign in"}</h4>
       <Switch>
         <Match when={running()}>
           {(state) => (
             <div class="sign-in-run" aria-busy="true">
               <p class="setting-note">
-                {state().method === "browser" ? "Waiting for you to finish signing in in your browser…" : "Waiting for the sign-in code…"}
+                {props.provider.config.kind === "claude" ? "Reconnecting to Claude Code…" : state().method === "browser" ? "Waiting for you to finish signing in in your browser…" : "Waiting for the sign-in code…"}
               </p>
               <Show when={state().device}>
                 {(device) => (
@@ -100,7 +100,7 @@ export function SignInPanel(props: { provider: ProviderSummary; deviceCode: bool
                 {ready() ? "Use a code" : "No browser? Use a code"}
               </button>
             </Show>
-            <Show when={ready()}>
+            <Show when={ready() && !props.reconnect}>
               <button type="button" class="btn sm text-danger" disabled={signingOut()} aria-busy={signingOut()} onClick={() => void signOut()}>
                 Sign out
               </button>

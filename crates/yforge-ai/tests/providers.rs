@@ -233,7 +233,7 @@ async fn resolving_needs_a_saved_feature_that_is_switched_on() {
     assert_eq!(unset.kind(), ErrorKind::AiNotConfigured);
     assert_eq!(
         unset.to_string(),
-        "Choose a provider and model for Generate commit message in Settings → AI"
+        "Choose a default provider and model in Settings → AI, or override Generate commit message"
     );
     assert_eq!(selection.model, "llama");
     assert!(!format!("{selection:?}").contains("k-never-printed"));
@@ -466,4 +466,91 @@ async fn removing_a_provider_also_deletes_its_oauth_tokens() {
     ai.remove(h.dir(), &added.config.id).await.unwrap();
 
     assert!(h.secrets.accounts().is_empty());
+}
+
+#[tokio::test]
+async fn key_reconnect_checks_only_metadata_and_preserves_the_existing_key_on_failure_or_cancel() {
+    use yforge_ai::SecretStore;
+    use yforge_core::CancelToken;
+
+    let h = Harness::new();
+    let fake = HttpFake::start(|request| {
+        assert_eq!(request.method, "GET");
+        assert!(request.path.ends_with("/models"));
+        assert!(request.body.is_empty());
+        match request.header("authorization") {
+            Some("Bearer invalid") => Reply::status(401, "rejected"),
+            _ => Reply::ok(r#"{"data":[{"id":"m"}]}"#),
+        }
+    });
+    let ai = h.ai();
+    let provider = ai
+        .add(h.dir(), http_input("Local", &fake.url, Some("original")))
+        .await
+        .unwrap();
+    let id = &provider.config.id;
+    let cancel = CancelToken::new();
+
+    assert!(ai
+        .reconnect_key(h.dir(), id, Some("invalid"), &cancel)
+        .await
+        .is_err());
+    assert_eq!(h.secrets.get(id).unwrap().as_deref(), Some("original"));
+    assert_eq!(
+        ai.list(h.dir()).await.unwrap()[0].status,
+        ProviderStatus::Ready
+    );
+
+    cancel.cancel();
+    assert_eq!(
+        kind_of(
+            ai.reconnect_key(h.dir(), id, Some("replacement"), &cancel)
+                .await
+                .unwrap_err()
+        ),
+        ErrorKind::Cancelled
+    );
+    assert_eq!(h.secrets.get(id).unwrap().as_deref(), Some("original"));
+
+    assert_eq!(
+        ai.reconnect_key(h.dir(), id, Some("replacement"), &CancelToken::new())
+            .await
+            .unwrap(),
+        ProviderStatus::Ready
+    );
+    assert_eq!(h.secrets.get(id).unwrap().as_deref(), Some("replacement"));
+    assert_eq!(ai.list(h.dir()).await.unwrap()[0].config, provider.config);
+}
+
+#[tokio::test]
+async fn openrouter_reconnect_uses_the_authenticated_key_endpoint() {
+    use yforge_ai::{Endpoints, SecretStore};
+    use yforge_core::CancelToken;
+
+    let h = Harness::new();
+    let fake = HttpFake::start(|request| {
+        assert_eq!(request.path, "/v1/key");
+        assert_eq!(request.method, "GET");
+        assert!(request.body.is_empty());
+        Reply::status(401, "rejected")
+    });
+    let ai = h.ai_at(Endpoints {
+        openrouter_api: fake.url.clone(),
+        ..Endpoints::default()
+    });
+    let id = ai
+        .add(
+            h.dir(),
+            keyed_input(ProviderKind::Openrouter, "OpenRouter", "old-key"),
+        )
+        .await
+        .unwrap()
+        .config
+        .id;
+    assert!(ai
+        .reconnect_key(h.dir(), &id, Some("rejected"), &CancelToken::new())
+        .await
+        .is_err());
+    assert_eq!(fake.requests().len(), 1);
+    assert_eq!(h.secrets.get(&id).unwrap().as_deref(), Some("old-key"));
 }

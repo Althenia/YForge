@@ -8,6 +8,7 @@ import { FEATURE_TITLES, featuresOptions } from "../state/aiFeatures";
 import { providersOptions, refreshProviders } from "../state/aiProviders";
 import { removeProviderCopy } from "../state/confirmCopy";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { AiDefaultModel } from "./AiDefaultModel";
 import { AiFeatures } from "./AiFeatures";
 import { Icon } from "./Icon";
 import { ProviderDialog, StatusBadge, type ProviderDialogStart } from "./ProviderDialog";
@@ -35,7 +36,7 @@ export function AiSettings(props: { initialDialog?: ProviderDialogStart }) {
   const refresh = () => refreshProviders(queryClient);
   const remove = useMutation(() => ({ mutationFn: (summary: ProviderSummary) => client.aiProviderRemove(summary.config.id), onSuccess: refresh }));
   const list = () => providers.data ?? [];
-  const usedBy = (id: string) => (features.data ?? []).filter((summary) => summary.config?.provider_id === id).map((summary) => FEATURE_TITLES[summary.feature]);
+  const usedBy = (id: string) => (features.data ?? []).filter((summary) => (summary.effective?.provider_id ?? summary.config?.provider_id) === id).map((summary) => FEATURE_TITLES[summary.feature]);
 
   const confirmRemoval = async () => {
     const summary = removal();
@@ -74,6 +75,9 @@ export function AiSettings(props: { initialDialog?: ProviderDialogStart }) {
                 </span>
                 <StatusBadge summary={summary} />
                 <span class="recent-acts">
+                  <button type="button" class="btn sm" aria-label={`Reconnect ${summary.config.name}`} onClick={() => setDialog({ kind: "reconnect", id: summary.config.id })}>
+                    <Icon name="key" size={14} /> Reconnect
+                  </button>
                   <button type="button" class="icon-btn dense" {...tip(`Edit ${summary.config.name}`)} onClick={() => setDialog({ kind: "edit", id: summary.config.id })}>
                     <Icon name="edit" />
                   </button>
@@ -94,6 +98,7 @@ export function AiSettings(props: { initialDialog?: ProviderDialogStart }) {
         )}
       </Show>
       <p class="field-note">OpenAI and the OpenAI Blossom are trademarks of OpenAI; OpenRouter and its mark belong to OpenRouter. They identify the providers here and do not imply endorsement.</p>
+      <AiDefaultModel providers={list()} />
       <AiFeatures />
       <Show when={dialog()} keyed>
         {(start) => <ProviderDialog start={start} onClose={() => setDialog(undefined)} onRemove={setRemoval} />}

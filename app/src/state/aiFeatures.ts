@@ -1,4 +1,6 @@
+import type { AiModelSettings } from "../ipc/bindings/AiModelSettings";
 import type { AiFeature } from "../ipc/bindings/AiFeature";
+import type { AiModelSelection } from "../ipc/bindings/AiModelSelection";
 import type { AiFeatureSummary } from "../ipc/bindings/AiFeatureSummary";
 import { client, IpcError } from "../ipc/client";
 import { aiKeys } from "./queryKeys";
@@ -38,9 +40,15 @@ export const FEATURE_BLURBS: Record<AiFeature, string> = {
 
 export const CONTEXT_TOKEN = "{context}";
 
+export const modelSettingsOptions = (selection: AiModelSelection | undefined) => ({
+  queryKey: aiKeys.modelSettings(selection?.provider_id ?? "", selection?.model_id ?? ""),
+  queryFn: (): Promise<AiModelSettings> => selection === undefined ? Promise.resolve({}) : client.aiModelSettings(selection),
+  enabled: selection !== undefined,
+});
+
 export const featuresOptions = () => ({ queryKey: aiKeys.features, queryFn: () => client.aiFeatureConfigList() });
 
-export type FeatureDraft = { providerId: string; modelId: string; promptTemplate: string };
+export type FeatureDraft = { providerId: string; modelId: string; promptTemplate: string; contextWindow?: number; reasoningEffort?: string };
 
 export type FeatureProblems = { providerId?: string; modelId?: string; promptTemplate?: string };
 
@@ -50,6 +58,8 @@ export function featureDraft(summary: AiFeatureSummary | undefined): FeatureDraf
     providerId: config?.provider_id ?? "",
     modelId: config?.model_id ?? "",
     promptTemplate: config?.prompt_template ?? summary?.default_prompt_template ?? "",
+    ...(config?.context_window === undefined ? {} : { contextWindow: config.context_window }),
+    ...(config?.reasoning_effort === undefined ? {} : { reasoningEffort: config.reasoning_effort }),
   };
 }
 
@@ -73,7 +83,7 @@ export function featureFailure(failure: unknown): string | undefined {
 export const SWITCH_REASON = "Choose a provider and model to turn this on";
 
 export function featureSwitchReason(summary: AiFeatureSummary | undefined): string | undefined {
-  return summary?.config === null || summary?.config === undefined ? SWITCH_REASON : undefined;
+  return summary?.effective === undefined && !summary?.config?.provider_id ? SWITCH_REASON : undefined;
 }
 
 export function featureAvailable(summaries: readonly AiFeatureSummary[] | undefined, feature: AiFeature): boolean {

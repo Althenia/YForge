@@ -65,6 +65,8 @@ async fn try_provider(kind: ProviderKind, model: &str, copy: &Path) {
             provider_id: added.config.id.clone(),
             model_id: model.to_owned(),
             prompt_template: summary.default_prompt_template,
+            context_window: None,
+            reasoning_effort: None,
         };
         ai_feature_config_set(data.path(), &config).unwrap();
     }
