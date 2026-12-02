@@ -37,6 +37,9 @@ def verify(version: str, manifest_path: str, directory: str) -> None:
     updater = json.loads((directory / "latest.json").read_text())
     if updater.get("version") != version:
         raise ValueError("Updater version does not match")
+    body = manifest.get("body")
+    if not isinstance(body, str) or not body.strip() or updater.get("notes") != body:
+        raise ValueError("Updater notes must match the nonempty release body")
     for platform, arch in (
         ("darwin-aarch64", "aarch64"),
         ("darwin-aarch64-app", "aarch64"),

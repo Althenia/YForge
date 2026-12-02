@@ -1,3 +1,7 @@
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { UpdateCheck } from "../ipc/bindings/UpdateCheck";
@@ -102,6 +106,32 @@ describe("update dialog", () => {
 
     expect(onClose).toHaveBeenCalledOnce();
     expect(calls.map((call) => call.cmd)).not.toContain("update_install");
+  });
+
+  it("displays published release notes from the generated updater manifest as plain text", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "yforge-updater-notes-"));
+    try {
+      const release = join(directory, "release.json");
+      const latest = join(directory, "latest.json");
+      const markup = '<img src=x onerror="alert(1)">';
+      writeFileSync(release, JSON.stringify({ tag_name: "v0.3.19", body: `- Drag local tags in the graph\n- ${markup}` }));
+      const manifest = { version: "0.3.19", notes: "", platforms: { "darwin-aarch64": { url: "https://example.test/updater", signature: "signed" } } };
+      writeFileSync(latest, JSON.stringify(manifest));
+
+      execFileSync("python3", [resolve(import.meta.dirname, "../../../scripts/set-updater-notes.py"), release, latest]);
+      const generated = JSON.parse(readFileSync(latest, "utf8")) as typeof manifest;
+      expect(generated.platforms).toEqual(manifest.platforms);
+
+      const { calls } = mountDialog({ check: () => ({ kind: "available", current: "0.3.18", version: generated.version, notes: generated.notes }) });
+      await flush();
+
+      expect(dialog().querySelector("h3")?.textContent).toBe("YForge 0.3.19 is available");
+      expect([...dialog().querySelectorAll("li")].map((entry) => entry.textContent)).toEqual(["Drag local tags in the graph", markup]);
+      expect(dialog().querySelector("img")).toBeNull();
+      expect(calls.map(({ cmd }) => cmd)).not.toContain("update_install");
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
   });
 
   it("says when a release has no notes", async () => {

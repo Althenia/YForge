@@ -67,7 +67,7 @@ jobs:
         working-directory: app
         run: |
           pnpm typecheck
-          pnpm vitest run src/release.test.ts src/releaseAssets.test.ts src/routes.test.tsx src/components/GraphPanel.test.tsx src/components/Workspace.test.tsx src/components/CommitInspector.test.tsx src/components/EmptyRepository.test.tsx src/components/VirtualRows.test.tsx src/components/Select.test.tsx src/components/ContextMenu.test.tsx src/components/ChangesInspector.test.tsx src/components/CommandBar.test.tsx src/components/FileEditor.test.tsx src/components/FileView.test.tsx src/components/FileHistory.test.tsx src/components/DiffView.test.tsx src/components/SettingsView.test.tsx src/components/TextSetting.test.tsx src/state/app.test.tsx src/state/repoSession.test.ts src/state/workspace.test.ts src/state/repoUiPrefs.test.ts src/graph/graphStore.test.ts src/graph/columns.test.ts src/graph/laneArt.test.ts src/styles/tokens.test.ts src/styles/contrast.test.ts src/styles/surfaces.render.test.tsx src/styles/changes.render.test.tsx src/styles/cursors.test.ts src/styles/cursors.render.test.tsx
+          pnpm vitest run src/release.test.ts src/releaseAssets.test.ts src/components/UpdateDialog.test.tsx src/routes.test.tsx src/components/GraphPanel.test.tsx src/components/Workspace.test.tsx src/components/CommitInspector.test.tsx src/components/EmptyRepository.test.tsx src/components/VirtualRows.test.tsx src/components/Select.test.tsx src/components/ContextMenu.test.tsx src/components/ChangesInspector.test.tsx src/components/CommandBar.test.tsx src/components/FileEditor.test.tsx src/components/FileView.test.tsx src/components/FileHistory.test.tsx src/components/DiffView.test.tsx src/components/SettingsView.test.tsx src/components/TextSetting.test.tsx src/state/app.test.tsx src/state/repoSession.test.ts src/state/workspace.test.ts src/state/repoUiPrefs.test.ts src/graph/graphStore.test.ts src/graph/columns.test.ts src/graph/laneArt.test.ts src/styles/tokens.test.ts src/styles/contrast.test.ts src/styles/surfaces.render.test.tsx src/styles/changes.render.test.tsx src/styles/cursors.test.ts src/styles/cursors.render.test.tsx
           pnpm build
 
       - name: Verify combined large-data UI flows
@@ -196,6 +196,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+
+      - name: Add release notes to updater manifest
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/releases" --paginate --jq '.[] | select(.tag_name == env.GITHUB_REF_NAME and .draft == true)' > "$RUNNER_TEMP/draft-release.json"
+          gh release download "$GITHUB_REF_NAME" --pattern latest.json --dir "$RUNNER_TEMP/updater-notes"
+          python3 scripts/set-updater-notes.py "$RUNNER_TEMP/draft-release.json" "$RUNNER_TEMP/updater-notes/latest.json"
+          gh release upload "$GITHUB_REF_NAME" "$RUNNER_TEMP/updater-notes/latest.json" --clobber
 
       - name: Verify transferred release assets
         run: |
