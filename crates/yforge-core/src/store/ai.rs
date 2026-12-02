@@ -5,7 +5,8 @@ use rusqlite::{params, Connection, OptionalExtension, Row};
 
 use super::{open, sql, state_path};
 use crate::ai::{
-    AiFeature, AiFeatureConfig, AiModelSelection, AuthMode, ModelInfo, ProviderConfig, ProviderKind,
+    AiFeature, AiFeatureConfig, AiModelSelection, AiModelSettings, AuthMode, ModelInfo,
+    ProviderConfig, ProviderKind,
 };
 use crate::error::CoreError;
 use crate::sqlite::{failure, unix_now};
@@ -366,6 +367,51 @@ pub fn ai_default_model_set(
             params![selection.provider_id, selection.model_id],
         ),
         None => conn.execute("DELETE FROM ai_default_model WHERE singleton = 1", []),
+    }
+    .map(drop)
+    .map_err(sql(dir))
+}
+
+pub fn ai_model_settings(
+    dir: &Path,
+    selection: &AiModelSelection,
+) -> Result<AiModelSettings, CoreError> {
+    open(dir)?
+        .query_row(
+            "SELECT context_window, reasoning_effort FROM ai_model_settings
+             WHERE provider_id = ?1 AND model_id = ?2",
+            params![selection.provider_id, selection.model_id],
+            |row| {
+                Ok(AiModelSettings {
+                    context_window: row.get(0)?,
+                    reasoning_effort: row.get(1)?,
+                })
+            },
+        )
+        .optional()
+        .map(Option::unwrap_or_default)
+        .map_err(sql(dir))
+}
+
+pub fn ai_model_settings_set(
+    dir: &Path,
+    selection: &AiModelSelection,
+    settings: &AiModelSettings,
+) -> Result<(), CoreError> {
+    let conn = open(dir)?;
+    if *settings == AiModelSettings::default() {
+        conn.execute(
+            "DELETE FROM ai_model_settings WHERE provider_id = ?1 AND model_id = ?2",
+            params![selection.provider_id, selection.model_id],
+        )
+    } else {
+        conn.execute(
+            "INSERT INTO ai_model_settings (provider_id, model_id, context_window, reasoning_effort)
+             VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT (provider_id, model_id) DO UPDATE SET
+                 context_window = excluded.context_window, reasoning_effort = excluded.reasoning_effort",
+            params![selection.provider_id, selection.model_id, settings.context_window, settings.reasoning_effort],
+        )
     }
     .map(drop)
     .map_err(sql(dir))

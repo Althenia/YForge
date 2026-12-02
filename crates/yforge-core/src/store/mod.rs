@@ -33,8 +33,8 @@ use crate::sqlite::{failure, unix_now, Database};
 pub use ai::{
     ai_default_model, ai_default_model_set, ai_feature_config, ai_feature_config_enable,
     ai_feature_config_reset, ai_feature_config_set, ai_feature_configs, ai_model_catalog,
-    ai_model_catalog_set, ai_provider, ai_provider_add, ai_provider_delete, ai_provider_edit,
-    ai_provider_key_flag, ai_providers,
+    ai_model_catalog_set, ai_model_settings, ai_model_settings_set, ai_provider, ai_provider_add,
+    ai_provider_delete, ai_provider_edit, ai_provider_key_flag, ai_providers,
 };
 pub use aliases::{repo_alias_problem, repo_aliases_list, repo_aliases_set, RepoAlias};
 pub use git_hosts::{git_host_add, git_host_remove, git_host_update, git_hosts_list, ssh_plan};
@@ -104,9 +104,10 @@ fn migrations() -> Migrations<'static> {
         M::up(include_str!("hook_approvals.sql")),
         M::up(include_str!("profiles.sql")),
         M::up(include_str!("ai_pull_request.sql")),
-        M::up(include_str!("ai_routing.sql")),
         M::up(include_str!("secrets.sql")),
         M::up(include_str!("platform_oauth.sql")),
+        M::up(include_str!("ai_routing.sql")),
+        M::up(include_str!("ai_model_settings.sql")),
     ])
 }
 const AUTO_FETCH_CHOICES: [u32; 4] = [0, 5, 10, 30];

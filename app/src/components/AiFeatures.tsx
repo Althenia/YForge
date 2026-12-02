@@ -5,7 +5,7 @@ import type { AiFeature } from "../ipc/bindings/AiFeature";
 import type { AiFeatureSummary } from "../ipc/bindings/AiFeatureSummary";
 import type { ProviderSummary } from "../ipc/bindings/ProviderSummary";
 import { client } from "../ipc/client";
-import { CONTEXT_TOKEN, FEATURE_BLURBS, FEATURE_ORDER, FEATURE_TITLES, featureDraft, featureFailure, featureProblems, featureSwitchReason, featuresOptions, type FeatureDraft } from "../state/aiFeatures";
+import { CONTEXT_TOKEN, FEATURE_BLURBS, FEATURE_ORDER, FEATURE_TITLES, featureDraft, featureFailure, featureProblems, featureSwitchReason, featuresOptions, modelSettingsOptions, type FeatureDraft } from "../state/aiFeatures";
 import { modelsOptions, providersOptions } from "../state/aiProviders";
 import { aiKeys } from "../state/queryKeys";
 import { AiModelPicker } from "./AiModelPicker";
@@ -39,13 +39,15 @@ function FeatureCard(props: { feature: AiFeature; summary: AiFeatureSummary | un
   const effective = () => props.summary?.effective ?? (props.summary?.config?.provider_id ? props.summary.config : undefined);
   const effectiveProvider = () => props.providers.find((entry) => entry.config.id === effective()?.provider_id);
   const models = useQuery(() => modelsOptions(effectiveProvider()?.config.id ?? ""));
+  const modelDefaults = useQuery(() => modelSettingsOptions(effective()));
+  const defaultWindow = () => modelDefaults.data?.context_window ?? model()?.context_window;
   const model = () => models.data?.find((entry) => entry.id === effective()?.model_id);
   const efforts = () => model()?.reasoning_efforts ?? [];
   const effortOptions = () => {
     const supported = efforts().map((effort) => ({ value: effort, label: effort }));
     const saved = draft().reasoningEffort;
     if (saved !== undefined && !efforts().includes(saved)) supported.push({ value: saved, label: `${saved} (unavailable)` });
-    return [{ value: "provider-default", label: "Provider default" }, ...supported];
+    return [{ value: "provider-default", label: modelDefaults.data?.reasoning_effort === undefined ? "Use model default" : `Use model default · ${modelDefaults.data.reasoning_effort}` }, ...supported];
   };
   const refresh = () => queryClient.invalidateQueries({ queryKey: aiKeys.features });
   const save = useMutation(() => ({
@@ -147,24 +149,22 @@ function FeatureCard(props: { feature: AiFeature; summary: AiFeatureSummary | un
       </Show>
       <div class="feature-grid">
         <label class="field">
-          <span class="field-label">Context window</span>
+          <span class="field-label">Context window override</span>
           <span class="field-row">
             <span class="input">
               <input type="text" inputmode="numeric" aria-label={`${FEATURE_TITLES[props.feature]} context window`}
-                placeholder={model()?.context_window == null ? "Automatic" : String(model()?.context_window)}
+                placeholder={defaultWindow() === undefined ? "Automatic" : String(defaultWindow())}
                 value={contextText()} onInput={(event) => setContextText(event.currentTarget.value)}
                 onBlur={() => saveContext(contextText())} />
             </span>
             <button type="button" class="btn sm" disabled={draft().contextWindow === undefined || save.isPending} onClick={() => saveContext("")}>Reset window</button>
           </span>
           <span class="field-note">
-            {model()?.context_window == null
-              ? "The provider did not report a limit. Set an override to bound what YForge sends."
-              : `Detected ${model()?.context_window?.toLocaleString()} tokens. An override sets YForge’s input budget. The provider still enforces its own limit.`}
+            {defaultWindow() === undefined ? "Automatic uses the provider limit when available." : `Inherited window: ${defaultWindow()?.toLocaleString()} tokens.`}
           </span>
         </label>
         <label class="field">
-          <span class="field-label">Reasoning effort</span>
+          <span class="field-label">Reasoning effort override</span>
           <Select label={`${FEATURE_TITLES[props.feature]} reasoning effort`}
             value={draft().reasoningEffort ?? "provider-default"} options={effortOptions()}
             disabled={save.isPending || (efforts().length === 0 && draft().reasoningEffort === undefined)}

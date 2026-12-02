@@ -6,12 +6,13 @@ use std::sync::{Arc, Mutex};
 use yforge_core::{
     ai_default_model, ai_default_model_set, ai_feature_config, ai_feature_config_enable,
     ai_feature_config_reset, ai_feature_config_set, ai_feature_configs, ai_model_catalog,
-    ai_model_catalog_set, ai_provider, ai_provider_add, ai_provider_delete, ai_provider_edit,
-    ai_provider_key_flag, ai_providers, AiFeature, AiFeatureConfig, AiFeatureSummary,
-    AiModelSelection, AiSignInMethod, AiSignInStage, ApiKeyChange, AuthMode, CancelToken,
-    ChangesContext, CommitContext, CommitDraft, ComposeProposal, ConflictFile, ConflictProposal,
-    CoreError, Explanation, ModelInfo, ProviderConfig, ProviderInput, ProviderKind, ProviderStatus,
-    ProviderSummary, ProviderUpdate, RecomposePreview, RecomposeProposal, StashDraft,
+    ai_model_catalog_set, ai_model_settings, ai_model_settings_set, ai_provider, ai_provider_add,
+    ai_provider_delete, ai_provider_edit, ai_provider_key_flag, ai_providers, AiFeature,
+    AiFeatureConfig, AiFeatureSummary, AiModelSelection, AiModelSettings, AiSignInMethod,
+    AiSignInStage, ApiKeyChange, AuthMode, CancelToken, ChangesContext, CommitContext, CommitDraft,
+    ComposeProposal, ConflictFile, ConflictProposal, CoreError, Explanation, ModelInfo,
+    ProviderConfig, ProviderInput, ProviderKind, ProviderStatus, ProviderSummary, ProviderUpdate,
+    RecomposePreview, RecomposeProposal, StashDraft,
 };
 
 use crate::endpoints::Endpoints;
@@ -745,6 +746,39 @@ impl Ai {
         .await
     }
 
+    pub async fn model_settings(
+        &self,
+        dir: &Path,
+        selection: AiModelSelection,
+    ) -> Result<AiModelSettings> {
+        let owned = dir.to_owned();
+        blocking(move || core(ai_model_settings(&owned, &selection))).await
+    }
+
+    pub async fn set_model_settings(
+        &self,
+        dir: &Path,
+        selection: AiModelSelection,
+        settings: AiModelSettings,
+    ) -> Result<AiModelSettings> {
+        check_context_window(settings.context_window)?;
+        let old = self.model_settings(dir, selection.clone()).await?;
+        if let Some(effort) = settings
+            .reasoning_effort
+            .as_deref()
+            .filter(|_| settings.reasoning_effort != old.reasoning_effort)
+        {
+            let catalog = self.models(dir, &selection.provider_id).await?;
+            check_effort(Some(require_model(&catalog, &selection.model_id)?), effort)?;
+        }
+        let owned = dir.to_owned();
+        blocking(move || {
+            core(ai_model_settings_set(&owned, &selection, &settings))?;
+            Ok(settings)
+        })
+        .await
+    }
+
     pub async fn set_feature(
         &self,
         dir: &Path,
@@ -757,14 +791,7 @@ impl Ai {
                 "choose both a provider and model, or use the default",
             ));
         }
-        if config
-            .context_window
-            .is_some_and(|window| !(512..=16_000_000).contains(&window))
-        {
-            return Err(AiError::invalid(
-                "enter a context window between 512 and 16,000,000 tokens",
-            ));
-        }
+        check_context_window(config.context_window)?;
         let owned = dir.to_owned();
         let feature = config.feature;
         let old = blocking(move || core(ai_feature_config(&owned, feature))).await?;
@@ -853,12 +880,16 @@ impl Ai {
             .as_deref()
             .map(|models| require_model(models, &effective.model_id))
             .transpose()?;
-        let reasoning_effort = config.and_then(|saved| saved.reasoning_effort.clone());
+        let model_defaults = self.model_settings(dir, effective.clone()).await?;
+        let reasoning_effort = effective_effort(config, &model_defaults).map(str::to_owned);
         if let Some(effort) = reasoning_effort.as_deref() {
             check_effort(model, effort)?;
         }
         let detected = model.and_then(|model| model.context_window);
-        let context_window = config.and_then(|saved| saved.context_window).or(detected);
+        let context_window = config
+            .and_then(|saved| saved.context_window)
+            .or(model_defaults.context_window)
+            .or(detected);
         let template = template_of(feature, config).to_owned();
         match self.configured_status(&provider).await {
             ProviderStatus::KeyRejected => {
@@ -1220,6 +1251,24 @@ fn require_model<'a>(models: &'a [ModelInfo], id: &str) -> Result<&'a ModelInfo>
     })
 }
 
+fn check_context_window(window: Option<u32>) -> Result<()> {
+    if window.is_some_and(|window| !(512..=16_000_000).contains(&window)) {
+        return Err(AiError::invalid(
+            "enter a context window between 512 and 16,000,000 tokens",
+        ));
+    }
+    Ok(())
+}
+
+fn effective_effort<'a>(
+    config: Option<&'a AiFeatureConfig>,
+    model: &'a AiModelSettings,
+) -> Option<&'a str> {
+    config
+        .and_then(|saved| saved.reasoning_effort.as_deref())
+        .or(model.reasoning_effort.as_deref())
+}
+
 fn check_effort(model: Option<&ModelInfo>, effort: &str) -> Result<()> {
     if model
         .and_then(|model| model.reasoning_efforts.as_ref())
@@ -1227,7 +1276,7 @@ fn check_effort(model: Option<&ModelInfo>, effort: &str) -> Result<()> {
     {
         Ok(())
     } else {
-        Err(AiError::invalid("The selected model does not support that reasoning effort. Choose a supported effort or Provider default in Settings → AI."))
+        Err(AiError::invalid("The selected model does not support that reasoning effort. Choose a supported effort or reset the saved effort in Settings → AI."))
     }
 }
 
@@ -1272,11 +1321,12 @@ fn summary_of_feature(
                     .transpose()
                 {
                     Err(error) => Some(error.message()),
-                    Ok(model) => config
-                        .as_ref()
-                        .and_then(|config| config.reasoning_effort.as_deref())
-                        .and_then(|effort| check_effort(model, effort).err())
-                        .map(|error| error.message()),
+                    Ok(model) => {
+                        let defaults = core(ai_model_settings(dir, selection))?;
+                        effective_effort(config.as_ref(), &defaults)
+                            .and_then(|effort| check_effort(model, effort).err())
+                            .map(|error| error.message())
+                    }
                 }
             }
         },

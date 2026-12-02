@@ -6,6 +6,7 @@ import type { ProviderSummary } from "../ipc/bindings/ProviderSummary";
 import { client } from "../ipc/client";
 import { featureFailure } from "../state/aiFeatures";
 import { aiKeys } from "../state/queryKeys";
+import { AiModelDefaults } from "./AiModelDefaults";
 import { AiModelPicker } from "./AiModelPicker";
 
 export function AiDefaultModel(props: { providers: readonly ProviderSummary[] }) {
@@ -33,16 +34,20 @@ export function AiDefaultModel(props: { providers: readonly ProviderSummary[] })
       : provider.status.kind === "ready" ? undefined : `Reconnect ${provider.config.name} in Providers.`;
   };
   return (
-    <section class="feature-card" aria-label="Default AI model">
-      <h3>Default AI model</h3>
-      <AiModelPicker label="Default AI" providerId={provider()} modelId={model()} providers={props.providers} disabled={save.isPending}
-        onProvider={(id) => { setProvider(id); setModel(""); }}
-        onModel={(id) => { setModel(id); save.mutate({ provider_id: provider(), model_id: id }); }} />
-      <Show when={problem()}>{(text) => <p class="field-note">{text()}</p>}</Show>
-      <Show when={save.error ?? defaults.error}>{(error) => <p class="field-note error" role="alert">{featureFailure(error())}</p>}</Show>
-      <Show when={defaults.data != null}>
-        <button type="button" class="btn sm" disabled={save.isPending} onClick={() => save.mutate(null)}>Clear default</button>
-      </Show>
+    <section aria-label="Defaults">
+      <h3>Defaults</h3>
+      <div class="feature-card">
+        <h4>Default AI model</h4>
+        <AiModelPicker label="Default AI" providerId={provider()} modelId={model()} providers={props.providers} disabled={save.isPending}
+          onProvider={(id) => { setProvider(id); setModel(""); }}
+          onModel={(id) => { setModel(id); save.mutate({ provider_id: provider(), model_id: id }); }} />
+        <Show when={problem()}>{(text) => <p class="field-note">{text()}</p>}</Show>
+        <Show when={save.error ?? defaults.error}>{(error) => <p class="field-note error" role="alert">{featureFailure(error())}</p>}</Show>
+        <Show when={defaults.data != null}>
+          <button type="button" class="btn sm" disabled={save.isPending} onClick={() => save.mutate(null)}>Clear default</button>
+        </Show>
+      </div>
+      <AiModelDefaults providers={props.providers} {...(defaults.data == null ? {} : { defaultModel: defaults.data })} />
     </section>
   );
 }

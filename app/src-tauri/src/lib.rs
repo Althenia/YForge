@@ -20,9 +20,9 @@ use std::time::Instant;
 use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 use yforge_ai::{Ai, AiError, CachedStore, SecretStore, Selection, SqliteSecrets};
 use yforge_core::{
-    ActivityEntry, AiFeature, AiFeatureConfig, AiFeatureSummary, AiModelSelection, AiSignInEvent,
-    AiSignInMethod, AiSignInStage, AmendInfo, AppInfo, AppSettings, AppUiPrefs, AuthReply,
-    BatchOutcome, BlameRun, CachedPassphrases, CancelToken, ChangeArea, CheckoutOutcome,
+    ActivityEntry, AiFeature, AiFeatureConfig, AiFeatureSummary, AiModelSelection, AiModelSettings,
+    AiSignInEvent, AiSignInMethod, AiSignInStage, AmendInfo, AppInfo, AppSettings, AppUiPrefs,
+    AuthReply, BatchOutcome, BlameRun, CachedPassphrases, CancelToken, ChangeArea, CheckoutOutcome,
     CheckoutTarget, CliInstall, CommitDetails, CommitDraft, ComposeGroup, ComposeProposal,
     ConflictFile, ConflictProposal, ConflictSide, CoreError, CrashRecord, CrashReport, CreatePull,
     DiffHunk, ErrorKind, ErrorPayload, Explanation, FileAtRevision, FileDiff, FileRevision,
@@ -4732,6 +4732,29 @@ async fn ai_default_model_set(
 }
 
 #[tauri::command]
+async fn ai_model_settings(
+    data: State<'_, DataDir>,
+    ai: State<'_, AiState>,
+    selection: AiModelSelection,
+) -> Result<AiModelSettings, ErrorPayload> {
+    ai.0.model_settings(&data_dir(&data), selection)
+        .await
+        .map_err(ai_payload)
+}
+
+#[tauri::command]
+async fn ai_model_settings_set(
+    data: State<'_, DataDir>,
+    ai: State<'_, AiState>,
+    selection: AiModelSelection,
+    settings: AiModelSettings,
+) -> Result<AiModelSettings, ErrorPayload> {
+    ai.0.set_model_settings(&data_dir(&data), selection, settings)
+        .await
+        .map_err(ai_payload)
+}
+
+#[tauri::command]
 async fn ai_reconnect_key(
     data: State<'_, DataDir>,
     ai: State<'_, AiState>,
@@ -6468,6 +6491,8 @@ fn register_parts<R: Runtime>(
             ai_feature_config_list,
             ai_default_model,
             ai_default_model_set,
+            ai_model_settings,
+            ai_model_settings_set,
             ai_reconnect_key,
             ai_feature_config_set,
             ai_feature_config_enable,

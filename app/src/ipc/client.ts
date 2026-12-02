@@ -95,6 +95,7 @@ import type { SnapshotChange } from "./bindings/SnapshotChange";
 import type { ReflogEntry } from "./bindings/ReflogEntry";
 import type { LostCommit } from "./bindings/LostCommit";
 import type { ModelInfo } from "./bindings/ModelInfo";
+import type { AiModelSettings } from "./bindings/AiModelSettings";
 import type { AiModelSelection } from "./bindings/AiModelSelection";
 import type { AiFeature } from "./bindings/AiFeature";
 import type { AiFeatureSummary } from "./bindings/AiFeatureSummary";
@@ -367,6 +368,8 @@ export const client = {
   aiProviderRemove: (id: string) => call<null>("ai_provider_remove", { id }),
   aiProviderTest: (id: string) => call<ProviderStatus>("ai_provider_test", { id }),
   aiProviderModels: (id: string) => call<ModelInfo[]>("ai_models", { providerId: id }),
+  aiModelSettings: (selection: AiModelSelection) => call<AiModelSettings>("ai_model_settings", { selection }),
+  aiModelSettingsSet: (selection: AiModelSelection, settings: AiModelSettings) => call<AiModelSettings>("ai_model_settings_set", { selection, settings }),
   aiDefaultModel: () => call<AiModelSelection | null>("ai_default_model"),
   aiDefaultModelSet: (selection: AiModelSelection | null) => call<AiModelSelection | null>("ai_default_model_set", { selection }),
   aiReconnectKey: (provider: string, id: string, key: string | null) => call<ProviderStatus>("ai_reconnect_key", { provider, id, key }),

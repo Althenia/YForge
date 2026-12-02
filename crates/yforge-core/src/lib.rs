@@ -69,11 +69,11 @@ pub use activity::{
     UndoStatus,
 };
 pub use ai::{
-    AiFeature, AiFeatureConfig, AiFeatureSummary, AiModelSelection, AiSignInEvent, AiSignInMethod,
-    AiSignInStage, ApiKeyChange, AuthMode, CommitDraft, ComposeGroup, ComposeProposal,
-    ConflictProposal, ConflictRegionProposal, Explanation, ExplanationItem, ModelInfo,
-    ProviderConfig, ProviderInput, ProviderKind, ProviderStatus, ProviderSummary, ProviderUpdate,
-    RecomposeProposal, StashDraft,
+    AiFeature, AiFeatureConfig, AiFeatureSummary, AiModelSelection, AiModelSettings, AiSignInEvent,
+    AiSignInMethod, AiSignInStage, ApiKeyChange, AuthMode, CommitDraft, ComposeGroup,
+    ComposeProposal, ConflictProposal, ConflictRegionProposal, Explanation, ExplanationItem,
+    ModelInfo, ProviderConfig, ProviderInput, ProviderKind, ProviderStatus, ProviderSummary,
+    ProviderUpdate, RecomposeProposal, StashDraft,
 };
 pub use ai_context::{
     amend_commit_context, commit_changes_context, commit_context, cut_at_line, is_secret_file,
@@ -185,6 +185,7 @@ pub use pull_request::{
 };
 pub use recovery::{lost_commits, reflog_list, reflog_refs};
 pub use repo::{repo_snapshot, repository_root, with_repo_mutation_lock};
+#[cfg(target_os = "macos")]
 pub use secrets::NativeKeychain;
 pub use secrets::{LegacyKeychain, Namespace, Secrets};
 pub use signing::{
@@ -207,20 +208,21 @@ pub use stash::{
 pub use store::{
     activity_history, add_recent, ai_default_model, ai_default_model_set, ai_feature_config,
     ai_feature_config_enable, ai_feature_config_reset, ai_feature_config_set, ai_feature_configs,
-    ai_model_catalog, ai_model_catalog_set, ai_provider, ai_provider_add, ai_provider_delete,
-    ai_provider_edit, ai_provider_key_flag, ai_providers, app_ui_prefs_load, app_ui_prefs_save,
-    append_activity, clear_activity, dismiss_switch_stash, folder_scan, git_host_add,
-    git_host_remove, git_host_update, git_hosts_list, jira_connection_add, jira_connection_remove,
-    jira_connection_update, jira_connections_list, load_recents, load_repo_settings, load_session,
-    load_settings, mark_activity_undone, platform_connection_add, platform_connection_remove,
-    platform_connection_save_meta, platform_connection_update, platform_connections_list,
-    recent_status, remove_recent, repo_alias_problem, repo_aliases_list, repo_aliases_set,
-    repo_ui_prefs_load, repo_ui_prefs_save, repositories_list, repository_remove,
-    repository_restore, save_repo_settings, save_session, save_settings, scan_folder_remove,
-    scan_folder_rescan, scan_folder_save, ssh_plan, switch_stashes, AppSettings, AppUiPrefs,
-    ColumnPref, Density, FileListMode, FolderRemoved, FolderScan, FoundRepo, GraphColumn,
-    ManagedRepo, RecentRepo, RecentStatus, RepoAlias, RepoRemoved, RepoSettings, RepoUiPrefs,
-    Repositories, Rescan, ScannedFolder, TabGroup, TabGroupColor, TabSession, Theme,
+    ai_model_catalog, ai_model_catalog_set, ai_model_settings, ai_model_settings_set, ai_provider,
+    ai_provider_add, ai_provider_delete, ai_provider_edit, ai_provider_key_flag, ai_providers,
+    app_ui_prefs_load, app_ui_prefs_save, append_activity, clear_activity, dismiss_switch_stash,
+    folder_scan, git_host_add, git_host_remove, git_host_update, git_hosts_list,
+    jira_connection_add, jira_connection_remove, jira_connection_update, jira_connections_list,
+    load_recents, load_repo_settings, load_session, load_settings, mark_activity_undone,
+    platform_connection_add, platform_connection_remove, platform_connection_save_meta,
+    platform_connection_update, platform_connections_list, recent_status, remove_recent,
+    repo_alias_problem, repo_aliases_list, repo_aliases_set, repo_ui_prefs_load,
+    repo_ui_prefs_save, repositories_list, repository_remove, repository_restore,
+    save_repo_settings, save_session, save_settings, scan_folder_remove, scan_folder_rescan,
+    scan_folder_save, ssh_plan, switch_stashes, AppSettings, AppUiPrefs, ColumnPref, Density,
+    FileListMode, FolderRemoved, FolderScan, FoundRepo, GraphColumn, ManagedRepo, RecentRepo,
+    RecentStatus, RepoAlias, RepoRemoved, RepoSettings, RepoUiPrefs, Repositories, Rescan,
+    ScannedFolder, TabGroup, TabGroupColor, TabSession, Theme,
 };
 pub use store::{
     profile_activate, profile_delete, profile_save, profile_switch, profiles_list,

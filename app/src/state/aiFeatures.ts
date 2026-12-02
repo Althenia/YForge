@@ -1,4 +1,6 @@
+import type { AiModelSettings } from "../ipc/bindings/AiModelSettings";
 import type { AiFeature } from "../ipc/bindings/AiFeature";
+import type { AiModelSelection } from "../ipc/bindings/AiModelSelection";
 import type { AiFeatureSummary } from "../ipc/bindings/AiFeatureSummary";
 import { client, IpcError } from "../ipc/client";
 import { aiKeys } from "./queryKeys";
@@ -37,6 +39,12 @@ export const FEATURE_BLURBS: Record<AiFeature, string> = {
 };
 
 export const CONTEXT_TOKEN = "{context}";
+
+export const modelSettingsOptions = (selection: AiModelSelection | undefined) => ({
+  queryKey: aiKeys.modelSettings(selection?.provider_id ?? "", selection?.model_id ?? ""),
+  queryFn: (): Promise<AiModelSettings> => selection === undefined ? Promise.resolve({}) : client.aiModelSettings(selection),
+  enabled: selection !== undefined,
+});
 
 export const featuresOptions = () => ({ queryKey: aiKeys.features, queryFn: () => client.aiFeatureConfigList() });
 
