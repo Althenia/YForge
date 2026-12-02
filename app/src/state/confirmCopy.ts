@@ -12,6 +12,7 @@ export type ConfirmCopy = {
   consequences: string[];
   names: string[];
   total?: number;
+  showAllNames?: boolean;
   confirmLabel: string;
   neutral?: boolean;
   warning?: boolean;
@@ -174,6 +175,20 @@ export function deleteRemoteBranchCopy(remote: string, name: string): ConfirmCop
     ],
     names: [],
     confirmLabel: `Delete from ${remote}`,
+  };
+}
+
+export function deleteRemoteBranchesCopy(names: readonly string[]): ConfirmCopy {
+  return {
+    title: `Delete ${plural(names.length, "remote branch", "remote branches")}?`,
+    namesHeading: "Branches on each remote",
+    names: [...names],
+    showAllNames: true,
+    consequences: [
+      "Each branch is removed from its listed remote for everyone who fetches from it. Local branches stay.",
+      "Undo restores branches one at a time when the last known commit is available and the name has not been reused.",
+    ],
+    confirmLabel: "Delete remote branches",
   };
 }
 

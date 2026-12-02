@@ -30,6 +30,7 @@ import {
   deleteBranchCopy,
   deleteBranchesCopy,
   deleteRemoteBranchCopy,
+  deleteRemoteBranchesCopy,
   deleteRemoteTagCopy,
   deleteTagCopy,
   deleteTagsCopy,
@@ -55,6 +56,7 @@ import {
   pushRemote,
   refMenu,
   remoteOf,
+  remoteTarget,
   resetModeMenu,
   shortRefName,
   startLabel,
@@ -628,13 +630,59 @@ export function createRepoActions(session: RepoSession, deps: RepoActionDeps) {
     return ref === undefined || remote === undefined ? undefined : { remote, name: ref.slice(remote.length + 1) };
   }
 
-  const removeRemoteBranch = (remote: string, name: string) =>
-    runSync("Delete remote branch", (id) => client.deleteRemoteBranch(path, id, remote, name));
+  const removeRemoteBranch = (remote: string, name: string, onError?: (error: IpcError) => boolean) =>
+    runSync("Delete remote branch", (id) => client.deleteRemoteBranch(path, id, remote, name), onError);
 
   function deleteRemoteBranch(target: RefTarget): void {
     const found = remoteBranchOf(target);
     if (found === undefined) return;
     confirm(deleteRemoteBranchCopy(found.remote, found.name), async () => void (await removeRemoteBranch(found.remote, found.name)));
+  }
+
+  function deleteRemoteBranches(refs: readonly string[]): void {
+    const names = [...new Set(refs)];
+    const targets = names.flatMap((ref) => {
+      const target = remoteBranchOf(remoteTarget(ref));
+      return target === undefined || !snapshot().remote_branches.includes(ref) ? [] : [{ ref, ...target }];
+    });
+    if (targets.length !== names.length || targets.length < 2) {
+      session.inform("The remote branch selection changed. Select the branches again.");
+      return;
+    }
+    if (busy()) {
+      session.inform("Another operation is running.");
+      return;
+    }
+
+    confirm(deleteRemoteBranchesCopy(names), async () => {
+      if (busy()) {
+        session.inform("Another operation is running.");
+        return;
+      }
+
+      let deleted = 0;
+      let firstFailure: string | undefined;
+      for (const { ref, remote, name } of targets) {
+        const current = remoteBranchOf(remoteTarget(ref));
+        if (current?.remote !== remote || !snapshot().remote_branches.includes(ref)) {
+          firstFailure ??= `${ref} is no longer in the remote branch list.`;
+          continue;
+        }
+
+        const result = await removeRemoteBranch(remote, name, () => true);
+        if ("value" in result) {
+          deleted++;
+          continue;
+        }
+
+        firstFailure ??= failureNotice(result.error, ref);
+        // Preserve the existing authentication recovery and stop on Cancel.
+        if (result.error.kind === "auth_failed" || result.error.kind === "cancelled") break;
+      }
+      session.inform(deleted === targets.length
+        ? `Deleted ${deleted} remote branches.`
+        : `Deleted ${deleted} of ${targets.length} remote branches. ${firstFailure}`);
+    });
   }
 
   async function deleteBranchAndRemote(name: string): Promise<void> {
@@ -1215,6 +1263,7 @@ export function createRepoActions(session: RepoSession, deps: RepoActionDeps) {
     openPushTo,
     pushTo,
     deleteRemoteBranch,
+    deleteRemoteBranches,
     deleteBranchAndRemote,
     offerSwitchStashes,
     fetchAll,

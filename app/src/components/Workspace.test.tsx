@@ -677,3 +677,64 @@ describe("conflict prediction (S76)", () => {
     expect(host.querySelector(".conflict-mark, .conflict-chip")).toBeNull();
   });
 });
+
+describe("remote branch selection and deletion", () => {
+  it("confirms the visible selection across remotes and retains a rejected branch", async () => {
+    vi.stubGlobal("innerWidth", 1440);
+    let current = {
+      ...snapshot,
+      remotes: ["origin", "upstream"],
+      remote_branches: ["origin/a", "origin/folder/hidden", "origin/z", "upstream/a", "upstream/z"],
+    };
+    const deleted: string[] = [];
+    const { host } = await mountWorkspace(({ cmd, args }) => {
+      if (cmd === "repo_open") return current;
+      if (cmd !== "delete_remote_branch") return undefined;
+      const ref = `${args.remote}/${args.name}`;
+      deleted.push(ref);
+      if (ref === "upstream/a") throw { kind: "push_rejected", message: "protected branch", output: null };
+      current = { ...current, remote_branches: current.remote_branches.filter((branch) => branch !== ref) };
+      return null;
+    }, current);
+    const row = (id: string) => host.querySelector<HTMLElement>(`[data-nav="${id}"]`)!;
+    const click = (id: string, modifiers: MouseEventInit = {}) =>
+      row(id).dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, ...modifiers }));
+    const rightClick = (id: string) =>
+      row(id).dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 }));
+    const selected = () => [...host.querySelectorAll('[data-nav][aria-pressed="true"]')].map((entry) => entry.getAttribute("data-nav"));
+    const menuItem = (label: string) => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+      .find((entry) => entry.textContent?.includes(label));
+
+    click("folder:origin:folder");
+    expect(row("remote:origin/folder/hidden")).toBeNull();
+    click("remote:origin/a");
+    click("remote:upstream/a", { shiftKey: true });
+    expect(selected()).toEqual(["remote:origin/a", "remote:origin/z", "remote:upstream/a"]);
+    click("remote:origin/z", { metaKey: true });
+    click("remote:upstream/z", { ctrlKey: true });
+    expect(selected()).toEqual(["remote:origin/a", "remote:upstream/a", "remote:upstream/z"]);
+    click("remote:origin/a");
+    expect(selected()).toEqual(["remote:origin/a"]);
+    click("remote:upstream/a", { metaKey: true });
+
+    rightClick("remote:origin/a");
+    menuItem("Delete 2 remote branches")!.click();
+    const dialog = host.querySelector('[role="alertdialog"]')!;
+    expect([...dialog.querySelectorAll("li")].map((entry) => entry.textContent)).toEqual(["origin/a", "upstream/a"]);
+    expect(deleted).toEqual([]);
+    buttonNamed(dialog, "Cancel")!.click();
+    expect(deleted).toEqual([]);
+    expect(selected()).toEqual(["remote:origin/a", "remote:upstream/a"]);
+
+    rightClick("remote:origin/a");
+    menuItem("Delete 2 remote branches")!.click();
+    buttonNamed(host, "Delete remote branches")!.click();
+
+    await vi.waitFor(() => expect(host.querySelector(".toast-title")?.textContent).toContain("Deleted 1 of 2 remote branches"));
+    expect(deleted).toEqual(["origin/a", "upstream/a"]);
+    expect(selected()).toEqual(["remote:upstream/a"]);
+    expect(row("remote:origin/a")).toBeNull();
+    rightClick("remote:upstream/a");
+    expect(menuItem("Delete upstream/a")).toBeDefined();
+  });
+});

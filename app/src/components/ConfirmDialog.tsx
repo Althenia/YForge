@@ -12,6 +12,8 @@ export function ConfirmDialog(props: { copy: ConfirmCopy; onConfirm: (option: bo
   let dialog: HTMLDivElement | undefined;
   let cancel: HTMLButtonElement | undefined;
   const opener = document.activeElement;
+  const shownNames = () => props.copy.showAllNames ? props.copy.names : props.copy.names.slice(0, MAX_NAMES);
+  const scrollNames = () => props.copy.showAllNames === true && props.copy.names.length > MAX_NAMES;
   const unavailable = props.copy.option?.disabledReason !== undefined;
   const [option, setOption] = createSignal(!unavailable && props.copy.option?.checked === true);
 
@@ -27,7 +29,7 @@ export function ConfirmDialog(props: { copy: ConfirmCopy; onConfirm: (option: bo
       props.onCancel();
     } else if (event.key === "Tab") {
       event.preventDefault();
-      const stops = Array.from(dialog?.querySelectorAll<HTMLElement>("input:not(:disabled), button") ?? []);
+      const stops = Array.from(dialog?.querySelectorAll<HTMLElement>("input:not(:disabled), button, .dialog-names[tabindex]") ?? []);
       const next = (stops.indexOf(document.activeElement as HTMLElement) + (event.shiftKey ? -1 : 1) + stops.length) % stops.length;
       stops[next]?.focus();
     }
@@ -44,9 +46,9 @@ export function ConfirmDialog(props: { copy: ConfirmCopy; onConfirm: (option: bo
           {props.copy.lead !== undefined && <p>{props.copy.lead}</p>}
           {props.copy.namesHeading !== undefined && <p class="dialog-heading">{props.copy.namesHeading}</p>}
           {props.copy.names.length > 0 && (
-            <ul class="dialog-names">
-              <For each={props.copy.names.slice(0, MAX_NAMES)}>{(name) => <li class="ref">{name}</li>}</For>
-              {(props.copy.total ?? props.copy.names.length) > MAX_NAMES && <li>and {moreCount(props.copy.total ?? props.copy.names.length)} more</li>}
+            <ul class="dialog-names" classList={{ scrollable: scrollNames() }} tabIndex={scrollNames() ? 0 : undefined}>
+              <For each={shownNames()}>{(name) => <li class="ref">{name}</li>}</For>
+              {!props.copy.showAllNames && (props.copy.total ?? props.copy.names.length) > MAX_NAMES && <li>and {moreCount(props.copy.total ?? props.copy.names.length)} more</li>}
             </ul>
           )}
           {props.copy.also !== undefined && (

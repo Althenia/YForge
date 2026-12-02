@@ -2,7 +2,7 @@ import { createMemo, createSignal, For, Index, Show, type JSX } from "solid-js";
 import { basename } from "../format";
 import type { RefKind } from "../ipc/bindings/RefKind";
 import type { RepoSnapshot } from "../ipc/bindings/RepoSnapshot";
-import { localTarget, remoteTarget, tagTarget, type RefTarget } from "../state/refMenu";
+import { localTarget, remoteOf, remoteTarget, tagTarget, type RefTarget } from "../state/refMenu";
 import { treeRows, type TreeRow } from "../state/refTree";
 import type { Anchor, RepoActions } from "../state/repoActions";
 import type { Selection } from "../state/selection";
@@ -123,7 +123,18 @@ export function Sidebar(props: {
 
   const visibleBranches = createMemo(() => snapshot().branches.filter((name) => fits(name)));
   const foldersFor = () => (filtering() ? NO_FOLDERS : collapsedFolders());
-  const remoteBranches = (remote: string) => snapshot().remote_branches.filter((name) => name.startsWith(`${remote}/`));
+  const remoteBranchesByName = createMemo(() => {
+    const { remotes, remote_branches } = snapshot();
+    const branches = new Map(remotes.map((remote) => [remote, [] as string[]]));
+    if (branches.size === 0) return branches;
+    for (const name of remote_branches) {
+      const remote = remoteOf({ kind: "remote_branch", name }, remotes);
+      if (remote !== undefined) branches.get(remote)?.push(name);
+    }
+    return branches;
+  });
+  const remoteBranches = (remote: string) => remoteBranchesByName().get(remote) ?? [];
+  const remoteOpen = (remote: string) => filtering() || !collapsedFolders().has(`remote:${remote}`);
   const visibleRemoteBranches = (remote: string) => remoteBranches(remote).filter((name) => fits(name));
   const visibleRemotes = createMemo(() => snapshot().remotes.filter((remote) => fits(remote) || visibleRemoteBranches(remote).length > 0));
   const visibleTags = createMemo(() => snapshot().tags.filter((name) => fits(name)));
@@ -191,6 +202,8 @@ export function Sidebar(props: {
         return snapshot().branches.map((name) => `branch:${name}`);
       case "remotes":
         return snapshot().remotes.map((remote) => `folder:remote:${remote}`);
+      case "remote_branches":
+        return snapshot().remote_branches.map((name) => `remote:${name}`);
       case "tags":
         return snapshot().tags.map((name) => `tag:${name}`);
       case "stashes":
@@ -205,6 +218,12 @@ export function Sidebar(props: {
         return localRows().flatMap((row) => (row.kind === "leaf" ? [`branch:${row.path}`] : []));
       case "remotes":
         return visibleRemotes().map((remote) => `folder:remote:${remote}`);
+      case "remote_branches":
+        return isSectionOpen(props.uiPrefs.prefs(), "remotes")
+          ? visibleRemotes().filter(remoteOpen).flatMap((remote) =>
+              remoteRows(remote).filter((row) => row.kind === "leaf").map((row) => remoteRowId(remote, row)),
+            )
+          : [];
       case "tags":
         return visibleTags().map((name) => `tag:${name}`);
       case "stashes":
@@ -228,6 +247,10 @@ export function Sidebar(props: {
   };
 
   function runBulk(group: BulkGroup, ids: readonly string[]): void {
+    if (group === "remote_branches") {
+      props.actions.deleteRemoteBranches(ids.map((id) => id.slice("remote:".length)));
+      return;
+    }
     setMulti(undefined);
     if (group === "branches") void props.actions.deleteBranches(ids.map((id) => id.slice("branch:".length)));
     else if (group === "tags") props.actions.deleteTags(ids.map((id) => id.slice("tag:".length)));
@@ -239,7 +262,9 @@ export function Sidebar(props: {
   function openBulk(group: BulkGroup, id: string, anchor: Anchor): boolean {
     const current = chosen();
     if (current?.group !== group || current.ids.length < 2 || !current.ids.includes(id)) return false;
-    const ids = current.ids;
+    // A filter or a collapsed folder can hide previously selected branches.
+    const ids = group === "remote_branches" ? visibleIds(group).filter((entry) => current.ids.includes(entry)) : current.ids;
+    if (ids.length < 2) return false;
     setBulkMenuState({ anchor, entries: bulkMenu(group, ids.length, bulkBlock(group, ids)), run: () => runBulk(group, ids) });
     return true;
   }
@@ -584,6 +609,7 @@ export function Sidebar(props: {
     ) : (
       <NavRow
         id={`remote:${remote}/${row.path}`}
+        group="remote_branches"
         title={withConflict(`${remote}/${row.path}`, props.conflictOf?.(`${remote}/${row.path}`))}
         label={withConflict(`Remote branch ${remote}/${row.path}${hiddenNote("remote_branch", `${remote}/${row.path}`)}`, props.conflictOf?.(`${remote}/${row.path}`))}
         {...chrome}
@@ -659,7 +685,7 @@ export function Sidebar(props: {
         <Section id="remotes" icon="remote" title="Remotes" total={snapshot().remotes.length} shown={visibleRemotes().length}>
           <For each={visibleRemotes()}>
             {(remote) => {
-              const open = () => filtering() || !collapsedFolders().has(`remote:${remote}`);
+              const open = () => remoteOpen(remote);
               return (
                 <>
                   <FolderRow
