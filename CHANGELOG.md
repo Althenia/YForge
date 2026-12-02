@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.3.22] - 2026-12-02
+
+### Added
+
+- Choose Force Push with Lease from the Push menu on a tracked branch, including when the branch is behind or diverged. The confirmation shows the exact remote branch, both commit IDs, and the remote-only commits that would be discarded.
+
+### Fixed
+
+- Ordinary Push uses a normal Git push and points to the explicit menu action when the remote rejects a non-fast-forward update. If the reviewed remote tip changes, the force push stops and asks you to fetch and review a new lease.
+
+---
+
 ## [0.3.21] - 2026-12-02
 
 ### Added
