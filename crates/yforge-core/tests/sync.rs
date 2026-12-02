@@ -522,6 +522,30 @@ fn force_with_lease_respects_the_server_rejecting_non_fast_forwards() {
         &["config", "receive.denyNonFastForwards", "true"],
     );
 
+    pair.repo.run_in(
+        &pair.remote,
+        &[
+            "update-ref",
+            "refs/heads/unrelated",
+            &plan.lease.expected_sha,
+        ],
+    );
+    pair.repo.run_in(
+        &pair.remote,
+        &[
+            "update-ref",
+            "refs/tags/unrelated",
+            &plan.lease.expected_sha,
+        ],
+    );
+    let refs = || {
+        pair.repo.run_in(
+            &pair.remote,
+            &["for-each-ref", "--format=%(refname) %(objectname)"],
+        )
+    };
+    let before = refs();
+
     let error = push_force(
         &pair.repo.path,
         &plan.lease,
@@ -530,7 +554,7 @@ fn force_with_lease_respects_the_server_rejecting_non_fast_forwards() {
     )
     .unwrap_err();
     assert_eq!(error.kind(), ErrorKind::PushRejected);
-    assert_eq!(remote_head(&pair, "main"), plan.lease.expected_sha);
+    assert_eq!(refs(), before);
 }
 
 #[test]
