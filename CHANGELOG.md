@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.19] - 2026-12-02
+
+### Added
++ Drag a local tag badge from the commit graph or its overflow popover onto another commit. The confirmation shows the old and new commit IDs. Lightweight and unsigned annotated tags retain their type, and annotated tags keep their tagger and message. YForge refuses to move signed tags or tags that changed while you were confirming.
+
+---
+
 ## [0.3.18] - 2026-12-02
 
 ### Added
