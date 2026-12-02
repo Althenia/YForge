@@ -1825,7 +1825,7 @@ svg.lanes {
 }
 
 @media (max-height: 799px) {
-  .input.area {
+  .composer .input.area {
     display: none;
   }
 }
