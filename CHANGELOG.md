@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.18] - 2026-12-02
+
+### Added
++ Select multiple remote branches in the Remotes sidebar and delete them from the context menu with one confirmation. Shift-click selects a range of visible branches, and Command-click or Control-click toggles individual branches. The confirmation lists every branch and its remote. If a remote rejects a deletion, the branch stays selected and YForge reports how many deletions succeeded.
+
+---
+
 ## [0.3.17] - 2026-11-30
 
 ### Added
