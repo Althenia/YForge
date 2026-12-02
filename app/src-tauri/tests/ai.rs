@@ -258,6 +258,8 @@ fn add_endpoint(h: &Harness, url: &str, key: Option<&str>) -> String {
                 .as_str()
                 .unwrap()
                 .to_owned(),
+            context_window: None,
+            reasoning_effort: None,
         };
         yforge_core::ai_feature_config_set(h.data.path(), &config).unwrap();
     }
