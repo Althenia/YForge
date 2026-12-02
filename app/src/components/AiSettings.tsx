@@ -51,7 +51,7 @@ export function AiSettings(props: { initialDialog?: ProviderDialogStart }) {
   };
 
   return (
-    <>
+    <div class="ai-settings">
       <h2>AI</h2>
       <p class="setting-note">Optional. Every Git workflow works without a provider, and nothing is ever committed, rewritten, or saved for you.</p>
       <PrivacyNotice />
@@ -74,7 +74,7 @@ export function AiSettings(props: { initialDialog?: ProviderDialogStart }) {
                   <span class="setting-note">{card().title}</span>
                 </span>
                 <StatusBadge summary={summary} />
-                <span class="recent-acts">
+                <span class="ai-provider-actions">
                   <button type="button" class="btn sm" aria-label={`Reconnect ${summary.config.name}`} onClick={() => setDialog({ kind: "reconnect", id: summary.config.id })}>
                     <Icon name="key" size={14} /> Reconnect
                   </button>
@@ -106,6 +106,6 @@ export function AiSettings(props: { initialDialog?: ProviderDialogStart }) {
       <Show when={removal()} keyed>
         {(summary) => <ConfirmDialog copy={removeProviderCopy(summary.config.name, usedBy(summary.config.id))} onConfirm={() => void confirmRemoval()} onCancel={() => setRemoval(undefined)} />}
       </Show>
-    </>
+    </div>
   );
 }
