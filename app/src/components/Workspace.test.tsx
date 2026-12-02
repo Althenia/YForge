@@ -810,3 +810,40 @@ describe("moving local tags from the commit graph", () => {
     }
   });
 });
+
+describe("Force Push with Lease", () => {
+  it.each([0, 2])("offers the action in the Push menu when %i ahead and one behind", async (ahead) => {
+    const lease = { remote: "origin", branch: "main", remote_ref: "refs/heads/shared", expected_sha: "b".repeat(40), local_sha: "a".repeat(40) };
+    const tracked: RepoSnapshot = {
+      ...snapshot,
+      remotes: ["origin"],
+      upstream: { name: "origin/shared", ahead_behind: { ahead, behind: 1 } },
+    };
+    const { host, calls } = await mountWorkspace(({ cmd }) => {
+      if (cmd === "push_plan") return { lease, upstream: "origin/shared", replaced: { count: 1, commits: [{ sha: lease.expected_sha, summary: "Remote-only change" }] } };
+    }, tracked);
+    const open = async () => {
+      host.querySelector<HTMLButtonElement>('button[aria-label="Push menu"]')!.click();
+      await flush();
+      const items = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')];
+      expect(items.some((item) => item.textContent?.includes("Push to…"))).toBe(true);
+      items.find((item) => item.textContent?.includes("Force Push with Lease…"))!.click();
+      await flush();
+      return document.querySelector<HTMLElement>('[role="alertdialog"]')!;
+    };
+    const dialog = await open();
+    expect(dialog.textContent).toContain("origin · refs/heads/shared");
+    expect(dialog.textContent).toContain(lease.local_sha);
+    expect(dialog.textContent).toContain(lease.expected_sha);
+    expect(dialog.textContent).toContain("Remote-only change");
+    expect(document.activeElement).toBe(buttonNamed(dialog, "Cancel"));
+    buttonNamed(dialog, "Cancel")!.click();
+    expect(calls.some(({ cmd }) => cmd === "push_force")).toBe(false);
+
+    const confirmed = await open();
+    buttonNamed(confirmed, "Force Push with Lease")!.click();
+    await flush();
+    expect(calls.filter(({ cmd }) => cmd === "push_force")).toMatchObject([{ args: { lease } }]);
+    expect(calls.some(({ cmd }) => cmd === "push")).toBe(false);
+  });
+});

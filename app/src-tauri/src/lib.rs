@@ -1812,7 +1812,6 @@ async fn push_force<R: Runtime>(
     log::debug!("push_force path={path} id={id} lease={lease:?}");
     let meta = track(&path, OperationKind::ForcePush, true, true);
     let label = format!("Force pushed {}", lease.branch);
-    let prepared = (path.clone(), lease.branch.clone());
     let planned = lease.clone();
     let result = network(&app, &log, &operations)
         .run_planned(
@@ -1824,20 +1823,8 @@ async fn push_force<R: Runtime>(
                 yforge_core::push_force(Path::new(&path), &lease, cancel, progress)
             },
             (
-                move || {
-                    let (path, branch) = prepared;
-                    Ok(yforge_core::branch_snapshot(Path::new(&path), &branch)?
-                        .map(|snapshot| snapshot.sha))
-                },
-                move |pushed, ()| {
-                    Ok(match pushed {
-                        Some(pushed) => yforge_core::plan_force_push(&planned, &pushed),
-                        None => Planned::Unavailable(
-                            "The local branch no longer exists, so the pushed commit is unknown"
-                                .to_owned(),
-                        ),
-                    })
-                },
+                || Ok(()),
+                move |(), ()| Ok(yforge_core::plan_force_push(&planned, &planned.local_sha)),
             ),
         )
         .await;

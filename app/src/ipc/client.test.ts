@@ -158,7 +158,7 @@ describe("typed IPC client", () => {
       calls.push({ cmd, args });
       return null;
     });
-    const lease = { remote: "origin", branch: "main", remote_ref: "refs/heads/main", expected_sha: "abc1234" };
+    const lease = { remote: "origin", branch: "main", remote_ref: "refs/heads/main", expected_sha: "abc1234", local_sha: "a".repeat(40) };
 
     await client.checkout("/r", { kind: "tag", name: "v1" }, true);
     await client.checkBranchName("/r", "topic");

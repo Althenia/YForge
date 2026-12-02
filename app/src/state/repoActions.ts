@@ -75,7 +75,7 @@ import { announceOperation } from "./operationLabels";
 import { createFileOps } from "./fileOps";
 import { failureNotice } from "./errorNotice";
 import type { FileViewTarget } from "./fileView";
-import { authFailure, authFix, fetchedCommits, fetchMenu, fetchResult, isDiverged, nextStepOf, pullMenu, pullResult, pushResult, refsKey, tagDeletionMessage, type AuthFix, type OperationResult, type SyncState } from "./syncModel";
+import { authFailure, authFix, fetchedCommits, fetchMenu, fetchResult, nextStepOf, pullMenu, pullResult, pushMenu, pushResult, refsKey, tagDeletionMessage, type AuthFix, type OperationResult, type SyncState } from "./syncModel";
 
 const PREVIEW_CONCURRENCY = 4;
 
@@ -430,7 +430,7 @@ export function createRepoActions(session: RepoSession, deps: RepoActionDeps) {
 
   async function openForcePush(): Promise<void> {
     try {
-      const plan = await session.read(["push-plan"], () => client.pushPlan(path));
+      const plan = await client.pushPlan(path);
       confirm(forcePushCopy(plan), () => confirmForcePush(plan));
     } catch (failure) {
       fail(failure);
@@ -438,22 +438,18 @@ export function createRepoActions(session: RepoSession, deps: RepoActionDeps) {
   }
 
   async function push(): Promise<void> {
-    if (isDiverged(snapshot())) {
-      await openForcePush();
-      return;
-    }
     await runSync("Push", (id) => client.push(path, id), (error) => {
-      if (error.kind !== "push_rejected") return false;
-      if ((snapshot().upstream?.ahead_behind?.ahead ?? 0) > 0) void openForcePush();
-      else session.inform(failureNotice("the remote has commits you do not have; pull first", "Push"));
+      if (error.kind !== "push_rejected" || snapshot().upstream == null ||
+        !/\[rejected\].*\((non-fast-forward|fetch first)\)/i.test(error.output ?? "")) return false;
+      session.inform("Remote has new commits. To replace them, use Push menu → Force Push with Lease.");
       return true;
     });
   }
 
   async function confirmForcePush(plan: ForcePushPlan): Promise<void> {
     await runSync("Force push", (id) => client.pushForce(path, id, plan.lease), (error) => {
-      if (error.kind !== "push_rejected") return false;
-      session.inform(failureNotice("the remote changed; nothing was replaced", "Force push"));
+      if (error.kind !== "push_rejected" || !/\[rejected\].*\(stale info\)/i.test(error.output ?? "")) return false;
+      session.inform("Remote tip changed. Nothing was replaced. Fetch and review a new lease.");
       return true;
     });
   }
@@ -1168,6 +1164,17 @@ export function createRepoActions(session: RepoSession, deps: RepoActionDeps) {
     });
   }
 
+  function openPushMenu(anchor: Anchor): void {
+    setMenu({
+      anchor,
+      entries: pushMenu(snapshot(), busy(), deps.offline()),
+      run: (id) => {
+        if (id === "push_to") openPushTo(anchor);
+        else if (id === "force_push") void openForcePush();
+      },
+    });
+  }
+
   async function finishOperation(step: () => Promise<"completed" | "conflicts">): Promise<void> {
     setOperationBusy(true);
     let outcome: "completed" | "conflicts" | undefined;
@@ -1264,6 +1271,7 @@ export function createRepoActions(session: RepoSession, deps: RepoActionDeps) {
     inspectStash: (stash: Pick<StashEntry, "sha">) => deps.inspectStash(stash.sha),
     openFetchMenu,
     openPullMenu,
+    openPushMenu,
     openBranchPicker,
     openSetUpstream,
     setUpstream,

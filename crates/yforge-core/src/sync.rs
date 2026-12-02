@@ -93,9 +93,14 @@ fn classify(remote: &str, mut completed: Completed, command: String) -> CoreErro
             detail: completed.stderr,
         };
     }
-    if completed.stderr.contains("[rejected]") || completed.stderr.contains("[remote rejected]") {
+    let rejected = |text: &str| text.contains("[rejected]") || text.contains("[remote rejected]");
+    if rejected(&completed.stderr) || rejected(&completed.stdout) {
         return CoreError::PushRejected {
-            detail: completed.stderr,
+            detail: if rejected(&completed.stdout) {
+                redact(&format!("{}\n{}", completed.stdout, completed.stderr))
+            } else {
+                completed.stderr
+            },
         };
     }
     CoreError::GitFailed {
@@ -120,6 +125,16 @@ pub(crate) fn run_network(
     cancel: &CancelToken,
     on_progress: &mut dyn FnMut(Progress),
 ) -> Result<(), CoreError> {
+    run_network_output(root, args, remote, cancel, on_progress).map(drop)
+}
+
+fn run_network_output(
+    root: &Path,
+    args: &[&str],
+    remote: &str,
+    cancel: &CancelToken,
+    on_progress: &mut dyn FnMut(Progress),
+) -> Result<Completed, CoreError> {
     let mut lookup = vec!["remote", "get-url"];
     if subcommand(args) == Some("push") {
         lookup.push("--push");
@@ -129,7 +144,7 @@ pub(crate) fn run_network(
         .ok()
         .filter(Completed::succeeded)
         .map(|completed| completed.stdout.trim().to_owned());
-    run_routed(
+    run_routed_output(
         root,
         args,
         remote,
@@ -145,6 +160,16 @@ pub(crate) fn run_routed(
     cancel: &CancelToken,
     on_progress: &mut dyn FnMut(Progress),
 ) -> Result<(), CoreError> {
+    run_routed_output(root, args, remote, cancel, on_progress).map(drop)
+}
+
+fn run_routed_output(
+    root: &Path,
+    args: &[&str],
+    remote: &str,
+    cancel: &CancelToken,
+    on_progress: &mut dyn FnMut(Progress),
+) -> Result<Completed, CoreError> {
     let mut last: Option<(String, u32)> = None;
     let completed = git::run_streaming(root, args, cancel, |line| {
         if let Some(update) = git::parse_progress(line) {
@@ -158,7 +183,7 @@ pub(crate) fn run_routed(
         }
     })?;
     if completed.succeeded() {
-        Ok(())
+        Ok(completed)
     } else {
         Err(classify(
             remote,
@@ -596,12 +621,15 @@ pub fn push_plan(path: &Path) -> Result<ForcePushPlan, CoreError> {
     let root = repo::open(path)?;
     let branch = checked_out_branch(&root, "force push")?;
     let upstream = require_tracking(&root, &branch)?;
-    if upstream.remote == "." {
+    if upstream.remote == "." || !upstream.merge_ref.starts_with("refs/heads/") {
         return Err(CoreError::invalid_request(format!(
-            "{branch} tracks a local branch; there is no remote to push to"
+            "{branch} does not track a remote branch"
         )));
     }
-    let range = format!("HEAD..{}", upstream.ref_name);
+    require_single_push_destination(&root, &upstream.remote)?;
+    let local_sha = rev_parse(&root, &format!("refs/heads/{branch}"))?;
+    let expected_sha = rev_parse(&root, &upstream.ref_name)?;
+    let range = format!("{local_sha}..{expected_sha}");
     let replaced = integrate::range(&root, &[&range])?;
     if replaced.count == 0 {
         return Err(CoreError::invalid_request(format!(
@@ -609,19 +637,33 @@ pub fn push_plan(path: &Path) -> Result<ForcePushPlan, CoreError> {
             upstream.short
         )));
     }
-    let expected_sha = git::run(&root, &["rev-parse", &upstream.ref_name])?
-        .trim()
-        .to_owned();
     Ok(ForcePushPlan {
         lease: ForceLease {
             remote: upstream.remote,
             branch,
             remote_ref: upstream.merge_ref,
             expected_sha,
+            local_sha,
         },
         upstream: upstream.short,
         replaced,
     })
+}
+
+fn require_single_push_destination(root: &Path, remote: &str) -> Result<(), CoreError> {
+    let destinations = git::run(root, &["remote", "get-url", "--push", "--all", remote])?;
+    if destinations.lines().count() != 1 {
+        return Err(CoreError::invalid_request(format!(
+            "{remote} must have exactly one push destination to use Force Push with Lease"
+        )));
+    }
+    Ok(())
+}
+
+fn rev_parse(root: &Path, reference: &str) -> Result<String, CoreError> {
+    Ok(git::run(root, &["rev-parse", "--verify", reference])?
+        .trim()
+        .to_owned())
 }
 
 pub fn push_force(
@@ -632,37 +674,51 @@ pub fn push_force(
 ) -> Result<(), CoreError> {
     let root = repo::open(path)?;
     validate_sha(&lease.expected_sha)?;
-    if !refs::read_remotes(&root)?.contains(&lease.remote) {
-        return Err(CoreError::invalid_request(format!(
-            "{} is not a remote of this repository",
-            lease.remote
-        )));
+    validate_sha(&lease.local_sha)?;
+    let branch = checked_out_branch(&root, "force push")?;
+    let upstream = require_tracking(&root, &branch)?;
+    if branch != lease.branch
+        || upstream.remote != lease.remote
+        || upstream.merge_ref != lease.remote_ref
+        || !lease.remote_ref.starts_with("refs/heads/")
+    {
+        return Err(CoreError::invalid_request(
+            "The checked-out branch or its upstream changed. Open Force Push with Lease to review the new target.",
+        ));
     }
-    let local = format!("refs/heads/{}", lease.branch);
-    if !branch::ref_exists(&root, &local)? {
-        return Err(CoreError::invalid_request(format!(
-            "there is no local branch {}",
-            lease.branch
-        )));
-    }
-    if !lease.remote_ref.starts_with("refs/heads/") {
-        return Err(CoreError::invalid_request(format!(
-            "{} is not a branch on the remote",
-            lease.remote_ref
-        )));
+    require_single_push_destination(&root, &lease.remote)?;
+    if rev_parse(&root, &format!("refs/heads/{branch}"))? != lease.local_sha {
+        return Err(CoreError::invalid_request(
+            "The local branch tip changed. Open Force Push with Lease to review the new tip.",
+        ));
     }
     let with_lease = format!(
         "--force-with-lease={}:{}",
         lease.remote_ref, lease.expected_sha
     );
-    let refspec = format!("{local}:{}", lease.remote_ref);
-    run_network(
+    let refspec = format!("{}:{}", lease.local_sha, lease.remote_ref);
+    let completed = run_network_output(
         &root,
-        &["push", "--progress", &with_lease, &lease.remote, &refspec],
+        &[
+            "push",
+            "--progress",
+            "--porcelain",
+            "--no-follow-tags",
+            "--recurse-submodules=no",
+            &with_lease,
+            &lease.remote,
+            &refspec,
+        ],
         &lease.remote,
         cancel,
         on_progress,
-    )
+    )?;
+    if completed.stdout.lines().any(|line| line.starts_with("=\t")) {
+        return Err(CoreError::invalid_request(
+            "The remote already has the reviewed local tip. Nothing was replaced.",
+        ));
+    }
+    Ok(())
 }
 
 #[cfg(test)]

@@ -236,17 +236,20 @@ export function dropStashesCopy(stashes: ReadonlyArray<Pick<StashEntry, "index" 
 }
 
 export function forcePushCopy(plan: ForcePushPlan): ConfirmCopy {
-  const { lease, upstream, replaced } = plan;
-  const shortLease = lease.expected_sha.slice(0, 7);
+  const { lease, replaced } = plan;
   return {
-    title: "Force push with lease",
+    title: "Force Push with Lease",
     warning: true,
-    lead: `Your local ${lease.branch} has diverged from ${upstream}; its history no longer contains ${replaced.count === 1 ? "this remote commit" : "these remote commits"}.`,
-    namesHeading: `${replaced.count === 1 ? "This remote commit" : "These remote commits"} will be replaced`,
+    lead: `Replace ${lease.remote} · ${lease.remote_ref} with the reviewed tip of local ${lease.branch}?`,
+    namesHeading: `${replaced.count === 1 ? "This remote-only commit" : "These remote-only commits"} will be discarded from the remote branch`,
     names: replaced.commits.map(commitLine),
     total: replaced.count,
-    consequences: [`Lease: ${upstream} must still be at ${shortLease}. If the remote moved since, git rejects the push and nothing is replaced.`],
-    confirmLabel: "Force push with lease",
+    consequences: [
+      `Local tip: ${lease.local_sha}`,
+      `Expected remote tip: ${lease.expected_sha}`,
+      "Git rejects the push if the remote tip has changed. Repository protections still apply.",
+    ],
+    confirmLabel: "Force Push with Lease",
   };
 }
 

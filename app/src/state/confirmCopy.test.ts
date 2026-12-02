@@ -219,7 +219,7 @@ describe("branch and stash confirmations", () => {
 });
 
 describe("force push with lease copy", () => {
-  const lease = { remote: "origin", branch: "feature/greeting", remote_ref: "refs/heads/feature/greeting", expected_sha: "f86d53a9999" };
+  const lease = { remote: "origin", branch: "feature/greeting", remote_ref: "refs/heads/feature/greeting", expected_sha: "f86d53a9999", local_sha: "a".repeat(40) };
 
   it("lists the remote commits that will be replaced and states the lease", () => {
     const copy = forcePushCopy({
@@ -234,12 +234,13 @@ describe("force push with lease copy", () => {
       },
     });
 
-    expect(copy.title).toBe("Force push with lease");
-    expect(copy.confirmLabel).toBe("Force push with lease");
-    expect(copy.namesHeading).toBe("These remote commits will be replaced");
+    expect(copy.title).toBe("Force Push with Lease");
+    expect(copy.confirmLabel).toBe("Force Push with Lease");
+    expect(copy.namesHeading).toBe("These remote-only commits will be discarded from the remote branch");
     expect(copy.names).toEqual(["f86d53a Personalize greeting", "e2b1c09 Tweak greeting"]);
-    expect(copy.lead).toBe("Your local feature/greeting has diverged from origin/feature/greeting; its history no longer contains these remote commits.");
-    expect(copy.consequences[0]).toMatch(/^Lease: origin\/feature\/greeting must still be at f86d53a\./);
+    expect(copy.lead).toContain("origin · refs/heads/feature/greeting");
+    expect(copy.consequences).toContain(`Local tip: ${lease.local_sha}`);
+    expect(copy.consequences).toContain(`Expected remote tip: ${lease.expected_sha}`);
     expect(copy.warning).toBe(true);
   });
 
@@ -254,8 +255,7 @@ describe("force push with lease copy", () => {
   it("uses the singular for one replaced commit", () => {
     const copy = forcePushCopy({ lease, upstream: "origin/x", replaced: { count: 1, commits: [{ sha: "f86d53a9999", summary: "Only" }] } });
 
-    expect(copy.namesHeading).toBe("This remote commit will be replaced");
-    expect(copy.lead).toMatch(/this remote commit\.$/);
+    expect(copy.namesHeading).toBe("This remote-only commit will be discarded from the remote branch");
   });
 });
 

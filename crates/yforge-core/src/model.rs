@@ -534,6 +534,7 @@ pub struct ForceLease {
     pub branch: String,
     pub remote_ref: String,
     pub expected_sha: String,
+    pub local_sha: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
