@@ -1984,6 +1984,11 @@ svg.lanes {
   overflow-wrap: anywhere;
 }
 
+.dialog-names.scrollable {
+  max-height: 35vh;
+  overflow: auto;
+}
+
 .dialog .foot {
   display: flex;
   justify-content: flex-end;

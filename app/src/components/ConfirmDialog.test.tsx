@@ -1,6 +1,6 @@
 import { render } from "solid-js/web";
 import { afterEach, describe, expect, it } from "vitest";
-import type { ConfirmCopy } from "../state/confirmCopy";
+import { deleteRemoteBranchesCopy, type ConfirmCopy } from "../state/confirmCopy";
 import { ConfirmDialog } from "./ConfirmDialog";
 
 let dispose: (() => void) | undefined;
@@ -34,6 +34,15 @@ describe("ConfirmDialog name list", () => {
     const host = mount({ ...base, names: names(20), total: 5000 });
 
     expect(host.querySelector(".dialog-names li:not(.ref)")?.textContent).toBe("and 4,992 more");
+  });
+
+  it("keeps every target in a large remote deletion visible or reachable by keyboard", () => {
+    const refs = Array.from({ length: 12 }, (_, index) => `origin/branch-${index}`);
+    const host = mount(deleteRemoteBranchesCopy(refs));
+    const list = host.querySelector<HTMLUListElement>(".dialog-names");
+    expect([...host.querySelectorAll(".dialog-names li")].map((entry) => entry.textContent)).toEqual(refs);
+    document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", shiftKey: true, bubbles: true }));
+    expect(document.activeElement).toBe(list);
   });
 
   it("applies the true total to the second list too", () => {

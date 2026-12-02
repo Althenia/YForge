@@ -1333,6 +1333,25 @@ describe("remote branches", () => {
     expect(actions.sync()).toEqual({ kind: "idle" });
   });
 
+  it("stops the bulk delete after cancelling the running branch deletion", async () => {
+    let cancelDelete: (error: unknown) => void = () => undefined;
+    const { actions, calls, session } = setup(({ cmd }) => {
+      if (cmd === "delete_remote_branch") return new Promise((_resolve, reject) => { cancelDelete = reject; });
+      if (cmd === "operation_cancel") cancelDelete(rejection("cancelled", "The operation was cancelled"));
+      return true;
+    });
+
+    actions.deleteRemoteBranches(["origin/main", "origin/remote-only"]);
+    const done = actions.dialog()!.run(false);
+    actions.cancelSync();
+    await done;
+
+    const deletion = calls.filter(({ cmd }) => cmd === "delete_remote_branch");
+    expect(deletion).toHaveLength(1);
+    expect(calls.find(({ cmd }) => cmd === "operation_cancel")?.args.id).toBe(deletion[0]?.args.id);
+    expect(session.notice()).toContain("Deleted 0 of 2 remote branches");
+  });
+
   it("deletes the remote branch of a local branch from the local branch's menu", async () => {
     const { actions, calls } = setup(() => null);
 

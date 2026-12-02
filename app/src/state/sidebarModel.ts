@@ -4,7 +4,7 @@ import { toggleFolder } from "./repoUiPrefs";
 
 export type SectionId = "branches" | "remotes" | "tags" | "stashes" | "worktrees" | "gitflow" | "submodules" | "hooks" | "pulls" | "issues" | "recovery";
 
-export type BulkGroup = "branches" | "remotes" | "tags" | "stashes" | "worktrees";
+export type BulkGroup = "branches" | "remotes" | "remote_branches" | "tags" | "stashes" | "worktrees";
 
 export type RowSelection = { group: BulkGroup; ids: readonly string[]; anchor: string };
 
@@ -46,6 +46,8 @@ export function bulkMenu(group: BulkGroup, count: number, disabledReason?: strin
   switch (group) {
     case "branches":
       return [{ kind: "item", id: "delete", label: [`Delete ${plural(count, "branch", "branches")}…`], icon: "trash", danger: true, ...reason }];
+    case "remote_branches":
+      return [{ kind: "item", id: "delete", label: [`Delete ${plural(count, "remote branch", "remote branches")}…`], icon: "trash", danger: true, ...reason }];
     case "tags":
       return [{ kind: "item", id: "delete", label: [`Delete ${plural(count, "tag", "tags")}…`], icon: "trash", danger: true, ...reason }];
     case "remotes":
