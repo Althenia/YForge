@@ -2333,6 +2333,29 @@ async fn create_tag<R: Runtime>(
 }
 
 #[tauri::command]
+async fn move_tag<R: Runtime>(
+    app: AppHandle<R>,
+    log: State<'_, ActivityLog>,
+    path: String,
+    name: String,
+    expected_oid: String,
+    from: String,
+    to: String,
+) -> Result<(), ErrorPayload> {
+    let target = path.clone();
+    let label = format!("Moved tag {name}");
+    let result = recorder(&app, &log)
+        .recorded(
+            track(&path, OperationKind::MoveTag, true, true),
+            move |()| label,
+            move || yforge_core::move_tag(Path::new(&target), &name, &expected_oid, &from, &to),
+        )
+        .await;
+    log_outcome("move_tag", &result, |()| String::new());
+    result
+}
+
+#[tauri::command]
 async fn delete_tag<R: Runtime>(
     app: AppHandle<R>,
     log: State<'_, ActivityLog>,
@@ -6248,6 +6271,7 @@ fn register_parts<R: Runtime>(
             revert,
             reset,
             create_tag,
+            move_tag,
             delete_tag,
             delete_tags,
             push_tag,

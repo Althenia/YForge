@@ -738,3 +738,75 @@ describe("remote branch selection and deletion", () => {
     expect(menuItem("Delete upstream/a")).toBeDefined();
   });
 });
+
+describe("moving local tags from the commit graph", () => {
+  it("offers one confirmation from visible and overflow tags, with commits as the only destinations", async () => {
+    const from = "a".repeat(40);
+    const to = "b".repeat(40);
+    const stash = "c".repeat(40);
+    const annotatedOid = "d".repeat(40);
+    const ref = { name: "visible", kind: "tag", is_head: false, tag_oid: from } as const;
+    const annotation = { ...ref, name: "overflow", tag_oid: annotatedOid };
+    const row = (sha: string | null, kind: GraphRow["kind"], refs: GraphRow["refs"] = []): GraphRow => ({
+      sha, kind, refs, parents: [], summary: kind, body: "", author: null, time: null, column: 0, edges: [],
+    });
+    const rows = [row(null, "changes"), row(from, "commit", [ref, annotation]), row(to, "merge"), row(stash, "stash")];
+    let hit: Element | null = null;
+    const previous = Object.getOwnPropertyDescriptor(document, "elementFromPoint");
+    Object.defineProperty(document, "elementFromPoint", { configurable: true, value: () => hit });
+
+    try {
+      const { host, calls } = await mountWorkspace(({ cmd }) => {
+        if (cmd === "repo_graph") return { rows, carried: [], total: rows.length };
+        if (cmd === "move_tag") return null;
+        return undefined;
+      });
+      const moves = () => calls.filter(({ cmd }) => cmd === "move_tag");
+      const dialog = () => host.querySelector('[role="alertdialog"]');
+      const query = (selector: string) => host.querySelector<HTMLElement>(selector)!;
+      const drag = (source: HTMLElement, destination: HTMLElement, hover?: () => void) => {
+        hit = destination;
+        source.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, clientX: 5 }));
+        window.dispatchEvent(new PointerEvent("pointermove", { clientX: 50 }));
+        hover?.();
+        window.dispatchEvent(new PointerEvent("pointerup", { clientX: 50 }));
+      };
+
+      const label = '#graph-row-1 .refcell > .label.tag';
+      await vi.waitFor(() => expect(query(label)).not.toBeNull());
+      const visible = query(label);
+      for (const target of ["#graph-row-0", "#graph-row-1", "#graph-row-3"]) {
+        drag(visible, query(target));
+        expect(dialog()).toBeNull();
+      }
+      expect(moves()).toEqual([]);
+
+      const target = query("#graph-row-2");
+      drag(visible, target, () => expect(target.classList.contains("drop-target")).toBe(true));
+      expect(target.classList.contains("drop-target")).toBe(false);
+      expect(dialog()?.textContent).toContain("Move tag visible?");
+      expect(dialog()?.textContent).toContain(`From ${from}`);
+      expect(dialog()?.textContent).toContain(`To ${to}`);
+      await flush();
+      buttonNamed(dialog()!, "Cancel")!.click();
+      expect(dialog()).toBeNull();
+      expect(moves()).toEqual([]);
+
+      query("#graph-row-1 button.more").click();
+      const overflow = query(".ref-overflow .label.tag");
+      expect(overflow.textContent).toContain("overflow");
+      drag(overflow, target);
+      expect(host.querySelector(".ref-overflow")).toBeNull();
+      expect(dialog()?.textContent).toContain("Move tag overflow?");
+      expect(moves()).toEqual([]);
+      await flush();
+      buttonNamed(dialog()!, "Move local tag")!.click();
+      await vi.waitFor(() => expect(moves()).toEqual([
+        { cmd: "move_tag", args: { path: "/r", name: "overflow", expectedOid: annotatedOid, from, to } },
+      ]));
+    } finally {
+      if (previous === undefined) Reflect.deleteProperty(document, "elementFromPoint");
+      else Object.defineProperty(document, "elementFromPoint", previous);
+    }
+  });
+});

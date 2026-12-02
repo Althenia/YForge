@@ -43,3 +43,36 @@ export function beginLabelDrag(
     drop: (hit, at) => onDrop(source, hit.target, at),
   });
 }
+
+export type CommitHit = { sha: string; element: HTMLElement };
+
+export function commitAt(graph: HTMLElement | undefined, x: number, y: number): CommitHit | undefined {
+  const element = document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-tag-drop-sha]");
+  const sha = element?.dataset.tagDropSha;
+  return element !== undefined && element !== null && sha !== undefined && graph?.contains(element) ? { sha, element } : undefined;
+}
+
+export function beginTagDrag(
+  down: PointerEvent,
+  name: string,
+  from: string,
+  hitAt: (x: number, y: number) => CommitHit | undefined,
+  onDrop: (to: string) => void,
+): void {
+  let marked: HTMLElement | undefined;
+  beginPointerDrag<CommitHit>(down, {
+    source: down.currentTarget instanceof Element ? down.currentTarget : undefined,
+    ghost: () => name,
+    hit: (x, y) => {
+      const hit = hitAt(x, y);
+      return hit?.sha === from ? undefined : hit;
+    },
+    mark: (hit) => {
+      if (marked === hit?.element) return;
+      marked?.classList.remove("drop-target");
+      marked = hit?.element;
+      marked?.classList.add("drop-target");
+    },
+    drop: (hit) => onDrop(hit.sha),
+  });
+}

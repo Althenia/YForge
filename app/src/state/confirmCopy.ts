@@ -319,6 +319,15 @@ export function resetCopy(mode: ResetMode, current: string, target: string, leav
   return copy;
 }
 
+export function moveTagCopy(name: string, from: string, to: string): ConfirmCopy {
+  return {
+    title: `Move tag ${name}?`,
+    names: [`From ${from}`, `To ${to}`],
+    consequences: ["This moves the tag in this repository. Tags on remotes and published releases stay as they are."],
+    confirmLabel: "Move local tag",
+  };
+}
+
 export function deleteTagCopy(name: string, remote: string | undefined): ConfirmCopy {
   return {
     title: `Delete tag ${name}?`,

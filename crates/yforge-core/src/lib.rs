@@ -233,7 +233,9 @@ pub use sync::{
     delete_remote_branch, fetch, incoming_commits, publish, pull, pull_autostash,
     pull_with_autostash, push, push_force, push_plan, push_to, remote_branch_sha, Progress,
 };
-pub use tag::{create_tag, delete_remote_tag, delete_tag, delete_tag_everywhere, push_tag};
+pub use tag::{
+    create_tag, delete_remote_tag, delete_tag, delete_tag_everywhere, move_tag, push_tag,
+};
 pub use tracked_files::tracked_files;
 pub use undo::{
     branch_snapshot, capture_state, head_ref, plan_branch_create, plan_branch_delete,

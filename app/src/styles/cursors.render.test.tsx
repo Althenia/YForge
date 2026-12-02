@@ -245,7 +245,7 @@ describe("cursors on the graph", () => {
     for (const name of ["clientHeight", "offsetHeight", "clientWidth", "offsetWidth"]) delete (HTMLElement.prototype as unknown as Record<string, unknown>)[name];
   });
 
-  it("shows the action cursor on graph rows, the drag cursor on branch labels, and the row's action cursor on tag labels", async () => {
+  it("shows the action cursor on graph rows, the drag cursor on branch and movable tag labels", async () => {
     const row: GraphRow = {
       sha: "sha0",
       parents: [],
@@ -255,7 +255,7 @@ describe("cursors on the graph", () => {
       time: 1_700_000_000,
       refs: [
         { name: "main", kind: "local_branch", is_head: false },
-        { name: "v1", kind: "tag", is_head: false },
+        { name: "v1", kind: "tag", is_head: false, tag_oid: "tag-oid" },
       ],
       kind: "commit",
       column: 0,
@@ -289,7 +289,7 @@ describe("cursors on the graph", () => {
 
     expectCursor(mounted.host.querySelector('.grow[role="option"]'), "action");
     expectCursor(mounted.host.querySelector(".label[data-ref-label]:not(.tag)"), "drag");
-    expectCursor(mounted.host.querySelector(".label.tag[data-ref-label]"), "action");
+    expectCursor(mounted.host.querySelector(".label.tag[data-ref-label]"), "drag");
     expectCursor(mounted.host.querySelector('[role="listbox"]'), "static");
   });
 

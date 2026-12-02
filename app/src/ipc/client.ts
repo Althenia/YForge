@@ -340,6 +340,8 @@ export const client = {
   cherryPick: (path: string, sha: string, mainline?: number) => call<OperationOutcome>("cherry_pick", mainline === undefined ? { path, sha } : { path, sha, mainline }),
   revert: (path: string, sha: string, mainline?: number) => call<OperationOutcome>("revert", mainline === undefined ? { path, sha } : { path, sha, mainline }),
   reset: (path: string, target: string, mode: ResetMode) => call<null>("reset", { path, target, mode }),
+  moveTag: (path: string, name: string, expectedOid: string, from: string, to: string) =>
+    call<null>("move_tag", { path, name, expectedOid, from, to }),
   createTag: (path: string, name: string, at: string | null, message: string | null) =>
     call<null>("create_tag", { path, name, at, message }),
   deleteTag: (path: string, name: string) => call<null>("delete_tag", { path, name }),

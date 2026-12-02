@@ -1707,7 +1707,7 @@ A child radius never exceeds its parent's radius.
 | `action` | `pointer` | Buttons, links, `summary`, selects, checkbox and radio inputs and their labels, `role` button, link, tab, menuitem, option, switch, checkbox, radio, openable file rows, selectable conflict lines |
 | `text` | `text` | Text inputs, textareas, labels that wrap them, contenteditable and textbox roles, diff lines (unified and split), commit message body, command output |
 | `disabled` | `not-allowed` | `:disabled` and `aria-disabled="true"` controls, and labels that wrap a disabled control; the reason tooltip stays |
-| `drag` | `grab` | `draggable="true"`, branch ref labels (tag labels are not draggable and keep the row cursor), and the `.rgrip` drag handle of a rebase row |
+| `drag` | `grab` | `draggable="true"`, draggable branch and local tag ref labels, and the `.rgrip` drag handle of a rebase row |
 | `dragging` | `grabbing` | The whole window while `body.dragging` is set |
 | `resize-column` | `col-resize` | `role="separator"` with `aria-valuenow` and `aria-orientation="vertical"` (a divider between columns or side panels) |
 | `resize-row` | `row-resize` | The same with `aria-orientation="horizontal"` |

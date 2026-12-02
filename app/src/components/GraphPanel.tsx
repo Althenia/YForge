@@ -25,6 +25,7 @@ import { createIssueChips, type IssueChips as IssueChipState } from "../state/ji
 import { IssueChips } from "./IssueChip";
 import type { Geometry } from "../graph/geometry";
 import { edgePath, laneClass, nodeX, rowY, visibleEdges } from "../graph/laneArt";
+import { commitAt, type CommitHit } from "../graph/labelDrag";
 import { groupRefs, rowLabels, type LabelGroup } from "../graph/refLabels";
 import { reachFrom } from "../graph/reachability";
 import type { GraphRow } from "../ipc/bindings/GraphRow";
@@ -98,6 +99,7 @@ function RowView(props: {
   onMenu: (index: number, event: MouseEvent) => void;
   onOverflow: (index: number, anchor: Anchor) => void;
   onHighlight: (sha: string | undefined) => void;
+  tagDropAt: (x: number, y: number) => CommitHit | undefined;
   chips: IssueChipState;
   decorate: (group: LabelGroup) => JSX.Element;
   noteOf: (group: LabelGroup) => string | undefined;
@@ -129,6 +131,7 @@ function RowView(props: {
       aria-posinset={props.index + 1}
       aria-setsize={props.total}
       aria-label={accessibleName()}
+      data-tag-drop-sha={props.row.kind === "commit" || props.row.kind === "merge" ? props.row.sha ?? undefined : undefined}
       onClick={(event) => props.onSelect(props.index, event)}
       onContextMenu={(event) => props.onMenu(props.index, event)}
     >
@@ -138,7 +141,7 @@ function RowView(props: {
       <Show when={labels().shown}>
         {(shown) => (
         <div class="refcell">
-          <RefLabel group={shown()} sha={props.row.sha} actions={props.actions} onHighlight={props.onHighlight} note={props.noteOf(shown())}>
+          <RefLabel group={shown()} sha={props.row.sha} actions={props.actions} tagDropAt={props.tagDropAt} onHighlight={props.onHighlight} note={props.noteOf(shown())}>
             {props.decorate(shown())}
           </RefLabel>
           <Show when={hidden().length > 0}>
@@ -158,7 +161,7 @@ function RowView(props: {
             <div class="refstack">
               <For each={[shown(), ...hidden()]}>
                 {(group) => (
-                  <RefLabel group={group} sha={props.row.sha} actions={props.actions} onHighlight={props.onHighlight} note={props.noteOf(group)}>
+                  <RefLabel group={group} sha={props.row.sha} actions={props.actions} tagDropAt={props.tagDropAt} onHighlight={props.onHighlight} note={props.noteOf(group)}>
                     {props.decorate(group)}
                   </RefLabel>
                 )}
@@ -350,6 +353,7 @@ export function GraphPanel(props: {
   const now = useNow();
   let panel!: HTMLElement;
   let scroller: HTMLDivElement | undefined;
+  const tagDropAt = (x: number, y: number) => commitAt(scroller, x, y);
   const [panelWidth, setPanelWidth] = createSignal(0);
   const [preview, setPreview] = createSignal<{ id: ResizableColumn; size: number } | undefined>();
   const [settingsAnchor, setSettingsAnchor] = createSignal<Anchor | undefined>();
@@ -751,6 +755,7 @@ export function GraphPanel(props: {
                     onMenu={openMenu}
                     onOverflow={(index, anchor) => setOverflow({ index, anchor })}
                     onHighlight={setHover}
+                    tagDropAt={tagDropAt}
                     chips={chips}
                     decorate={decorate}
                     noteOf={noteOf}
@@ -790,7 +795,7 @@ export function GraphPanel(props: {
         {(anchor) => <GraphSettings anchor={anchor()} prefs={props.uiPrefs} onClose={() => setSettingsAnchor(undefined)} />}
       </Show>
       <Show when={overflowRow()}>
-        {(open) => <RefOverflow anchor={open().anchor} sha={open().sha} groups={open().groups} actions={props.actions} onHighlight={setHover} onClose={closeOverflow} decorate={decorate} />}
+        {(open) => <RefOverflow anchor={open().anchor} sha={open().sha} groups={open().groups} actions={props.actions} onHighlight={setHover} onClose={closeOverflow} tagDropAt={tagDropAt} decorate={decorate} />}
       </Show>
     </section>
   );

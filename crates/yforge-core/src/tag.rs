@@ -70,6 +70,107 @@ pub fn create_tag(
     git::run(&root, &args).map(drop)
 }
 
+/// Moves an existing local tag only if its direct object and original commit still match.
+pub fn move_tag(
+    path: &Path,
+    name: &str,
+    expected_oid: &str,
+    from: &str,
+    to: &str,
+) -> Result<(), CoreError> {
+    let root = repo::open(path)?;
+    validated_name(&root, name)?;
+    let full = format!("refs/tags/{name}");
+    let changed = || CoreError::invalid_request(format!("Tag {name} changed. Drag it again."));
+    let is_oid = |value: &str| {
+        matches!(value.len(), 40 | 64) && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+    };
+    if ![expected_oid, from, to]
+        .into_iter()
+        .all(|oid| oid.len() == expected_oid.len() && is_oid(oid))
+    {
+        return Err(CoreError::invalid_request(
+            "A tag move needs full object IDs",
+        ));
+    }
+    let current = git::run_unchecked(&root, &["show-ref", "--verify", "--hash", &full], None)?;
+    if !current.succeeded()
+        || current.stdout.trim() != expected_oid
+        || git::run_unchecked(&root, &["symbolic-ref", "--quiet", &full], None)?.succeeded()
+    {
+        return Err(changed());
+    }
+    let object_type = |oid: &str| git::run(&root, &["--no-replace-objects", "cat-file", "-t", oid]);
+    if object_type(to)?.trim() != "commit" {
+        return Err(CoreError::invalid_request("Drop the tag onto a commit"));
+    }
+
+    let new_oid = match object_type(expected_oid)?.trim() {
+        "commit" if expected_oid == from => {
+            if from == to {
+                return Ok(());
+            }
+            to.to_owned()
+        }
+        "tag" => {
+            let raw = git::run_bytes(
+                &root,
+                &["--no-replace-objects", "cat-file", "tag", expected_oid],
+            )?;
+            let prefix = format!("object {from}\ntype commit\n");
+            if !raw.starts_with(prefix.as_bytes()) {
+                return Err(changed());
+            }
+            if from == to {
+                return Ok(());
+            }
+            // These are Git's PGP, X.509 and SSH signature armor headers.
+            let signature_headers = [
+                b"-----BEGIN PGP SIGNATURE-----".as_slice(),
+                b"-----BEGIN PGP MESSAGE-----",
+                b"-----BEGIN SIGNED MESSAGE-----",
+                b"-----BEGIN SSH SIGNATURE-----",
+            ];
+            if raw.split(|byte| *byte == b'\n').any(|line| {
+                signature_headers
+                    .iter()
+                    .any(|header| line.starts_with(header))
+                    || line.starts_with(b"gpgsig ")
+                    || line.starts_with(b"gpgsig-sha256 ")
+            }) {
+                return Err(CoreError::invalid_request(format!(
+                    "Tag {name} is signed. Moving it would invalidate its signature."
+                )));
+            }
+            let mut rewritten = format!("object {to}").into_bytes();
+            rewritten.extend_from_slice(&raw["object ".len() + from.len()..]);
+            git::run_with_bytes(
+                &root,
+                &["hash-object", "-t", "tag", "-w", "--stdin"],
+                &rewritten,
+            )?
+            .trim()
+            .to_owned()
+        }
+        _ => return Err(changed()),
+    };
+    // The old object ID is checked under Git's ref lock. A recreated or re-annotated
+    // tag pointing at the same commit still fails this comparison.
+    git::run(
+        &root,
+        &[
+            "update-ref",
+            "--no-deref",
+            "-m",
+            "YForge: move tag",
+            &full,
+            &new_oid,
+            expected_oid,
+        ],
+    )
+    .map(drop)
+}
+
 pub fn delete_tag(path: &Path, name: &str) -> Result<(), CoreError> {
     let root = repo::open(path)?;
     require_tag(&root, name)?;

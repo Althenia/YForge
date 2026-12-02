@@ -33,6 +33,7 @@ import {
   deleteRemoteBranchesCopy,
   deleteRemoteTagCopy,
   deleteTagCopy,
+  moveTagCopy,
   deleteTagsCopy,
   detachCopy,
   dropStashCopy,
@@ -1057,6 +1058,13 @@ export function createRepoActions(session: RepoSession, deps: RepoActionDeps) {
     return runSync("Delete tag", (id) => client.deleteTagEverywhere(path, id, "origin", name), undefined, outcome);
   }
 
+  function moveTag(name: string, expectedOid: string, from: string, to: string): void {
+    if (from === to) return;
+    confirm(moveTagCopy(name, from, to), async () => {
+      await session.mutate(() => client.moveTag(path, name, expectedOid, from, to));
+    });
+  }
+
   const deleteLocalTag = (name: string) =>
     confirm(deleteTagCopy(name, hasOrigin() ? "origin" : undefined), async (withOrigin) => {
       await (withOrigin ? deleteTagWithOrigin(name) : session.mutate(() => client.deleteTag(path, name)));
@@ -1288,6 +1296,7 @@ export function createRepoActions(session: RepoSession, deps: RepoActionDeps) {
     openCreateBranchAt,
     openCreateBranchFromIssue,
     deleteLocalTag,
+    moveTag,
     deleteTagOnRemote,
     dropStash,
     dropStashes,

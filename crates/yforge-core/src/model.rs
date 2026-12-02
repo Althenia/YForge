@@ -217,6 +217,9 @@ pub struct GraphRef {
     pub name: String,
     pub kind: RefKind,
     pub is_head: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub tag_oid: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]

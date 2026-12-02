@@ -126,7 +126,7 @@ fn spawn_failure(error: &std::io::Error, description: &str) -> CoreError {
 
 fn capture(
     mut command: Command,
-    input: Option<&str>,
+    input: Option<&[u8]>,
     description: &str,
 ) -> Result<Completed, CoreError> {
     if input.is_none() {
@@ -151,7 +151,7 @@ fn capture(
                 .spawn()
                 .map_err(|e| spawn_failure(&e, description))?;
             if let Some(mut stdin) = child.stdin.take() {
-                if let Err(error) = stdin.write_all(input.as_bytes()) {
+                if let Err(error) = stdin.write_all(input) {
                     if error.kind() != ErrorKind::BrokenPipe {
                         return Err(spawn_failure(&error, description));
                     }
@@ -255,7 +255,11 @@ pub(crate) fn run_unchecked(
     args: &[&str],
     input: Option<&str>,
 ) -> Result<Completed, CoreError> {
-    capture(in_directory(dir, args), input, &describe(args))
+    capture(
+        in_directory(dir, args),
+        input.map(str::as_bytes),
+        &describe(args),
+    )
 }
 
 pub(crate) fn run_with_env(
@@ -388,6 +392,14 @@ pub(crate) fn run_allowing(
 
 pub(crate) fn run_with_input(dir: &Path, args: &[&str], input: &str) -> Result<String, CoreError> {
     checked(run_unchecked(dir, args, Some(input))?, describe(args))
+}
+
+pub(crate) fn run_with_bytes(dir: &Path, args: &[&str], input: &[u8]) -> Result<String, CoreError> {
+    let description = describe(args);
+    checked(
+        capture(in_directory(dir, args), Some(input), &description)?,
+        description,
+    )
 }
 
 #[derive(Clone, Default)]
