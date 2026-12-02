@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 
 use common::Fixture;
 use yforge_core::{
-    create_tag, delete_remote_tag, delete_tag, delete_tag_everywhere, push_tag, CancelToken,
-    ErrorKind, Progress, TagDeletion,
+    create_tag, delete_remote_tag, delete_tag, delete_tag_everywhere, move_tag, push_tag,
+    CancelToken, ErrorKind, Progress, TagDeletion,
 };
 
 fn none() -> impl FnMut(Progress) {
@@ -408,4 +408,103 @@ fn deleting_everywhere_reports_absence_only_when_no_push_destination_has_the_tag
     );
     assert!(!remote_has(&repo, &first, "v1") && !remote_has(&repo, &second, "v1"));
     assert_eq!(repo.git(&["tag", "--list"]), "");
+}
+
+#[test]
+fn moves_a_lightweight_tag_locally_and_leaves_its_remote_copy_alone() {
+    let (repo, remote, first) = with_remote();
+    let second = repo.git(&["rev-parse", "HEAD"]);
+    create_tag(&repo.path, "v1", Some(&first), None).unwrap();
+    repo.git(&["push", "origin", "refs/tags/v1"]);
+
+    move_tag(&repo.path, "v1", &first, &first, &second).unwrap();
+
+    assert_eq!(repo.git(&["cat-file", "-t", "refs/tags/v1"]), "commit");
+    assert_eq!(repo.git(&["rev-parse", "refs/tags/v1"]), second);
+    assert_eq!(repo.run_in(&remote, &["rev-parse", "refs/tags/v1"]), first);
+}
+
+#[test]
+fn an_unsigned_annotation_and_tagger_survive_the_move() {
+    let (repo, _, first) = with_remote();
+    let second = repo.git(&["rev-parse", "HEAD"]);
+    create_tag(&repo.path, "v1", Some(&first), Some("Release\n\nDetails")).unwrap();
+    let old_oid = repo.git(&["rev-parse", "refs/tags/v1"]);
+    let old_body = repo.git(&["cat-file", "tag", &old_oid]);
+
+    move_tag(&repo.path, "v1", &old_oid, &first, &first).unwrap();
+    assert_eq!(repo.git(&["rev-parse", "refs/tags/v1"]), old_oid);
+    move_tag(&repo.path, "v1", &old_oid, &first, &second).unwrap();
+
+    let new_body = repo.git(&["cat-file", "tag", "refs/tags/v1"]);
+    assert_eq!(
+        new_body,
+        old_body.replacen(&format!("object {first}"), &format!("object {second}"), 1)
+    );
+    assert_eq!(repo.git(&["rev-parse", "refs/tags/v1^{commit}"]), second);
+}
+
+#[test]
+fn a_replaced_annotation_at_the_same_commit_is_still_stale() {
+    let (repo, _, first) = with_remote();
+    let second = repo.git(&["rev-parse", "HEAD"]);
+    create_tag(&repo.path, "v1", Some(&first), Some("Original")).unwrap();
+    let old_oid = repo.git(&["rev-parse", "refs/tags/v1"]);
+    repo.git(&["tag", "-fa", "v1", "-m", "Replaced", &first]);
+    let replacement = repo.git(&["rev-parse", "refs/tags/v1"]);
+
+    let error = move_tag(&repo.path, "v1", &old_oid, &first, &second).unwrap_err();
+
+    assert!(error.to_string().contains("changed"));
+    assert_eq!(repo.git(&["rev-parse", "refs/tags/v1"]), replacement);
+}
+
+#[test]
+fn a_signed_annotation_is_refused_without_rewriting_it() {
+    let (repo, _, first) = with_remote();
+    let second = repo.git(&["rev-parse", "HEAD"]);
+    let key = repo.path.join(".git/test-signing-key");
+    assert!(std::process::Command::new("ssh-keygen")
+        .args(["-q", "-t", "ed25519", "-N", "", "-f"])
+        .arg(&key)
+        .status()
+        .unwrap()
+        .success());
+    repo.git(&[
+        "-c",
+        "gpg.format=ssh",
+        "-c",
+        &format!("user.signingkey={}", key.display()),
+        "tag",
+        "-s",
+        "v1",
+        "-m",
+        "Signed release",
+        &first,
+    ]);
+    let signed = repo.git(&["rev-parse", "refs/tags/v1"]);
+    assert!(repo
+        .git(&["cat-file", "tag", &signed])
+        .contains("BEGIN SSH SIGNATURE"));
+
+    let error = move_tag(&repo.path, "v1", &signed, &first, &second).unwrap_err();
+
+    assert!(error.to_string().contains("invalidate its signature"));
+    assert_eq!(repo.git(&["rev-parse", "refs/tags/v1"]), signed);
+}
+
+#[test]
+fn invalid_targets_and_git_ref_lock_failures_keep_the_tag_in_place() {
+    let (repo, _, first) = with_remote();
+    let second = repo.git(&["rev-parse", "HEAD"]);
+    create_tag(&repo.path, "v1", Some(&first), None).unwrap();
+    let tree = repo.git(&["rev-parse", "HEAD^{tree}"]);
+
+    let error = move_tag(&repo.path, "v1", &first, &first, &tree).unwrap_err();
+    assert!(error.to_string().contains("onto a commit"));
+    let lock = repo.path.join(".git/refs/tags/v1.lock");
+    std::fs::write(lock, "").unwrap();
+    assert!(move_tag(&repo.path, "v1", &first, &first, &second).is_err());
+
+    assert_eq!(repo.git(&["rev-parse", "refs/tags/v1"]), first);
 }

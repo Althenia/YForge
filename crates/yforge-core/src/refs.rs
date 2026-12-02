@@ -9,6 +9,7 @@ pub(crate) struct RefEntry {
     pub name: String,
     pub kind: RefKind,
     pub target: String,
+    pub object: String,
 }
 
 pub(crate) fn require_remote(root: &Path, remote: &str) -> Result<(), CoreError> {
@@ -68,6 +69,7 @@ fn parse_refs(output: &str) -> Result<Vec<RefEntry>, CoreError> {
             name: name.to_owned(),
             kind,
             target: target.to_owned(),
+            object: object.to_owned(),
         });
     }
     Ok(refs)
@@ -148,17 +150,20 @@ mod tests {
                 RefEntry {
                     name: "feature/x".into(),
                     kind: RefKind::LocalBranch,
-                    target: "aaa".into()
+                    target: "aaa".into(),
+                    object: "aaa".into()
                 },
                 RefEntry {
                     name: "origin/main".into(),
                     kind: RefKind::RemoteBranch,
-                    target: "bbb".into()
+                    target: "bbb".into(),
+                    object: "bbb".into()
                 },
                 RefEntry {
                     name: "v1".into(),
                     kind: RefKind::Tag,
-                    target: "eee".into()
+                    target: "eee".into(),
+                    object: "ddd".into()
                 },
             ]
         );

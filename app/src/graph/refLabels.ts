@@ -7,6 +7,7 @@ export type LabelGroup = {
   local: boolean;
   remote: boolean;
   tag: boolean;
+  tagOid?: string;
   head: boolean;
   remoteRef: string | undefined;
 };
@@ -38,7 +39,10 @@ export function groupRefs(refs: readonly GraphRef[], remotes: readonly string[])
       group.remoteRef = ref.name;
       if (!group.local) group.title = ref.name;
     }
-    if (ref.kind === "tag") group.tag = true;
+    if (ref.kind === "tag") {
+      group.tag = true;
+      if (ref.tag_oid !== undefined) group.tagOid = ref.tag_oid;
+    }
     group.head ||= ref.is_head;
     groups.set(key, group);
   }

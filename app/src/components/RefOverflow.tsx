@@ -1,4 +1,5 @@
 import { createSignal, For, type JSX } from "solid-js";
+import type { CommitHit } from "../graph/labelDrag";
 import { refTarget, type LabelGroup } from "../graph/refLabels";
 import type { Anchor, RepoActions } from "../state/repoActions";
 import { Popover } from "./Popover";
@@ -11,6 +12,7 @@ export function RefOverflow(props: {
   actions: RepoActions;
   onHighlight: (sha: string | undefined) => void;
   onClose: () => void;
+  tagDropAt: (x: number, y: number) => CommitHit | undefined;
   decorate?: (group: LabelGroup) => JSX.Element;
 }) {
   const [active, setActive] = createSignal(0);
@@ -50,7 +52,7 @@ export function RefOverflow(props: {
         <For each={props.groups}>
           {(group, index) => (
             <div id={optionId(index())} class="ref-overflow-option" classList={{ active: active() === index() }} role="option" aria-selected={active() === index()} onPointerEnter={() => setActive(index())}>
-              <RefLabel group={group} sha={props.sha} actions={props.actions} onHighlight={props.onHighlight} onDone={props.onClose}>
+              <RefLabel group={group} sha={props.sha} actions={props.actions} onHighlight={props.onHighlight} onDone={props.onClose} tagDropAt={props.tagDropAt}>
                 {props.decorate?.(group)}
               </RefLabel>
             </div>

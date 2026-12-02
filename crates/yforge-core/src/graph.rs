@@ -232,6 +232,7 @@ pub(crate) fn ref_labels(refs: &[RefEntry], head: &Head) -> HashMap<String, Vec<
             .push(GraphRef {
                 name: entry.name.clone(),
                 kind: entry.kind,
+                tag_oid: (entry.kind == RefKind::Tag).then(|| entry.object.clone()),
                 is_head: entry.kind == RefKind::LocalBranch
                     && checked_out == Some(entry.name.as_str()),
             });

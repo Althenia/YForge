@@ -145,7 +145,7 @@ html {
   cursor: var(--cursors-text);
 }
 
-:where([draggable="true"], .label[data-ref-label]:not(.tag), .rgrip) {
+:where([draggable="true"], .label[data-ref-draggable], .rgrip) {
   cursor: var(--cursors-drag);
 }
 
@@ -1365,6 +1365,8 @@ button[aria-busy="true"]:not(:has(.busy-spinner))::after {
 }
 
 .more {
+  position: relative;
+  z-index: 2;
   flex: none;
   padding: 0 6px;
   font: var(--font-graph);
@@ -2896,6 +2898,11 @@ svg.lanes {
 
 .label.drop-target {
   box-shadow: 0 0 0 2px var(--colors-accent);
+}
+
+.grow.drop-target {
+  outline: var(--controls-focus-ring) solid var(--colors-accent);
+  outline-offset: calc(-1 * var(--controls-focus-ring));
 }
 
 body.dragging {
