@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.3.20] - 2026-12-02
+
+### Added
+
+- Settings → AI now has an app-wide default provider and model. All eight AI tools can inherit that choice or keep their own provider and model.
+- Set the context window and supported reasoning effort once per provider and model. Tools inherit those settings unless you set a tool-specific override.
+- Reconnect an existing AI provider from its settings card. Reconnecting is separate from refreshing its model list.
+
+### Fixed
+
+- The update dialog now receives the release notes from GitHub before an update is offered.
+
+---
+
 ## [0.3.19] - 2026-12-02
 
 ### Added
