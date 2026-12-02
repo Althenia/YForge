@@ -35,9 +35,10 @@ function fixture() {
     platforms[platform] = { url: archive.url, signature };
     platforms[`${platform}-app`] = { ...platforms[platform] };
   }
-  const updater = { version: version.version, platforms };
+  const body = "- Move local tags in the graph";
+  const updater = { version: version.version, platforms, notes: body };
   put("latest.json", JSON.stringify(updater));
-  const manifest = { tag_name: `v${version.version}`, draft: true, assets };
+  const manifest = { tag_name: `v${version.version}`, draft: true, body, assets };
   const run = () => {
     const path = resolve(directory, "release.json");
     writeFileSync(path, JSON.stringify(manifest));
@@ -72,6 +73,14 @@ describe("transferred release assets", () => {
     const result = data.run();
     expect(result.status).toBe(1);
     expect(result.stderr).toContain("digest does not match");
+  });
+
+  it.each(["", "- Stale notes"])("refuses updater notes that do not match the release body (%j)", (notes) => {
+    const data = fixture();
+    data.put("latest.json", JSON.stringify({ ...data.updater, notes }));
+    const result = data.run();
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("Updater notes must match");
   });
 
   it("refuses updater metadata for another version", () => {
