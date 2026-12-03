@@ -79,7 +79,7 @@ import { authFailure, authFix, fetchedCommits, fetchMenu, fetchResult, nextStepO
 
 const PREVIEW_CONCURRENCY = 4;
 
-const COMMIT_ONLY_ITEMS: ReadonlySet<string> = new Set(["cherry_pick", "revert", "edit_history", "squash", "recompose"]);
+const COMMIT_ONLY_ITEMS: ReadonlySet<string> = new Set(["cherry_pick", "revert", "edit_history", "edit_author", "squash", "recompose"]);
 
 async function inBatches<T, R>(items: readonly T[], size: number, load: (item: T) => Promise<R>): Promise<R[]> {
   const results: R[] = [];
@@ -103,6 +103,7 @@ export type PopoverState =
 
 export type HistoryView =
   | { kind: "rebase"; base: string; from: string }
+  | { kind: "author"; shas: readonly string[] }
   | { kind: "squash"; shas: readonly string[] }
   | { kind: "recompose"; base: string | undefined };
 
@@ -1002,6 +1003,7 @@ export function createRepoActions(session: RepoSession, deps: RepoActionDeps) {
     else if (id === "revert") apply("Revert");
     else if (id === "reset") openResetModes(sha, sha.slice(0, 7), anchor);
     else if (id === "edit_history") void openRebaseEditor(sha);
+    else if (id === "edit_author") setHistory({ kind: "author", shas: selection });
     else if (id === "squash") setHistory({ kind: "squash", shas: selection });
     else if (id === "recompose") void openRecomposeFrom(sha);
     else if (id === "copy_sha") void copyResolvedSha(sha);
@@ -1227,6 +1229,7 @@ export function createRepoActions(session: RepoSession, deps: RepoActionDeps) {
     history,
     closeHistory: () => setHistory(undefined),
     openRebaseEditor,
+    openAuthorEdit: (shas: readonly string[]) => setHistory({ kind: "author", shas }),
     openSquash: (shas: readonly string[]) => setHistory({ kind: "squash", shas }),
     openRecompose: (base: string | undefined) => setHistory({ kind: "recompose", base }),
     popover,

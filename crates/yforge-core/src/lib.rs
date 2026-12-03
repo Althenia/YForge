@@ -1,5 +1,6 @@
 mod activity;
 mod ai;
+mod author_edit;
 pub use ai::{PullRequestDisclosure, PullRequestDraft};
 mod ai_context;
 pub use ai_context::{pull_request_context, PullRequestContext};
@@ -264,3 +265,6 @@ pub fn start_storage(dir: &std::path::Path) -> Result<Option<std::path::PathBuf>
     store::prepare(dir)?;
     diagnostics::prepare(dir)
 }
+
+pub use author_edit::{author_edit_apply, author_edit_preview};
+pub use model::{AuthorEditCommit, AuthorEditPlan, AuthorEditResult};

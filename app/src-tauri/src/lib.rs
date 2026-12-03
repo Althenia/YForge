@@ -2110,6 +2110,57 @@ async fn rebase_interactive<R: Runtime>(
 }
 
 #[tauri::command]
+async fn author_edit_preview(
+    path: String,
+    shas: Vec<String>,
+) -> Result<yforge_core::AuthorEditPlan, ErrorPayload> {
+    blocking(move || yforge_core::author_edit_preview(Path::new(&path), &shas)).await
+}
+
+#[tauri::command]
+async fn author_edit_apply<R: Runtime>(
+    app: AppHandle<R>,
+    log: State<'_, ActivityLog>,
+    path: String,
+    reviewed: yforge_core::AuthorEditPlan,
+    name: String,
+    email: String,
+) -> Result<yforge_core::AuthorEditResult, ErrorPayload> {
+    let target = path.clone();
+    let count = reviewed.commits.len();
+    let before = yforge_core::RepoState {
+        head: Some(reviewed.tip.clone()),
+        branch: reviewed
+            .branch
+            .strip_prefix("refs/heads/")
+            .map(str::to_owned),
+        clean: true,
+    };
+    recorder(&app, &log)
+        .tracked(
+            track(&path, OperationKind::EditAuthor, true, true),
+            move |_: &yforge_core::AuthorEditResult| {
+                format!("Edited the author of {}", counted(count, "commit"))
+            },
+            move || Ok(before),
+            move || yforge_core::author_edit_apply(Path::new(&target), &reviewed, &name, &email),
+            |before, result| {
+                let after = yforge_core::RepoState {
+                    head: Some(result.tip.clone()),
+                    ..before.clone()
+                };
+                Ok(yforge_core::plan_integration(
+                    "edit author",
+                    &before,
+                    &after,
+                    false,
+                ))
+            },
+        )
+        .await
+}
+
+#[tauri::command]
 async fn squash_commits<R: Runtime>(
     app: AppHandle<R>,
     log: State<'_, ActivityLog>,
@@ -6335,6 +6386,8 @@ fn register_parts<R: Runtime>(
             rebase,
             rebase_plan,
             rebase_interactive,
+            author_edit_preview,
+            author_edit_apply,
             squash_commits,
             recompose_preview,
             recompose_apply,

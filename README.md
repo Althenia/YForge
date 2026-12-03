@@ -69,6 +69,12 @@ Off until you switch a feature on. Explain changes or a commit, compose commits 
 
 See the [CHANGELOG](CHANGELOG.md) for what each release added.
 
+### Editing commit authors
+
+Choose **Edit author…** from a commit’s graph menu or the selection bar for several commits. YForge previews the selected commits and their affected descendants. The rewrite preserves each commit’s tree, message, author date, and original committer identity and date. Only the reviewed local branch moves, and the previous tip is retained under `refs/yforge/recovery/`.
+
+Author editing requires a clean worktree and a linear, unsigned range unique to the checked-out branch. Local branches, tags, and remote-tracking refs are checked for shared commits. Fetch first if your local view of the remotes is out of date.
+
 ## Install
 
 1. Download the DMG for your Mac from the [latest release](https://github.com/Althenia/YForge/releases/latest): `YForge_<version>_aarch64.dmg` for Apple silicon or `YForge_<version>_x64.dmg` for Intel.

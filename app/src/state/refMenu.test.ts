@@ -324,6 +324,7 @@ describe("commit row context menu", () => {
       "-",
       "Reset main to abcdef0",
       "-",
+      "Edit author…",
       "Edit history from abcdef0…",
       "Squash commits…",
       "Recompose from abcdef0…",
