@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.3.23] - 2026-12-03
+
+### Added
+
+- Edit the author name and email for one commit from its history menu or for several selected commits from the selection bar. The preview shows the local branch, selected commits, and affected descendants. Confirm to rewrite the branch and save its previous tip for recovery.
+- Author edits preserve file contents, commit messages, original author dates, committer metadata, and unselected authors. YForge accepts only linear history unique to the checked-out local branch according to local refs. It refuses signed commits, merges in the affected range, dirty worktrees, active Git operations, and stale previews. It never pushes the rewrite.
+
+---
+
 ## [0.3.22] - 2026-12-02
 
 ### Added
