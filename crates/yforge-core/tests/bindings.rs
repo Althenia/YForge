@@ -89,6 +89,8 @@ fn export_all(dir: &Path) {
     StashRestore::export_all(&config).expect("export StashRestore");
     PullMode::export_all(&config).expect("export PullMode");
     PullOutcome::export_all(&config).expect("export PullOutcome");
+    yforge_core::AuthorEditPlan::export_all(&config).expect("export AuthorEditPlan");
+    yforge_core::AuthorEditResult::export_all(&config).expect("export AuthorEditResult");
     ForceLease::export_all(&config).expect("export ForceLease");
     ForcePushPlan::export_all(&config).expect("export ForcePushPlan");
     OperationOutcome::export_all(&config).expect("export OperationOutcome");

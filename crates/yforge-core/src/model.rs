@@ -433,7 +433,7 @@ pub struct CliInstall {
     pub replaced: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct CommitBrief {
     pub sha: String,
     pub summary: String,
@@ -781,4 +781,25 @@ pub struct Submodule {
     pub status: SubmoduleStatus,
     pub recorded: String,
     pub checked_out: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct AuthorEditCommit {
+    pub sha: String,
+    pub summary: String,
+    pub author: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct AuthorEditPlan {
+    pub branch: String,
+    pub tip: String,
+    pub commits: Vec<AuthorEditCommit>,
+    pub descendants: Vec<CommitBrief>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct AuthorEditResult {
+    pub tip: String,
+    pub recovery_ref: String,
 }

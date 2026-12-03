@@ -1,3 +1,5 @@
+import type { AuthorEditPlan } from "./bindings/AuthorEditPlan";
+import type { AuthorEditResult } from "./bindings/AuthorEditResult";
 import { invoke } from "@tauri-apps/api/core";
 import { homeDir } from "@tauri-apps/api/path";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
@@ -212,6 +214,10 @@ async function call<T>(command: string, args?: Record<string, unknown>): Promise
 }
 
 export const client = {
+  authorEditPreview: (path: string, shas: readonly string[]) =>
+    call<AuthorEditPlan>("author_edit_preview", { path, shas }),
+  authorEditApply: (path: string, reviewed: AuthorEditPlan, name: string, email: string) =>
+    call<AuthorEditResult>("author_edit_apply", { path, reviewed, name, email }),
   appInfo: () => call<AppInfo>("app_info"),
   launchPath: () => call<string | null>("launch_path"),
   repoOpen: (path: string) => call<RepoSnapshot>("repo_open", { path }),

@@ -30,6 +30,7 @@ import { selectedShas, type Selection } from "../state/selection";
 import type { FileViewTarget } from "../state/fileView";
 import { effectivePullMode } from "../state/settingsModel";
 import type { WorkspaceView } from "../state/workspace";
+import { AuthorEditDialog } from "./AuthorEditDialog";
 import { ActivityBar } from "./ActivityBar";
 import { AiSheet } from "./AiSheet";
 import { BranchNameForm, StashForm } from "./BranchForms";
@@ -620,6 +621,9 @@ export function Workspace(props: { view: Extract<WorkspaceView, { status: "ready
         </Show>
         <Show when={popoverOf("rename_stash")} keyed>
           {(state) => <RenameStashForm state={state} actions={actions} />}
+        </Show>
+        <Show when={historyOf("author")} keyed>
+          {(view) => <AuthorEditDialog session={session} shas={view.shas} onClose={() => void closeHistory()} />}
         </Show>
         <Show when={historyOf("squash")} keyed>
           {(view) => <SquashDialog session={session} shas={view.shas} onClose={() => void closeHistory()} />}

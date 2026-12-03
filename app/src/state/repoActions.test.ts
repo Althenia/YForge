@@ -1537,7 +1537,7 @@ describe("commit menu on a row with refs", () => {
 
     actions.openCommitMenu("bbbbbbbb", false, { left: 1, top: 2 }, ["bbbbbbbb"], { refs: [] });
 
-    expect(idsOf(actions)).toEqual(["cherry_pick", "revert", "create_branch", "create_tag", "copy_sha", "reset", "edit_history", "squash", "recompose"]);
+    expect(idsOf(actions)).toEqual(["cherry_pick", "revert", "create_branch", "create_tag", "copy_sha", "reset", "edit_author", "edit_history", "squash", "recompose"]);
     expect(actions.menu()?.entries.find((entry) => entry.kind === "item" && entry.id === "squash")).toMatchObject({ disabledReason: "Select two or more commits to squash" });
   });
 

@@ -283,6 +283,7 @@ export function commitMenu(context: CommitMenuContext): MenuEntry[] {
   const applyReason = single(blocked);
   const squash = item("squash", [several ? `Squash ${count} commits…` : "Squash commits…"], reasoned(blocked ?? (several ? context.squashReason : SQUASH_SELECTION_REASON)));
   const rewrite = [
+    item("edit_author", [several ? `Edit author of ${count} commits…` : "Edit author…"], reasoned(blocked)),
     item("edit_history", ["Edit history from ", short, "…"], reasoned(single(blocked ?? (context.merge ? MERGE_REWRITE_REASON : context.root === true ? "The root commit has no parent to rebase onto" : undefined)))),
     squash,
     item("recompose", ["Recompose from ", short, "…"], reasoned(single(blocked ?? (context.merge ? MERGE_REWRITE_REASON : context.root === true ? "The root commit has no parent to recompose from" : undefined)))),

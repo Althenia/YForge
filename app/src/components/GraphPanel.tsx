@@ -777,6 +777,7 @@ export function GraphPanel(props: {
               <span class="ref">{shas()[shas().length - 1]?.slice(0, 7)}</span>
             </span>
             <span class="spacer" />
+            <button type="button" class="btn sm" disabled={props.snapshot.operation !== null} onClick={() => props.actions.openAuthorEdit(shas())}>Edit author…</button>
             <button
               type="button"
               class="icon-btn dense"
