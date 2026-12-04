@@ -1,6 +1,6 @@
 import { createEffect, createSignal, Show } from "solid-js";
 
-export function TextSetting(props: { label: string; value: string; placeholder?: string; disabled?: boolean; onCommit: (value: string) => void; suffix?: string }) {
+export function TextSetting(props: { id?: string; label: string; value: string; placeholder?: string; disabled?: boolean; onCommit: (value: string) => void; suffix?: string }) {
   const [draft, setDraft] = createSignal<string | undefined>();
   const shown = () => draft() ?? props.value;
   createEffect(() => { if (draft() !== undefined && draft() === props.value) setDraft(undefined); });
@@ -14,6 +14,7 @@ export function TextSetting(props: { label: string; value: string; placeholder?:
     <span class="input">
       <input
         type="text"
+        id={props.id}
         aria-label={props.label}
         value={shown()}
         placeholder={props.placeholder}
