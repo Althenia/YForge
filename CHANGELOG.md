@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.3.24] - 2026-12-08
+
+### Added
+
+- Each repository tab has its own terminal, opened in the repository or worktree folder. Show it as a resizable panel at the bottom of the tab (⌘J) or as a full view in place of the sidebar, graph, and inspector (⇧⌘J). Both views share one shell and its scrollback, and closing the tab ends the shell.
+- Settings → External tools chooses which terminal Open in terminal uses: the YForge terminal (default) or an external terminal app. A Terminal shell setting picks the shell command; empty uses your login shell.
+- Moving a tag can also force-push it to the remote (origin when present), so the remote is re-tagged at the new commit. The option is on by default and runs only after the local move succeeds.
+
+### Fixed
+
+- Open repo search and the repository list in the palette no longer offer linked worktrees or repositories whose folder no longer exists, such as removed worktrees. Opening a worktree no longer adds it to recent repositories.
+
+---
+
 ## [0.3.23] - 2026-12-03
 
 ### Added
