@@ -1894,7 +1894,7 @@ svg.lanes {
 }
 
 @media (max-height: 799px) {
-  .input.area {
+  .composer .input.area {
     display: none;
   }
 }
@@ -3423,12 +3423,28 @@ button.cmd {
 
 .field-row {
   display: flex;
+  align-items: flex-start;
   gap: var(--spacing-2);
+  min-width: 0;
 }
 
-.field-row .input,
-.field-row .select {
+.field-row > .input,
+.field-row > .select {
   flex: 1;
+}
+
+.field-row > .input > input {
+  align-self: stretch;
+}
+
+.field-row > .btn,
+.field-row > .icon-btn {
+  flex: none;
+  min-height: var(--controls-height);
+}
+
+.field-row > .icon-btn {
+  inline-size: var(--controls-height);
 }
 
 .field-note {
@@ -4779,25 +4795,65 @@ button.cmd {
 }
 
 .sign-in,
-.feature-card {
+.feature-card,
+.ai-settings,
+.ai-settings-section {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  align-content: start;
+}
+
+.sign-in {
   gap: var(--spacing-2);
 }
 
+.ai-settings,
+.ai-settings-section,
 .feature-card {
-  margin-top: var(--spacing-4);
+  gap: var(--spacing-3);
+}
+
+.feature-card {
   padding: var(--spacing-4);
   border-radius: var(--rounded-lg);
   background: var(--colors-surface-1);
   box-shadow: inset 0 0 0 1px var(--colors-rule);
 }
 
-.feature-head {
+.feature-card h4 {
+  margin: 0;
+  font: var(--font-ui-strong);
+}
+
+.feature-head,
+.feature-footer {
   display: flex;
-  align-items: flex-start;
+  flex-wrap: wrap;
+  align-items: center;
   justify-content: space-between;
-  gap: var(--spacing-3);
+  gap: var(--spacing-2) var(--spacing-3);
+}
+
+.feature-footer {
+  justify-content: flex-end;
+}
+
+.feature-footer [role="status"] {
+  margin-inline-end: auto;
+}
+
+.feature-routing {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-2) var(--spacing-3);
+}
+
+.ai-provider-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-2);
 }
 
 .feature-switch {
@@ -4809,12 +4865,18 @@ button.cmd {
 
 .feature-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+  align-items: start;
   gap: var(--spacing-3);
 }
 
-.feature-grid .field {
-  min-width: 0;
+.ai-settings .provider-row {
+  display: flex;
+  flex-wrap: wrap;
+}
+
+.ai-settings .provider-name {
+  flex: 1 1 12ch;
 }
 
 .prompt-editor {

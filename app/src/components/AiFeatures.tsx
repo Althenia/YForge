@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/solid-query";
 import { useQuery } from "../state/query";
-import { createEffect, createSignal, For, Show } from "solid-js";
+import { createEffect, createSignal, createUniqueId, For, Show } from "solid-js";
 import type { AiFeature } from "../ipc/bindings/AiFeature";
 import type { AiFeatureSummary } from "../ipc/bindings/AiFeatureSummary";
 import type { ProviderSummary } from "../ipc/bindings/ProviderSummary";
@@ -15,6 +15,7 @@ import { Switch } from "./Switch";
 import { TextArea } from "./TextArea";
 
 function FeatureCard(props: { feature: AiFeature; summary: AiFeatureSummary | undefined; providers: readonly ProviderSummary[] }) {
+  const contextId = createUniqueId();
   const queryClient = useQueryClient();
   const [draft, setDraft] = createSignal(featureDraft(props.summary));
   const [override, setOverride] = createSignal(Boolean(props.summary?.config?.provider_id));
@@ -128,15 +129,17 @@ function FeatureCard(props: { feature: AiFeature; summary: AiFeatureSummary | un
       <Show when={enabled() && props.summary?.available === false && props.summary?.unavailable_reason === undefined}>
         <p class="setting-note">The action stays hidden until this feature's provider is ready.</p>
       </Show>
-      <div class="radio-row" role="group" aria-label={`${FEATURE_TITLES[props.feature]} model selection`}>
-        <button type="button" class="btn sm" classList={{ primary: !override() }} aria-pressed={!override()} disabled={save.isPending} onClick={inherit}>Use default</button>
-        <button type="button" class="btn sm" classList={{ primary: override() }} aria-pressed={override()} disabled={save.isPending} onClick={() => setOverride(true)}>Override</button>
+      <div class="feature-routing">
+        <div class="radio-row" role="group" aria-label={`${FEATURE_TITLES[props.feature]} model selection`}>
+          <button type="button" class="btn sm" classList={{ primary: !override() }} aria-pressed={!override()} disabled={save.isPending} onClick={inherit}>Use default</button>
+          <button type="button" class="btn sm" classList={{ primary: override() }} aria-pressed={override()} disabled={save.isPending} onClick={() => setOverride(true)}>Override</button>
+        </div>
+        <Show when={effective()}>
+          {(selection) => <p class="field-note">
+            Effective model: {effectiveProvider()?.config.name ?? "Removed provider"} · {model()?.display_name ?? selection().model_id}
+          </p>}
+        </Show>
       </div>
-      <Show when={effective()}>
-        {(selection) => <p class="field-note">
-          Effective model: {effectiveProvider()?.config.name ?? "Removed provider"} · {model()?.display_name ?? selection().model_id}
-        </p>}
-      </Show>
       <Show when={override()}>
         <AiModelPicker label={FEATURE_TITLES[props.feature]} providerId={draft().providerId} modelId={draft().modelId} providers={props.providers}
           disabled={save.isPending}
@@ -148,22 +151,22 @@ function FeatureCard(props: { feature: AiFeature; summary: AiFeatureSummary | un
           }} />
       </Show>
       <div class="feature-grid">
-        <label class="field">
-          <span class="field-label">Context window override</span>
+        <div class="field">
+          <label class="field-label" for={contextId}>Context window override</label>
           <span class="field-row">
             <span class="input">
-              <input type="text" inputmode="numeric" aria-label={`${FEATURE_TITLES[props.feature]} context window`}
+              <input id={contextId} type="text" inputmode="numeric" aria-label={`${FEATURE_TITLES[props.feature]} context window`}
                 placeholder={defaultWindow() === undefined ? "Automatic" : String(defaultWindow())}
                 value={contextText()} onInput={(event) => setContextText(event.currentTarget.value)}
                 onBlur={() => saveContext(contextText())} />
             </span>
-            <button type="button" class="btn sm" disabled={draft().contextWindow === undefined || save.isPending} onClick={() => saveContext("")}>Reset window</button>
+            <button type="button" class="btn" disabled={draft().contextWindow === undefined || save.isPending} onClick={() => saveContext("")}>Reset window</button>
           </span>
           <span class="field-note">
             {defaultWindow() === undefined ? "Automatic uses the provider limit when available." : `Inherited window: ${defaultWindow()?.toLocaleString()} tokens.`}
           </span>
-        </label>
-        <label class="field">
+        </div>
+        <div class="field">
           <span class="field-label">Reasoning effort override</span>
           <Select label={`${FEATURE_TITLES[props.feature]} reasoning effort`}
             value={draft().reasoningEffort ?? "provider-default"} options={effortOptions()}
@@ -174,7 +177,7 @@ function FeatureCard(props: { feature: AiFeature; summary: AiFeatureSummary | un
               setDraft(next);
               void persist(next);
             }} />
-        </label>
+        </div>
       </div>
       <label class="field">
         <span class="field-label">Prompt</span>
@@ -189,14 +192,13 @@ function FeatureCard(props: { feature: AiFeature; summary: AiFeatureSummary | un
         />
         <span class="field-note">Keep <code>{CONTEXT_TOKEN}</code> where YForge inserts the repository content.</span>
       </label>
-      <div class="hrow">
+      <div class="feature-footer">
         <Show when={savedNote() && failure() === undefined}>
           <span class="field-note" role="status">
             <Icon name="check" size={14} />
             Saved
           </span>
         </Show>
-        <span class="spacer" />
         <button
           type="button"
           class="btn"
@@ -225,7 +227,7 @@ export function AiFeatures() {
   const byFeature = (feature: AiFeature) => (features.data ?? []).find((entry) => entry.feature === feature);
 
   return (
-    <section aria-label="Per-feature AI">
+    <section class="ai-settings-section" aria-label="Per-feature AI">
       <h3>Per-feature settings</h3>
       <p class="setting-note">Use the default model or choose a different provider and model for a tool. Each tool keeps its own prompt and controls.</p>
       <For each={FEATURE_ORDER}>

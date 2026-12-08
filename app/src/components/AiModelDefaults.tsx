@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/solid-query";
-import { createSignal, Show } from "solid-js";
+import { createSignal, createUniqueId, Show } from "solid-js";
 import type { AiModelSelection } from "../ipc/bindings/AiModelSelection";
 import type { AiModelSettings } from "../ipc/bindings/AiModelSettings";
 import type { ProviderSummary } from "../ipc/bindings/ProviderSummary";
@@ -13,6 +13,7 @@ import { Select } from "./Select";
 import { TextSetting } from "./TextSetting";
 
 function ModelSettings(props: { selection: AiModelSelection }) {
+  const contextId = createUniqueId();
   const queryClient = useQueryClient();
   const settings = useQuery(() => modelSettingsOptions(props.selection));
   const models = useQuery(() => modelsOptions(props.selection.provider_id));
@@ -50,11 +51,11 @@ function ModelSettings(props: { selection: AiModelSelection }) {
       <Show when={settings.isSuccess}>
         <div class="feature-grid">
           <div class="field">
-            <span class="field-label">Context window</span>
+            <label class="field-label" for={contextId}>Context window</label>
             <span class="field-row">
-              <TextSetting label="Model default context window" value={String(settings.data?.context_window ?? "")}
-                disabled={save.isPending} onCommit={setWindow} />
-              <button type="button" class="btn sm" disabled={settings.data?.context_window === undefined || save.isPending}
+              <TextSetting id={contextId} label="Model default context window" value={String(settings.data?.context_window ?? "")}
+                placeholder={String(model()?.context_window ?? "Automatic")} disabled={save.isPending} onCommit={setWindow} />
+              <button type="button" class="btn" disabled={settings.data?.context_window === undefined || save.isPending}
                 onClick={() => setWindow("")}>Reset model window</button>
             </span>
             <span class="field-note">{model()?.context_window === undefined ? "Provider limit unknown" : `Detected ${model()?.context_window?.toLocaleString()} tokens`}</span>
