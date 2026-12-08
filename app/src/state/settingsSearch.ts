@@ -8,6 +8,8 @@ export const SETTINGS_INDEX: readonly SettingEntry[] = [
   { id: "merge-tool", section: "tools", group: "External tools", title: "External merge tool", note: "Opens a conflicted file: None, the Git config default, FileMerge, Kaleidoscope, Beyond Compare, P4Merge, Sublime Merge, or Visual Studio Code." },
   { id: "diff-tool", section: "tools", group: "External tools", title: "External diff tool", note: "Opens a file's changes: the merge tool, None, the Git config default, or any tool found on this Mac." },
   { id: "editor", section: "tools", group: "External tools", title: "External editor", note: "Opens the repository or a file: None, Custom, Visual Studio Code, Cursor, Zed, Sublime Text, Xcode, IntelliJ IDEA, Nova, BBEdit, or TextMate." },
+  { id: "terminal-app", section: "tools", group: "External tools", title: "Terminal", note: "Use the YForge terminal in the repository folder, or an external terminal app, for Open in terminal." },
+  { id: "terminal-shell", section: "tools", group: "External tools", title: "Terminal shell", note: "Shell command the YForge terminal runs; empty uses the login shell." },
   { id: "terminal", section: "tools", group: "External tools", title: "External terminal", note: "Command that opens a repository or worktree folder." },
   { id: "language-servers", section: "tools", group: "External tools", title: "Language servers", note: "Installed commands for LSP diagnostics and editing tools, configured per file extension." },
   { id: "cli", section: "general", group: "Command line", title: "Command line", note: "Install the yforge command in ~/.local/bin so yforge <path> opens a repository." },

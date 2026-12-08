@@ -1,10 +1,11 @@
 import { useQueryClient } from "@tanstack/solid-query";
 import { createSignal, For, Show } from "solid-js";
+import type { AppSettings } from "../ipc/bindings/AppSettings";
 import type { ToolChoices } from "../ipc/bindings/ToolChoices";
 import { client } from "../ipc/client";
 import { useApp } from "../state/app";
 import { useQuery } from "../state/query";
-import { diffToolOptions, editorOptions, mergeToolOptions } from "../state/settingsModel";
+import { diffToolOptions, editorOptions, mergeToolOptions, TERMINAL_APP_OPTIONS } from "../state/settingsModel";
 import { SettingRow } from "./SettingRow";
 import { Select } from "./Select";
 import { TextSetting } from "./TextSetting";
@@ -42,7 +43,7 @@ export function ExternalToolsSettings() {
       setSavingTools(false);
     }
   };
-  const command = async (patch: { editor_command?: string; terminal_command?: string }) => {
+  const command = async (patch: Partial<Pick<AppSettings, "editor_command" | "terminal_command" | "terminal_app" | "terminal_shell">>) => {
     if (busy()) return;
     setSavingTools(true);
     try {
@@ -100,7 +101,13 @@ export function ExternalToolsSettings() {
           </>
         )}
       </Show>
-      <SettingRow id="terminal" title="External terminal" note="Command that opens a repository or worktree folder. Leave empty for Terminal.">
+      <SettingRow id="terminal-app" title="Terminal" note="Which terminal Open in terminal uses. The YForge terminal opens in the repository folder, at the bottom of its tab or as a full view (⌘J, ⇧⌘J).">
+        <Select label="Terminal" value={app.settings().terminal_app} options={TERMINAL_APP_OPTIONS} disabled={busy()} disabledReason="Saving external tools" onChange={(value) => void command({ terminal_app: value as AppSettings["terminal_app"] })} />
+      </SettingRow>
+      <SettingRow id="terminal-shell" title="Terminal shell" note="Command the YForge terminal runs, with its arguments. Leave empty for your login shell.">
+        <TextSetting label="Terminal shell" value={app.settings().terminal_shell} placeholder="/opt/homebrew/bin/fish --login" disabled={busy()} onCommit={(value) => void command({ terminal_shell: value.trim() })} />
+      </SettingRow>
+      <SettingRow id="terminal" title="External terminal" note="Command that opens a repository or worktree folder when Terminal is set to External terminal. Leave empty for Terminal.app.">
         <TextSetting label="External terminal command" value={app.settings().terminal_command} placeholder="open -a iTerm" disabled={busy()} onCommit={(value) => void command({ terminal_command: value.trim() })} />
       </SettingRow>
       <SettingRow id="language-servers" title="Language servers" note="Configure an installed command for each file extension. Start it explicitly in the editor; it runs on this Mac with the repository as its workspace.">

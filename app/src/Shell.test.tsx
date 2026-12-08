@@ -73,7 +73,7 @@ describe("shell sheets and the repository search palette", () => {
   }
 
   it("opens the palette scoped to repositories with ⇧⌘O, listing the known repositories", async () => {
-    const host = mountApp({ recents_list: [{ path: "/work/api", opened_at: 1 }], repositories_list: { folders: [], repos: [{ path: "/work/api", folder: null, opened_at: 1 }, { path: "/scan/web", folder: "/scan", opened_at: null }] } });
+    const host = mountApp({ recents_list: [{ path: "/work/api", opened_at: 1 }], repositories_list: { folders: [], repos: [{ path: "/work/api", folder: null, opened_at: 1, exists: true }, { path: "/scan/web", folder: "/scan", opened_at: null, exists: true }] } });
     await flush(80);
 
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "O", metaKey: true, shiftKey: true, bubbles: true, cancelable: true }));
@@ -100,7 +100,7 @@ describe("shell sheets and the repository search palette", () => {
       },
       recents_list: [{ path: "/work/api-linked", opened_at: 3 }, { path: "/work/api", opened_at: 2 }, { path: "/old/linked", opened_at: 1 }],
       recent_add: [{ path: "/work/api-linked", opened_at: 4 }, { path: "/work/api", opened_at: 2 }],
-      repositories_list: { folders: [], repos: [{ path: "/work/api", folder: null, opened_at: 2 }, { path: "/scan/web", folder: "/scan", opened_at: null }] },
+      repositories_list: { folders: [], repos: [{ path: "/work/api", folder: null, opened_at: 2, exists: true }, { path: "/scan/web", folder: "/scan", opened_at: null, exists: true }] },
     });
     await flush(80);
     const labels = () => [...host.querySelectorAll(".palette .pal-item .pal-label")].map((label) => label.textContent);

@@ -28,6 +28,7 @@ pub struct ManagedRepo {
     pub path: String,
     pub folder: Option<String>,
     pub opened_at: Option<i64>,
+    pub exists: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -116,7 +117,7 @@ fn is_repository(dir: &Path) -> bool {
         .is_ok_and(|entry| entry.is_dir() || (entry.is_file() && !is_linked_worktree(dir)))
 }
 
-fn is_linked_worktree(dir: &Path) -> bool {
+pub(super) fn is_linked_worktree(dir: &Path) -> bool {
     let Ok(git_file) = fs::read_to_string(dir.join(".git")) else {
         return false;
     };
@@ -264,6 +265,7 @@ fn read_repositories(conn: &Connection) -> rusqlite::Result<Repositories> {
         .into_iter()
         .filter(|recent| !hidden_from_list(Path::new(&recent.path)))
         .map(|recent| ManagedRepo {
+            exists: Path::new(&recent.path).is_dir(),
             path: recent.path,
             folder: None,
             opened_at: Some(recent.opened_at),
@@ -284,6 +286,7 @@ fn read_repositories(conn: &Connection) -> rusqlite::Result<Repositories> {
                             path: path.clone(),
                             folder: Some(folder.path.clone()),
                             opened_at: None,
+                            exists: Path::new(path).is_dir(),
                         });
                 }
             }

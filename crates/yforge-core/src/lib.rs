@@ -223,7 +223,7 @@ pub use store::{
     scan_folder_save, ssh_plan, switch_stashes, AppSettings, AppUiPrefs, ColumnPref, Density,
     FileListMode, FolderRemoved, FolderScan, FoundRepo, GraphColumn, ManagedRepo, RecentRepo,
     RecentStatus, RepoAlias, RepoRemoved, RepoSettings, RepoUiPrefs, Repositories, Rescan,
-    ScannedFolder, TabGroup, TabGroupColor, TabSession, Theme,
+    ScannedFolder, TabGroup, TabGroupColor, TabSession, TerminalApp, Theme,
 };
 pub use store::{
     profile_activate, profile_delete, profile_save, profile_switch, profiles_list,
@@ -238,7 +238,8 @@ pub use sync::{
     pull_with_autostash, push, push_force, push_plan, push_to, remote_branch_sha, Progress,
 };
 pub use tag::{
-    create_tag, delete_remote_tag, delete_tag, delete_tag_everywhere, move_tag, push_tag,
+    create_tag, delete_remote_tag, delete_tag, delete_tag_everywhere, force_push_tag, move_tag,
+    push_tag,
 };
 pub use tracked_files::tracked_files;
 pub use undo::{

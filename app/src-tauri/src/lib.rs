@@ -7,6 +7,7 @@ mod lsp;
 pub mod menu;
 mod open;
 mod preview;
+mod terminal;
 mod tracking;
 pub mod update;
 
@@ -2466,6 +2467,34 @@ async fn push_tag<R: Runtime>(
         )
         .await;
     log_outcome("push_tag", &result, |()| String::new());
+    result
+}
+
+#[tauri::command]
+async fn force_push_tag<R: Runtime>(
+    app: AppHandle<R>,
+    log: State<'_, ActivityLog>,
+    operations: State<'_, Operations>,
+    path: String,
+    id: String,
+    remote: String,
+    name: String,
+) -> Result<(), ErrorPayload> {
+    log::debug!("force_push_tag path={path} id={id} remote={remote} name={name}");
+    let meta = track(&path, OperationKind::ForcePushTag, false, true);
+    let label = format!("Force-pushed tag {name} to {remote}");
+    let result = network(&app, &log, &operations)
+        .run(
+            meta,
+            id,
+            true,
+            move |()| label,
+            move |cancel, progress| {
+                yforge_core::force_push_tag(Path::new(&path), &remote, &name, cancel, progress)
+            },
+        )
+        .await;
+    log_outcome("force_push_tag", &result, |()| String::new());
     result
 }
 
@@ -6280,6 +6309,7 @@ fn register_parts<R: Runtime>(
         .manage(WatchState::default())
         .manage(Operations::default())
         .manage(lsp::Sessions::default())
+        .manage(terminal::Terminals::default())
         .manage(preview::PreviewServers::default())
         .manage(ActivityLog::default())
         .plugin(
@@ -6400,6 +6430,7 @@ fn register_parts<R: Runtime>(
             delete_tag,
             delete_tags,
             push_tag,
+            force_push_tag,
             delete_remote_tag,
             delete_tag_everywhere,
             conflict_file,
@@ -6543,6 +6574,10 @@ fn register_parts<R: Runtime>(
             lsp::lsp_start,
             lsp::lsp_send,
             lsp::lsp_stop,
+            terminal::terminal_start,
+            terminal::terminal_write,
+            terminal::terminal_resize,
+            terminal::terminal_stop,
             ai_explain_changes,
             ai_explain_commit,
             ai_compose_commits,

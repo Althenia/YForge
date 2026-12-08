@@ -404,10 +404,10 @@ const status = (path: string, overrides: Partial<RecentStatus> = {}): RecentStat
 const managed: Repositories = {
   folders: [{ path: "/u/Code", depth: 2, scanned_at: 1, repos: ["/u/Code/web", "/u/Code/api", "/u/Code/old"], skipped: [] }],
   repos: [
-    { path: "/u/Code/web", folder: "/u/Code", opened_at: 100 },
-    { path: "/u/dotfiles", folder: null, opened_at: 50 },
-    { path: "/u/Code/api", folder: "/u/Code", opened_at: null },
-    { path: "/u/Code/old", folder: "/u/Code", opened_at: null },
+    { path: "/u/Code/web", folder: "/u/Code", opened_at: 100, exists: true },
+    { path: "/u/dotfiles", folder: null, opened_at: 50, exists: true },
+    { path: "/u/Code/api", folder: "/u/Code", opened_at: null, exists: true },
+    { path: "/u/Code/old", folder: "/u/Code", opened_at: null, exists: true },
   ],
 };
 

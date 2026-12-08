@@ -17,6 +17,7 @@ import {
   deleteRemoteBranchCopy,
   deleteRemoteTagCopy,
   deleteTagCopy,
+  moveTagCopy,
   detachCopy,
   removeRemoteCopy,
   discardFilesCopy,
@@ -345,6 +346,14 @@ describe("tag delete confirmations", () => {
     expect(deleteTagCopy("v1", "origin").option).toMatchObject({ label: "Also delete v1 from origin", checked: true });
     expect(deleteTagCopy("v1", "origin").option?.disabledReason).toBeUndefined();
     expect(deleteTagCopy("v1", undefined).option).toMatchObject({ checked: false, disabledReason: "This repository has no origin remote" });
+  });
+
+  it("offers to force-push a moved tag to the remote, on by default, and disables it without a remote", () => {
+    const copy = moveTagCopy("v1", "aaa", "bbb", "origin");
+    expect(copy).toMatchObject({ title: "Move tag v1?", names: ["From aaa", "To bbb"], confirmLabel: "Move tag" });
+    expect(copy.option).toMatchObject({ label: "Also force-push v1 to origin", checked: true });
+    expect(copy.option?.detail.on).toContain("origin replaces its v1");
+    expect(moveTagCopy("v1", "aaa", "bbb", undefined).option).toMatchObject({ checked: false, disabledReason: "This repository has no remote" });
   });
 
   it("separates the local delete from the remote delete and names the remote", () => {

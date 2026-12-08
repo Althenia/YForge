@@ -170,6 +170,12 @@ const VIEW: &[Entry] = &[
         "Toggle Inspector",
         Some("toggleInspector"),
     ),
+    item("view.terminal", "Toggle Terminal", Some("toggleTerminal")),
+    item(
+        "view.terminal_view",
+        "Terminal as a Full View",
+        Some("terminalView"),
+    ),
     Entry::Separator,
     Entry::Native(Native::FullScreen),
 ];
@@ -589,6 +595,8 @@ mod tests {
             ("zoom.reset", Some("zoomReset")),
             ("view.sidebar", Some("toggleSidebar")),
             ("view.inspector", Some("toggleInspector")),
+            ("view.terminal", Some("toggleTerminal")),
+            ("view.terminal_view", Some("terminalView")),
             ("repository.search", Some("openRepoSearch")),
             ("open.editor", Some("openInEditor")),
             ("undo", None),

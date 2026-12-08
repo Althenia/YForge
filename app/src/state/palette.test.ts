@@ -57,9 +57,10 @@ const app = (): PaletteApp => ({
   toggleDrawer: vi.fn(),
   openSearch: vi.fn(),
   openExternal: vi.fn(),
+  toggleTerminal: vi.fn(),
+  openTerminalView: vi.fn(),
   setTheme: vi.fn(),
   openRepository: vi.fn(),
-  repositories: () => ["/r", "/other"],
   openRepositories: () => ["/r"],
   aliasOf: () => undefined,
   canReopenClosedTab: () => false,
@@ -368,7 +369,7 @@ describe("command palette registry", () => {
 
   it("lists navigation targets for branches, commits, settings, and repositories", () => {
     const run = context();
-    const targets = navigationTargets(run, [{ sha: "abcdef1234567", summary: "Add greeting", merge: false, root: false }]);
+    const targets = navigationTargets(run, [{ sha: "abcdef1234567", summary: "Add greeting", merge: false, root: false }], [{ path: "/r", alias: undefined }, { path: "/other", alias: undefined }]);
     expect(targets.filter((target) => target.mode === "@").map((target) => target.title)).toEqual(["Go to main", "Go to feature", "Go to origin/main", "Go to origin/remote-only"]);
     expect(targets.filter((target) => target.mode === "#")[0]).toMatchObject({ title: "Add greeting", note: "abcdef1" });
     expect(targets.filter((target) => target.mode === ":").map((target) => target.title)).toContain("Settings: This repository");
@@ -681,7 +682,8 @@ describe("tab and menu-bar commands", () => {
   });
 
   it("lists a repository by its alias with the folder path as the note, and by its path otherwise", () => {
-    const targets = navigationTargets(context({ app: { ...app(), aliasOf: (path) => (path === "/r" ? "Corp A · API" : undefined) } }));
+    const run = context({ app: { ...app(), aliasOf: (path) => (path === "/r" ? "Corp A · API" : undefined) } });
+    const targets = navigationTargets(run, [], repositoryChoices(run.app, [{ path: "/r", exists: true }, { path: "/other", exists: true }]));
 
     const repositories = targets.filter((target) => target.mode === "/").map((target) => [target.title, target.note]);
 
@@ -708,7 +710,8 @@ describe("tab and menu-bar commands", () => {
 
 describe("repository scope (S55)", () => {
   it("lists open repository tabs first, then the known repository roots, each once, with its alias", () => {
-    const choices = repositoryChoices({ openRepositories: () => ["/open", "/recent"], aliasOf: (path) => (path === "/recent" ? "Recent API" : undefined) }, ["/recent", "/scanned/a", "/open"]);
+    const listed = ["/recent", "/scanned/a", "/open"].map((path) => ({ path, exists: true }));
+    const choices = repositoryChoices({ openRepositories: () => ["/open", "/recent"], aliasOf: (path) => (path === "/recent" ? "Recent API" : undefined) }, listed);
 
     expect(choices).toEqual([
       { path: "/open", alias: undefined },
@@ -718,9 +721,18 @@ describe("repository scope (S55)", () => {
   });
 
   it("keeps the raw recents out, so a linked worktree they remember is not listed", () => {
-    const choices = repositoryChoices({ openRepositories: () => ["/work/api"], aliasOf: () => undefined }, ["/work/api", "/scan/web"]);
+    const choices = repositoryChoices({ openRepositories: () => ["/work/api"], aliasOf: () => undefined }, [{ path: "/work/api", exists: true }, { path: "/scan/web", exists: true }]);
 
     expect(choices.map((choice) => choice.path)).toEqual(["/work/api", "/scan/web"]);
+  });
+
+  it("leaves out a listed repository whose folder is gone, such as a removed worktree", () => {
+    const choices = repositoryChoices({ openRepositories: () => [], aliasOf: () => undefined }, [
+      { path: "/work/api", exists: true },
+      { path: "/worktrees/repo_abc/fix-login", exists: false },
+    ]);
+
+    expect(choices.map((choice) => choice.path)).toEqual(["/work/api"]);
   });
 
   it("offers a typed absolute path that no row lists, and nothing for a listed path or plain text", () => {

@@ -654,6 +654,75 @@ p {
   min-height: 0;
 }
 
+.app.terminal-bottom {
+  grid-template-rows: var(--controls-bar-tabs) var(--controls-bar-command) var(--controls-bar-state) minmax(0, 1fr) auto var(--activity-h);
+}
+
+.app.terminal-view > .main {
+  display: none;
+}
+
+.terminal-panel {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  margin: var(--layout-panel-gap) var(--layout-panel-gap) 0;
+  background: var(--colors-canvas);
+}
+
+.terminal-panel.view {
+  margin-top: var(--spacing-0-5);
+}
+
+.terminal-head {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+}
+
+.terminal-path {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  direction: rtl;
+  text-align: left;
+}
+
+.terminal-status {
+  color: var(--colors-text-muted);
+  font: var(--font-ui-small);
+}
+
+.terminal-status.error {
+  color: var(--colors-danger-ink);
+}
+
+.terminal-screen {
+  flex: 1;
+  min-height: 0;
+  padding: var(--spacing-1) var(--spacing-2);
+  overflow: hidden;
+  cursor: var(--cursors-text);
+}
+
+.terminal-screen .xterm,
+.terminal-screen .xterm-screen {
+  cursor: var(--cursors-text);
+}
+
+.terminal-host {
+  height: 100%;
+}
+
+.terminal-resize {
+  position: absolute;
+  inset: calc(var(--controls-divider-hit) / -2) 0 auto;
+  height: var(--controls-divider-hit);
+  z-index: 1;
+  cursor: var(--cursors-resize-row);
+}
+
 .panel {
   border: 1px solid var(--colors-rule-panel);
   background: var(--material-panel);

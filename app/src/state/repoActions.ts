@@ -115,7 +115,7 @@ export type StripNotice = { id: string; text: string; icon?: IconName; detail?: 
 
 export type DialogState = { copy: ConfirmCopy; run: (option: boolean) => void | Promise<void> };
 
-type SyncName = "Fetch" | "Pull" | "Push" | "Push to" | "Publish" | "Force push" | "Push tag" | "Delete tag" | "Delete remote tag" | "Delete remote branch" | "Maintain";
+type SyncName = "Fetch" | "Pull" | "Push" | "Push to" | "Publish" | "Force push" | "Push tag" | "Force push tag" | "Delete tag" | "Delete remote tag" | "Delete remote branch" | "Maintain";
 
 const progressive: Record<SyncName, string> = {
   Fetch: "Fetching",
@@ -125,6 +125,7 @@ const progressive: Record<SyncName, string> = {
   Publish: "Publishing",
   "Force push": "Force pushing",
   "Push tag": "Pushing tag",
+  "Force push tag": "Force-pushing tag",
   "Delete tag": "Deleting tag",
   "Delete remote tag": "Deleting remote tag",
   "Delete remote branch": "Deleting remote branch",
@@ -1058,8 +1059,11 @@ export function createRepoActions(session: RepoSession, deps: RepoActionDeps) {
 
   function moveTag(name: string, expectedOid: string, from: string, to: string): void {
     if (from === to) return;
-    confirm(moveTagCopy(name, from, to), async () => {
-      await session.mutate(() => client.moveTag(path, name, expectedOid, from, to));
+    const remote = pushRemote(snapshot().remotes);
+    confirm(moveTagCopy(name, from, to, remote), async (withRemote) => {
+      const moved = await session.mutate(() => client.moveTag(path, name, expectedOid, from, to));
+      if (!moved || !withRemote || remote === undefined) return;
+      await runSync("Force push tag", (id) => client.forcePushTag(path, id, remote, name), undefined, () => ({ outcome: `Force-pushed tag ${name} to ${remote}`, next: undefined }));
     });
   }
 

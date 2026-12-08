@@ -30,6 +30,11 @@ export const THEME_OPTIONS: ReadonlyArray<{ value: AppSettings["theme"]; label: 
   { value: "woodland", label: "Woodland" },
 ];
 
+export const TERMINAL_APP_OPTIONS: ReadonlyArray<{ value: AppSettings["terminal_app"]; label: string }> = [
+  { value: "integrated", label: "YForge terminal" },
+  { value: "external", label: "External terminal" },
+];
+
 export const defaultSettings: AppSettings = {
   theme: "system",
   density: "default",
@@ -39,6 +44,8 @@ export const defaultSettings: AppSettings = {
   editor_command: "",
   language_servers: {},
   terminal_command: "",
+  terminal_app: "integrated",
+  terminal_shell: "",
   telemetry_opt_in: false,
     gravatar_avatars: true,
   ssh_key_path: null,

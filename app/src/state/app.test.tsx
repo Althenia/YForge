@@ -946,11 +946,11 @@ describe("repository search, redo, zoom, layout, and syntax highlighting (S55, S
     expect(app.paletteScope()).toBe("repositories");
   });
 
-  it("includes the repositories of the open tabs and the recents in the repository scope", async () => {
+  it("puts the repositories of the open tabs, not the raw recents, in the repository scope", async () => {
     const { app } = await boot({ tabs: ["/a"], launch: "/", repositories: ["/a"], handlers: { recents_list: () => [{ path: "/old", opened_at: 1 }] } });
     await flush();
 
-    expect(app.paletteContext().app.repositories()).toEqual(["/a", "/old"]);
+    expect(app.paletteContext().app.openRepositories()).toEqual(["/a"]);
   });
 });
 

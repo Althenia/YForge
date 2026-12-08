@@ -234,6 +234,7 @@ describe("typed IPC client", () => {
     await client.deleteTag("/r", "v1");
     await client.deleteTags("/r", ["v1", "v2"]);
     await client.pushTag("/r", "op-5", "origin", "v1");
+    await client.forcePushTag("/r", "op-7", "origin", "v1");
     await client.deleteRemoteTag("/r", "op-6", "origin", "v1");
     await client.deleteTagEverywhere("/r", "op-6b", "origin", "v1");
     await client.conflictFile("/r", "a.txt");
@@ -256,6 +257,7 @@ describe("typed IPC client", () => {
       { cmd: "delete_tag", args: { path: "/r", name: "v1" } },
       { cmd: "delete_tags", args: { path: "/r", names: ["v1", "v2"] } },
       { cmd: "push_tag", args: { path: "/r", id: "op-5", remote: "origin", name: "v1" } },
+      { cmd: "force_push_tag", args: { path: "/r", id: "op-7", remote: "origin", name: "v1" } },
       { cmd: "delete_remote_tag", args: { path: "/r", id: "op-6", remote: "origin", name: "v1" } },
       { cmd: "delete_tag_everywhere", args: { path: "/r", id: "op-6b", remote: "origin", name: "v1" } },
       { cmd: "conflict_file", args: { path: "/r", file: "a.txt" } },
@@ -352,6 +354,8 @@ describe("typed IPC client", () => {
       editor_command: "",
       language_servers: {},
       terminal_command: "",
+      terminal_app: "integrated",
+      terminal_shell: "",
       telemetry_opt_in: false,
       gravatar_avatars: true,
     } as const;

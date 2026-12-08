@@ -346,7 +346,7 @@ export function RepositoriesTab(props: { repos: RepositoriesState; onAddFolder: 
                   <Icon name="folder" size={14} />
                   Reveal in Finder
                 </button>
-                <button type="button" class="btn sm" onClick={() => void client.openPath(row().path, "terminal")}>
+                <button type="button" class="btn sm" onClick={() => app.openTerminal(row().path)}>
                   <Icon name="terminal" size={14} />
                   Open in Terminal
                 </button>

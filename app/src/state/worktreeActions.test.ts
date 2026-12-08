@@ -27,25 +27,27 @@ function setup(handler: (call: Call) => unknown, worktrees: WorktreeStatus[] = [
   });
   const opened: string[] = [];
   const closed: string[] = [];
+  const terminals: string[] = [];
   const notices: Array<string | undefined> = [];
   const session = testSession("/r", { root: "/r", branches: ["main", "feature/x", "fix", "spare"], remote_branches: ["origin/main"] } as RepoSnapshot);
   const actions = createWorktreeActions(session, {
     openRepository: async (path) => (opened.push(path), true),
+    openTerminal: (path) => terminals.push(path),
     closeTabsAt: (path) => closed.push(path),
     notify: (message) => notices.push(message),
   });
-  return { actions, calls, opened, closed, notices, session, names: () => calls.map((call) => call.cmd) };
+  return { actions, calls, opened, closed, terminals, notices, session, names: () => calls.map((call) => call.cmd) };
 }
 
 describe("worktree actions", () => {
   it("opens a worktree as a tab and hands any worktree path to the configured terminal", async () => {
-    const { actions, opened, calls } = setup(() => null);
+    const { actions, opened, terminals } = setup(() => null);
 
     await actions.open("/w/repo-feature");
-    await actions.openTerminal("/w/repo-feature");
+    actions.openTerminal("/w/repo-feature");
 
     expect(opened).toEqual(["/w/repo-feature"]);
-    expect(calls.find((call) => call.cmd === "open_path")?.args).toEqual({ path: "/w/repo-feature", with: "terminal" });
+    expect(terminals).toEqual(["/w/repo-feature"]);
   });
 
   describe("create", () => {

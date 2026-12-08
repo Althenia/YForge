@@ -41,6 +41,8 @@ export const MENU_ACTIONS: Readonly<Record<string, Kind>> = {
   "zoom.reset": "command",
   "view.sidebar": "command",
   "view.inspector": "command",
+  "view.terminal": "command",
+  "view.terminal_view": "command",
   "repository.search": "command",
   "open.editor": "command",
   "edit.undo": "special",

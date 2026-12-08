@@ -6,7 +6,7 @@ use yforge_core::{
     add_recent, list_ssh_keys, load_recents, load_repo_settings, load_session, load_settings,
     recent_status, remove_recent, save_repo_settings, save_session, save_settings, ssh_plan,
     start_storage, AppSettings, Density, ErrorKind, PullMode, RepoSettings, TabGroup,
-    TabGroupColor, TabSession, Theme,
+    TabGroupColor, TabSession, TerminalApp, Theme,
 };
 
 fn database(dir: &std::path::Path) -> Connection {
@@ -27,6 +27,8 @@ fn settings_default_then_persist_across_reloads() {
         editor_command: "code".to_owned(),
         language_servers: Default::default(),
         terminal_command: "open -a iTerm".to_owned(),
+        terminal_app: TerminalApp::External,
+        terminal_shell: "/opt/homebrew/bin/fish --login".to_owned(),
         telemetry_opt_in: true,
         gravatar_avatars: false,
         ssh_key_path: None,
@@ -296,7 +298,7 @@ fn legacy_json_files_are_imported_once_and_deleted_after_the_commit() {
     let stored: i64 = database(dir.path())
         .query_row("SELECT COUNT(*) FROM settings", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(stored, 11);
+    assert_eq!(stored, 13);
 }
 
 #[test]

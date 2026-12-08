@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 
 use common::Fixture;
 use yforge_core::{
-    create_tag, delete_remote_tag, delete_tag, delete_tag_everywhere, move_tag, push_tag,
-    CancelToken, ErrorKind, Progress, TagDeletion,
+    create_tag, delete_remote_tag, delete_tag, delete_tag_everywhere, force_push_tag, move_tag,
+    push_tag, CancelToken, ErrorKind, Progress, TagDeletion,
 };
 
 fn none() -> impl FnMut(Progress) {
@@ -422,6 +422,36 @@ fn moves_a_lightweight_tag_locally_and_leaves_its_remote_copy_alone() {
     assert_eq!(repo.git(&["cat-file", "-t", "refs/tags/v1"]), "commit");
     assert_eq!(repo.git(&["rev-parse", "refs/tags/v1"]), second);
     assert_eq!(repo.run_in(&remote, &["rev-parse", "refs/tags/v1"]), first);
+}
+
+#[test]
+fn force_pushing_a_moved_tag_retags_the_remote_where_a_plain_push_is_refused() {
+    let (repo, remote, first) = with_remote();
+    let second = repo.git(&["rev-parse", "HEAD"]);
+    create_tag(&repo.path, "v1", Some(&first), None).unwrap();
+    push_tag(&repo.path, "origin", "v1", &CancelToken::new(), &mut none()).unwrap();
+    move_tag(&repo.path, "v1", &first, &first, &second).unwrap();
+
+    let refused = push_tag(&repo.path, "origin", "v1", &CancelToken::new(), &mut none());
+    assert!(refused.is_err());
+    assert_eq!(repo.run_in(&remote, &["rev-parse", "refs/tags/v1"]), first);
+
+    force_push_tag(&repo.path, "origin", "v1", &CancelToken::new(), &mut none()).unwrap();
+
+    assert_eq!(repo.run_in(&remote, &["rev-parse", "refs/tags/v1"]), second);
+}
+
+#[test]
+fn force_pushing_needs_a_known_remote_and_an_existing_tag() {
+    let (repo, remote, first) = with_remote();
+    create_tag(&repo.path, "v1", Some(&first), None).unwrap();
+
+    for (name, tag) in [("nowhere", "v1"), ("origin", "missing")] {
+        let error =
+            force_push_tag(&repo.path, name, tag, &CancelToken::new(), &mut none()).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::InvalidRequest, "{name} {tag}");
+    }
+    assert!(!remote_has(&repo, &remote, "v1"));
 }
 
 #[test]

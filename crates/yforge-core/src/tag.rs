@@ -197,6 +197,26 @@ pub fn push_tag(
     )
 }
 
+pub fn force_push_tag(
+    path: &Path,
+    remote: &str,
+    name: &str,
+    cancel: &CancelToken,
+    on_progress: &mut dyn FnMut(Progress),
+) -> Result<(), CoreError> {
+    let root = repo::open(path)?;
+    refs::require_remote(&root, remote)?;
+    let full = require_tag(&root, name)?;
+    let refspec = format!("+{full}:{full}");
+    run_network(
+        &root,
+        &["push", "--progress", remote, &refspec],
+        remote,
+        cancel,
+        on_progress,
+    )
+}
+
 pub fn delete_remote_tag(
     path: &Path,
     remote: &str,

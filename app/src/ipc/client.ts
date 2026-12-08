@@ -1,6 +1,6 @@
 import type { AuthorEditPlan } from "./bindings/AuthorEditPlan";
 import type { AuthorEditResult } from "./bindings/AuthorEditResult";
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import { homeDir } from "@tauri-apps/api/path";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open, save } from "@tauri-apps/plugin-dialog";
@@ -10,6 +10,7 @@ import type { AppSettings } from "./bindings/AppSettings";
 
 export type LspStarted = { id: string; root_uri: string; file_uri: string; language_id: string };
 export type LspEvent = { id: string; body: string };
+export type TerminalExit = { code: number | null };
 import type { AppUiPrefs } from "./bindings/AppUiPrefs";
 import type { AuthPromptEvent } from "./bindings/AuthPromptEvent";
 import type { AuthReply } from "./bindings/AuthReply";
@@ -357,6 +358,7 @@ export const client = {
   pushTag: (path: string, id: string, remote: string, name: string) => call<null>("push_tag", { path, id, remote, name }),
   deleteTagEverywhere: (path: string, id: string, remote: string, name: string) =>
     call<TagDeletion>("delete_tag_everywhere", { path, id, remote, name }),
+  forcePushTag: (path: string, id: string, remote: string, name: string) => call<null>("force_push_tag", { path, id, remote, name }),
   deleteRemoteTag: (path: string, id: string, remote: string, name: string) =>
     call<null>("delete_remote_tag", { path, id, remote, name }),
   conflictFile: (path: string, file: string) => call<ConflictFile>("conflict_file", { path, file }),
@@ -390,6 +392,16 @@ export const client = {
   lspStart: (path: string, file: string) => call<LspStarted>("lsp_start", { path, file }),
   lspSend: (id: string, body: string) => call<null>("lsp_send", { id, body }),
   lspStop: (id: string) => call<null>("lsp_stop", { id }),
+  terminalStart: (path: string, cols: number, rows: number, onOutput: (bytes: Uint8Array) => void, onExit: (exit: TerminalExit) => void) => {
+    const output = new Channel<ArrayBuffer>();
+    output.onmessage = (bytes) => onOutput(new Uint8Array(bytes));
+    const exit = new Channel<TerminalExit>();
+    exit.onmessage = onExit;
+    return call<string>("terminal_start", { path, cols, rows, output, exit });
+  },
+  terminalWrite: (id: string, data: string) => call<null>("terminal_write", { id, data }),
+  terminalResize: (id: string, cols: number, rows: number) => call<null>("terminal_resize", { id, cols, rows }),
+  terminalStop: (id: string) => call<null>("terminal_stop", { id }),
   aiProposeRecompose: (path: string, id: string, base: string) => call<RecomposeProposal>("ai_propose_recompose", { path, id, base }),
   aiProposeConflict: (path: string, id: string, file: string) => call<ConflictProposal>("ai_propose_conflict", { path, id, file }),
   aiExplainChanges: (path: string, id: string) => call<Explanation>("ai_explain_changes", { path, id }),

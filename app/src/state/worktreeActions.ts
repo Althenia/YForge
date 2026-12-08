@@ -23,6 +23,7 @@ export type CreateRequest = { mode: CreateMode; branch: string; start: string; d
 
 export type WorktreeDeps = {
   openRepository: (path: string) => Promise<boolean>;
+  openTerminal: (path: string) => void;
   closeTabsAt: (path: string) => void;
   notify: (message: string) => void;
 };
@@ -82,7 +83,7 @@ export function createWorktreeActions(session: RepoSession, deps: WorktreeDeps) 
     closeConfirm: () => setConfirm(undefined),
     openCreate: (prefill?: CreatePrefill) => setDialog(prefill === undefined ? { kind: "create" } : { kind: "create", prefill }),
     open: (target: string) => deps.openRepository(target),
-    openTerminal: (target: string) => client.openPath(target, "terminal").catch(session.report),
+    openTerminal: (target: string) => deps.openTerminal(target),
     suggest: (branch: string) => client.worktreeSuggestPath(path, branch),
     async create(request: CreateRequest): Promise<string | undefined> {
       try {

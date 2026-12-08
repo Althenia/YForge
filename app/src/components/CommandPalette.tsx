@@ -73,7 +73,8 @@ export function CommandPalette(props: { context: PaletteContext; scope?: "reposi
     enabled: step() !== undefined && !textStep(),
     gcTime: 0,
   }));
-  const managed = useQuery(() => ({ queryKey: appKeys.repositories, queryFn: () => client.repositoriesList(), enabled: scoped() }));
+  const managed = useQuery(() => ({ queryKey: appKeys.repositories, queryFn: () => client.repositoriesList() }));
+  const repositories = createMemo(() => repositoryChoices(props.context.app, managed.data?.repos ?? []));
 
   const finish = (command: PaletteCommand, values: string[]) => {
     app.uiPrefs.update((prefs) => rememberCommand(prefs, command.id));
@@ -109,7 +110,7 @@ export function CommandPalette(props: { context: PaletteContext; scope?: "reposi
         props.onClose();
         queueMicrotask(() => props.context.app.openRepository(path));
       };
-      const choices = repositoryChoices(props.context.app, managed.data?.repos.map((repo) => repo.path) ?? []);
+      const choices = repositories();
       const typed = typedRepositoryPath(query(), choices);
       const listed = rank(choices, query(), (choice) => `${choice.path} ${choice.alias ?? ""}`).map(({ item, match }) => ({
         key: item.path,
@@ -132,7 +133,7 @@ export function CommandPalette(props: { context: PaletteContext; scope?: "reposi
       }));
     }
     const { mode, text } = parsed();
-    const targets = navigationTargets(props.context, choices.data ?? []);
+    const targets = navigationTargets(props.context, choices.data ?? [], repositories());
     const asItem = (command: PaletteCommand, positions: number[]): Item => {
       const icon = commandIcon(command.id);
       return {

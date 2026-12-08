@@ -322,12 +322,21 @@ export function resetCopy(mode: ResetMode, current: string, target: string, leav
   return copy;
 }
 
-export function moveTagCopy(name: string, from: string, to: string): ConfirmCopy {
+export function moveTagCopy(name: string, from: string, to: string, remote: string | undefined): ConfirmCopy {
   return {
     title: `Move tag ${name}?`,
     names: [`From ${from}`, `To ${to}`],
-    consequences: ["This moves the tag in this repository. Tags on remotes and published releases stay as they are."],
-    confirmLabel: "Move local tag",
+    consequences: ["The tag moves in this repository. Published releases stay as they are."],
+    confirmLabel: "Move tag",
+    option: {
+      label: `Also force-push ${name} to ${remote ?? "the remote"}`,
+      checked: remote !== undefined,
+      ...(remote === undefined ? { disabledReason: "This repository has no remote" } : {}),
+      detail: {
+        on: `${remote} replaces its ${name} with the moved tag for everyone who fetches from it. A branch named ${name} is not touched.`,
+        off: `${remote} keeps ${name} at its old commit until you force-push the tag.`,
+      },
+    },
   };
 }
 

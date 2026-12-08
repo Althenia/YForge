@@ -38,13 +38,14 @@ function setup(worktrees: WorktreeStatus[], handler: (call: Call) => unknown = (
   });
   const opened: string[] = [];
   const notices: Array<string | undefined> = [];
+  const terminals: string[] = [];
   let actions!: WorktreeActions;
   let session!: ReturnType<typeof testSession>;
   createRoot(() => {
     session = testSession("/w/repo", snapshot);
-    actions = createWorktreeActions(session, { openRepository: async (path) => (opened.push(path), true), closeTabsAt: () => undefined, notify: (message) => notices.push(message) });
+    actions = createWorktreeActions(session, { openRepository: async (path) => (opened.push(path), true), openTerminal: (path) => terminals.push(path), closeTabsAt: () => undefined, notify: (message) => notices.push(message) });
   });
-  return { calls, opened, notices, actions, session };
+  return { calls, opened, terminals, notices, actions, session };
 }
 
 describe("worktree panel", () => {
@@ -78,7 +79,7 @@ describe("worktree panel", () => {
   });
 
   it("opens a worktree as a tab, opens any worktree in the terminal, and disables Open for the one open here", async () => {
-    const { host, opened, calls } = await mountPanel([main, feature]);
+    const { host, opened, terminals } = await mountPanel([main, feature]);
 
     const open = (path: string) => host.querySelector<HTMLButtonElement>(`button[aria-label="Open ${path} as a tab"]`) as HTMLButtonElement;
     expect(open("/w/repo").disabled).toBe(true);
@@ -89,10 +90,7 @@ describe("worktree panel", () => {
     await flush();
 
     expect(opened).toEqual(["/w/repo-feature"]);
-    expect(calls.filter((call) => call.cmd === "open_path").map((call) => call.args)).toEqual([
-      { path: "/w/repo", with: "terminal" },
-      { path: "/w/repo-feature", with: "terminal" },
-    ]);
+    expect(terminals).toEqual(["/w/repo", "/w/repo-feature"]);
   });
 
   it("marks Integrate and Remove unavailable with the reason and opens the matching flow when available", async () => {

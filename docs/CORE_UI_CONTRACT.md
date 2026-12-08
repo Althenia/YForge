@@ -76,7 +76,7 @@ All commands are async. Argument names are camelCase on the wire; the current co
 | `create_tag` | `path`, `name: string`, `at: string \| null`, `message: string \| null` | `null` |
 | `delete_tag` | `path`, `name: string` | `null` |
 | `delete_tags` | `path`, `names: string[]` | `BatchOutcome` |
-| `push_tag`, `delete_remote_tag` | `path`, `id: string`, `remote: string`, `name: string` | `null` |
+| `push_tag`, `force_push_tag`, `delete_remote_tag` | `path`, `id: string`, `remote: string`, `name: string` | `null` |
 | `delete_tag_everywhere` | `path`, `id: string`, `remote: string`, `name: string` | `TagDeletion` |
 | `conflict_file` | `path`, `file: string` | `ConflictFile` |
 | `conflict_resolve` | `path`, `file: string`, `content: string` | `null` |
@@ -333,7 +333,8 @@ These run against the checked-out branch and fail with `invalid_request` while a
 - `delete_tag`: local only.
 - `delete_tag_everywhere`: deletes the local tag, then deletes the exact ref `refs/tags/<name>` on `remote`; an unknown local tag is `invalid_request` and nothing changes. The result is `deleted`, `no_remote` (`remote` is not configured), `absent_on_remote` (none of the remote's push destinations, from `git remote get-url --push --all`, has such a tag), or `remote_failed` with the `reason` the remote or transport gave; in every case but `deleted` the remote copy was not removed, and in all four the local tag is gone. It streams `operation-progress` under `id` and is cancelled with `operation_cancel`.
 - `delete_branches`, `delete_tags`, and `drop_stashes` run their single-item verb for each name in one call and attempt every item: items that fail are listed in `failed` with the error text and the rest still run. `drop_stashes` drops from the highest index down so every `index`/`sha` pair is still current when its turn comes. An empty list is `invalid_request`; when every item fails the first item's error is the call's error. `forced` lists the branches deleted with `force`; the others keep the unmerged check.
-- `push_tag`, `delete_remote_tag`: stream `operation-progress` under `id`, are cancelled with `operation_cancel`, and classify authentication and rejection like the sync commands. `remote` must be a remote of the repository.
+- `force_push_tag`: pushes `+refs/tags/<name>:refs/tags/<name>`, so the remote's tag is replaced even when it points elsewhere; an unknown local tag or remote is `invalid_request`.
+- `push_tag`, `force_push_tag`, `delete_remote_tag`: stream `operation-progress` under `id`, are cancelled with `operation_cancel`, and classify authentication and rejection like the sync commands. `remote` must be a remote of the repository.
 
 ### Conflict commands
 
@@ -546,7 +547,7 @@ Every command rejects with a tagged `ErrorPayload { kind, message, output }`. `o
 - Each call runs its own git processes and returns one response. The shared state is the single repository watcher held by the shell (`repo_watch`) and the core's graph layout cache.
 - Mutating commands take git's own locks; a concurrent git process in the terminal surfaces as `git_failed` with git's message.
 - `repo_graph` and `search_commits` reuse one computed history and layout per repository root. The cache key is every ref and its target (`git for-each-ref`), the HEAD commit, the stash commits, the commit tips of the requested visibility, and whether the working tree has changes; any difference recomputes the full layout, and the working-tree summary text is always read fresh. Pages are consistent only while the key does not change between calls. The ignored test `crates/yforge-core/tests/graph_perf.rs` gates the first page at under 1 s for 10k commits and under 3 s for 100k commits (`cargo test --release -p yforge-core -- --ignored`).
-- `fetch`, `pull`, `push`, `push_force`, `push_tag`, `delete_remote_tag`, `delete_tag_everywhere`, `publish`, and `clone_repo` register their `id` in a registry held by the shell (`OperationRegistry`); `operation_cancel` sets the cancel flag of the registered operation, and the id is removed when the call ends.
+- `fetch`, `pull`, `push`, `push_force`, `push_tag`, `force_push_tag`, `delete_remote_tag`, `delete_tag_everywhere`, `publish`, and `clone_repo` register their `id` in a registry held by the shell (`OperationRegistry`); `operation_cancel` sets the cancel flag of the registered operation, and the id is removed when the call ends.
 - `merge_prediction` and `ai_compose_pull_request` are also cancellable through the operation registry. Incremental layout remains deferred.
 
 ## Authentication prompts

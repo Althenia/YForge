@@ -146,6 +146,45 @@ fn an_explicit_path_to_a_linked_worktree_opens_that_worktree_and_keeps_it_off_th
 }
 
 #[test]
+fn opening_a_linked_worktree_never_records_it_so_a_later_removal_cannot_list_it() {
+    let dir = data();
+    let disk = Disk::new();
+    let (main, linked) = main_and_linked(&disk);
+    add_recent(dir.path(), &text(&main)).unwrap();
+
+    let recents = add_recent(dir.path(), &text(&linked)).unwrap();
+    fs::remove_dir_all(&linked).unwrap();
+
+    assert_eq!(
+        recents
+            .iter()
+            .map(|recent| recent.path.as_str())
+            .collect::<Vec<_>>(),
+        [text(&main).as_str()]
+    );
+    assert_eq!(listed_paths(dir.path()), vec![text(&main)]);
+}
+
+#[test]
+fn listed_repositories_say_whether_their_folder_still_exists() {
+    let dir = data();
+    let disk = Disk::new();
+    let kept = disk.repo("kept", &on("main"));
+    add_recent(dir.path(), &kept).unwrap();
+    add_recent(dir.path(), "/gone/repository").unwrap();
+
+    let repos = repositories_list(dir.path()).unwrap().repos;
+
+    assert_eq!(
+        repos
+            .iter()
+            .map(|repo| (repo.path.as_str(), repo.exists))
+            .collect::<Vec<_>>(),
+        [("/gone/repository", false), (kept.as_str(), true)]
+    );
+}
+
+#[test]
 fn a_git_file_without_a_commondir_remains_a_repository() {
     let dir = data();
     let disk = Disk::new();
@@ -252,6 +291,7 @@ fn opened(dir: &Path, path: &str, opened_at: i64) {
             path: path.to_owned(),
             folder: None,
             opened_at: Some(opened_at),
+            exists: false,
         },
     )
     .unwrap();
@@ -452,6 +492,7 @@ fn the_list_merges_scanned_folders_with_recents_opened_first_then_by_path() {
         path: path.to_owned(),
         folder: folder.map(str::to_owned),
         opened_at,
+        exists: false,
     };
     assert_eq!(
         repositories.repos,
@@ -541,6 +582,7 @@ fn removing_a_folder_keeps_its_opened_repositories_and_can_be_undone() {
             path: "/r/a".to_owned(),
             folder: None,
             opened_at: Some(100),
+            exists: false,
         }]
     );
     assert_eq!(removed.repositories, repositories_list(dir.path()).unwrap());
@@ -570,6 +612,7 @@ fn removing_a_repository_skips_it_on_rescan_and_restoring_puts_it_back() {
         path: a.clone(),
         folder: Some(disk.root()),
         opened_at: Some(100),
+        exists: true,
     };
     assert_eq!(removed.removed, row);
     let after = &removed.repositories;
@@ -623,6 +666,7 @@ fn restoring_into_a_folder_that_was_removed_only_restores_the_recent() {
             path: "/r/a".to_owned(),
             folder: None,
             opened_at: Some(100),
+            exists: false,
         }]
     );
 }

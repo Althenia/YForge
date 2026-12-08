@@ -61,6 +61,7 @@ import { SearchBar } from "./SearchBar";
 import { Sidebar } from "./Sidebar";
 import { StateStrip } from "./StateStrip";
 import { TabBar } from "./TabBar";
+import { TerminalPanel } from "./TerminalPanel";
 import { Icon } from "./Icon";
 import { createMinWidth } from "../state/viewport";
 
@@ -79,7 +80,8 @@ export function Workspace(props: { view: Extract<WorkspaceView, { status: "ready
   const uiPrefs = createRepoUiPrefs(props.view.path, app.queryClient, (failure) => session.report(failure));
   const session = createRepoSession(props.view.path, props.view.snapshot, app.queryClient, () => uiPrefs.prefs().branch_visibility);
   onCleanup(app.showRepoNotice({ message: session.notice, dismiss: session.dismissNotice }));
-  const worktrees = createWorktreeActions(session, { openRepository: app.openRepository, closeTabsAt: app.closeTabsAt, notify: app.setNotice });
+  const worktrees = createWorktreeActions(session, { openRepository: app.openRepository, openTerminal: app.openTerminal, closeTabsAt: app.closeTabsAt, notify: app.setNotice });
+  const terminalPlacement = () => app.terminals.placement(session.path);
   const [panel, setPanel] = createSignal<Panel | undefined>();
   const [fileTarget, setFileTarget] = createSignal<FileViewTarget | undefined>();
   const [historyRequest, setHistoryRequest] = createSignal<FileHistoryRequest | undefined>();
@@ -458,7 +460,7 @@ export function Workspace(props: { view: Extract<WorkspaceView, { status: "ready
 
   return (
     <AiSheetContext.Provider value={aiSheet}>
-      <div class="app">
+      <div class="app" classList={{ "terminal-bottom": terminalPlacement() === "bottom", "terminal-view": terminalPlacement() === "view" }}>
         <TabBar count={session.snapshot().worktrees.length} />
         <CommandBar
           snapshot={session.snapshot()}
@@ -597,6 +599,9 @@ export function Workspace(props: { view: Extract<WorkspaceView, { status: "ready
             </Show>
           </div>
         </div>
+        <Show when={terminalPlacement()} keyed>
+          {(placement) => <TerminalPanel path={session.path} placement={placement} terminals={app.terminals} theme={() => app.settings().theme} />}
+        </Show>
         <ActivityBar info={props.view.info} root={session.snapshot().root} />
         <Show when={actions.menu()} keyed>
           {(menu) => <ContextMenu menu={menu} onClose={actions.closeMenu} />}

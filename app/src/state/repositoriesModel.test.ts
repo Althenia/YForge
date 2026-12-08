@@ -34,9 +34,9 @@ const folder: ScannedFolder = { path: "/u/Code", depth: 2, scanned_at: 1_000, re
 describe("repository rows", () => {
   const rows = repositoryRows(
     [
-      { path: "/u/Code/web", folder: "/u/Code", opened_at: 900 },
-      { path: "/u/dotfiles", folder: null, opened_at: 500 },
-      { path: "/u/Code/api", folder: "/u/Code", opened_at: null },
+      { path: "/u/Code/web", folder: "/u/Code", opened_at: 900, exists: true },
+      { path: "/u/dotfiles", folder: null, opened_at: 500, exists: true },
+      { path: "/u/Code/api", folder: "/u/Code", opened_at: null, exists: true },
     ],
     [status("/u/Code/web", { branch: "feature/login" }), status("/u/Code/api")],
   );

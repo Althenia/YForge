@@ -2,6 +2,7 @@ import type { Hotkey } from "@tanstack/solid-hotkeys";
 import type { IconName } from "../iconNames";
 import type { ChangeArea } from "../ipc/bindings/ChangeArea";
 import type { LfsStatus } from "../ipc/bindings/LfsStatus";
+import type { ManagedRepo } from "../ipc/bindings/ManagedRepo";
 import type { ProfileList } from "../ipc/bindings/ProfileList";
 import type { PullMode } from "../ipc/bindings/PullMode";
 import type { RepoSnapshot } from "../ipc/bindings/RepoSnapshot";
@@ -178,9 +179,10 @@ export type PaletteApp = {
   openSearch: () => void;
   findTarget?: () => string | undefined;
   openExternal: (with_: "editor" | "terminal" | "finder") => void;
+  toggleTerminal: () => void;
+  openTerminalView: () => void;
   setTheme: (theme: AppSettings["theme"]) => void;
   openRepository: (path: string) => void;
-  repositories: () => string[];
   openRepositories: () => string[];
   openRepositorySearch: () => void;
   openShortcuts: () => void;
@@ -452,6 +454,8 @@ export function buildCommands(context: PaletteContext): PaletteCommand[] {
     }),
     command({ id: "repository.maintain", title: "Perform repository maintenance", group: "Repository", ...actionReason(repo?.actions.maintainReason()), run: () => repo?.actions.maintain() }),
     command({ id: "open.terminal", title: "Open in terminal", group: "Repository", run: () => app.openExternal("terminal") }),
+    command({ id: "view.terminal", title: "Toggle terminal", group: "Repository", shortcut: SHORTCUTS.toggleTerminal, run: () => app.toggleTerminal() }),
+    command({ id: "view.terminal_view", title: "Terminal as a full view", group: "Repository", shortcut: SHORTCUTS.terminalView, run: () => app.openTerminalView() }),
     command({ id: "open.finder", title: "Reveal in Finder", group: "Repository", run: () => app.openExternal("finder") }),
     command({ id: "worktrees.show", title: "Show worktrees", group: "Repository", run: () => context.openPanel("worktrees") }),
     command({
@@ -891,7 +895,7 @@ export const NAVIGATION_HINTS: ReadonlyArray<{ prefix: NavigationMode; label: st
   { prefix: "/", label: "repositories" },
 ];
 
-export function navigationTargets(context: PaletteContext, choices: readonly CommitChoice[] = []): Array<PaletteCommand & { mode: NavigationMode }> {
+export function navigationTargets(context: PaletteContext, choices: readonly CommitChoice[] = [], repositories: readonly RepositoryChoice[] = []): Array<PaletteCommand & { mode: NavigationMode }> {
   const { snapshot, app } = context;
   const branches = snapshot === undefined ? [] : [...snapshot.branches, ...snapshot.remote_branches];
   return [
@@ -923,14 +927,14 @@ export function navigationTargets(context: PaletteContext, choices: readonly Com
       mode: ":" as const,
       run: () => app.openSettings(section.id),
     })),
-    ...app.repositories().map((path) => ({
+    ...repositories.map(({ path, alias }) => ({
       id: `go.repository.${path}`,
-      title: app.aliasOf(path) ?? path,
+      title: alias ?? path,
       group: "Navigate" as const,
       covers: [],
       args: [],
       mode: "/" as const,
-      ...(app.aliasOf(path) === undefined ? {} : { note: path }),
+      ...(alias === undefined ? {} : { note: path }),
       run: () => app.openRepository(path),
     })),
   ];
@@ -944,7 +948,8 @@ export type RepositoryChoice = { path: string; alias: string | undefined };
 
 export const REPOSITORY_PATH_NOTE = "Open path";
 
-export function repositoryChoices(app: Pick<PaletteApp, "openRepositories" | "aliasOf">, roots: readonly string[]): RepositoryChoice[] {
+export function repositoryChoices(app: Pick<PaletteApp, "openRepositories" | "aliasOf">, listed: readonly Pick<ManagedRepo, "path" | "exists">[]): RepositoryChoice[] {
+  const roots = listed.flatMap((repo) => (repo.exists ? [repo.path] : []));
   return [...new Set([...app.openRepositories(), ...roots])].map((path) => ({ path, alias: app.aliasOf(path) }));
 }
 

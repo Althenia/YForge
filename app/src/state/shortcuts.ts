@@ -38,6 +38,8 @@ export const SHORTCUTS = {
   zoomReset: "⌘0",
   toggleSidebar: "⌘\\",
   toggleInspector: "⌥⌘\\",
+  toggleTerminal: "⌘J",
+  terminalView: "⌘⇧J",
 } as const;
 
 export type ShortcutKey = keyof typeof SHORTCUTS;
@@ -112,6 +114,8 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
       { key: "zoomReset", title: "Reset zoom" },
       { key: "toggleSidebar", title: "Toggle sidebar" },
       { key: "toggleInspector", title: "Toggle inspector" },
+      { key: "toggleTerminal", title: "Toggle terminal" },
+      { key: "terminalView", title: "Terminal as a full view" },
     ],
   },
 ];

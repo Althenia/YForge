@@ -8,7 +8,6 @@ import type { AppSettings } from "../ipc/bindings/AppSettings";
 import type { AuthReply } from "../ipc/bindings/AuthReply";
 import type { ChangeArea } from "../ipc/bindings/ChangeArea";
 import type { ProfileList } from "../ipc/bindings/ProfileList";
-import type { RecentRepo } from "../ipc/bindings/RecentRepo";
 import type { RepoAlias } from "../ipc/bindings/RepoAlias";
 import type { RepoSettings } from "../ipc/bindings/RepoSettings";
 import { client, IpcError } from "../ipc/client";
@@ -20,6 +19,7 @@ import { createStoreValue } from "./clientStore";
 import { createAppUiPrefs, DEFAULT_ZOOM_PERCENT, withInspectorToggled, withSidebarToggled, withSyntaxToggled, withZoom, type ZoomMove } from "./appUiPrefs";
 import { requestFileHistory } from "./fileHistoryRequest";
 import { discardEditsCopy, forgetEditors, unsavedEditorFile } from "./fileOps";
+import { createTerminals } from "./terminals";
 import type { ConfirmCopy } from "./confirmCopy";
 import { setSyntaxHighlighting } from "./syntax";
 import { createOnline } from "./online";
@@ -129,6 +129,7 @@ export function createAppState(router: AppRouter) {
   const [tabList, setTabList] = createStoreValue<Tab[]>([{ kind: "launcher" }]);
   const [groupList, setGroupList] = createStoreValue<UserGroup[]>([]);
   const [mainRoots, setMainRoots] = createStoreValue<MainRoots>({});
+  const terminals = createTerminals();
   const [aliases, setAliases] = createStoreValue<Aliases>({});
   const [ready, setReady] = createSignal(false);
   const [restoring, setRestoring] = createSignal<Restoring | undefined>();
@@ -158,7 +159,6 @@ export function createAppState(router: AppRouter) {
   const queryClient = createQueryClient();
   const online = createOnline();
   const uiPrefs = createAppUiPrefs(queryClient, (failure) => setNotice(asMessage(failure)));
-  const recentPaths = (): string[] => (queryClient.getQueryData<RecentRepo[]>(appKeys.recents) ?? []).map((recent) => recent.path);
   const location = useRouterState({ router, select: (state) => state.location });
   const view = createMemo(() => viewOf(router.matchRoutes(location())));
 
@@ -439,9 +439,26 @@ export function createAppState(router: AppRouter) {
     void client.pickFolder("Open a repository").then((picked) => (picked === undefined ? undefined : openRepository(picked)));
   }
 
+  async function openTerminal(path: string): Promise<void> {
+    if (settings().terminal_app === "external") {
+      await client.openPath(path, "terminal").catch((failure) => setNotice(asMessage(failure)));
+      return;
+    }
+    if (activePath() !== path && !(await openRepository(path))) return;
+    terminals.show(path, "bottom");
+  }
+
+  function terminalAction(run: (path: string) => void): () => void {
+    return () => {
+      const path = activePath();
+      if (path !== undefined) run(path);
+    };
+  }
+
   async function openExternal(with_: "editor" | "terminal" | "finder"): Promise<void> {
     const path = activePath();
     if (path === undefined) return;
+    if (with_ === "terminal") return openTerminal(path);
     try {
       await (with_ === "editor" ? client.openInEditor(path, null) : client.openPath(path, with_));
     } catch (failure) {
@@ -560,6 +577,8 @@ export function createAppState(router: AppRouter) {
     openSearch: () => bridge()?.openSearch(),
     findTarget: () => bridge()?.findTarget(),
     openExternal: (with_) => void openExternal(with_),
+    toggleTerminal: terminalAction((path) => terminals.toggle(path)),
+    openTerminalView: terminalAction((path) => terminals.show(path, terminals.placement(path) === "view" ? "bottom" : "view")),
     setTheme: (theme) => void saveSettings({ ...settings(), theme }),
     toggleTheme,
     openRepositorySearch,
@@ -579,12 +598,6 @@ export function createAppState(router: AppRouter) {
     initializeLfs: () => void initializeLfs(),
     openRepository: (path) => void openRepository(path),
     openRepositories: () => tabs().tabs.flatMap((tab) => (tab.kind === "repo" && (mainRoots()[tab.path] ?? tab.path) === tab.path ? [tab.path] : [])),
-    repositories: () => [
-      ...new Set([
-        ...tabs().tabs.flatMap((tab) => (tab.kind === "repo" ? [tab.path] : [])),
-        ...recentPaths(),
-      ]),
-    ],
   });
 
   function paletteContext(): PaletteContext {
@@ -685,6 +698,7 @@ export function createAppState(router: AppRouter) {
   }
 
   function bind(): void {
+    createEffect(() => terminals.prune(tabs().tabs.flatMap((tab) => (tab.kind === "repo" ? [tab.path] : []))));
     bindShortcuts();
     bindMenuBar();
     uiPrefs.ensure();
@@ -799,6 +813,8 @@ export function createAppState(router: AppRouter) {
     boot,
     bind,
     openRepository,
+    terminals,
+    openTerminal: (path: string) => void openTerminal(path),
     openLauncher: () => applyTabs(openLauncherTab(tabs())),
     closeActiveTab: closeActive,
     closeTabAt: (index: number) => {

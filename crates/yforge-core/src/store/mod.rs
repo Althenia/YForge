@@ -76,6 +76,8 @@ const AUTO_FETCH: &str = "git.auto_fetch_minutes";
 const EDITOR: &str = "tools.editor_command";
 const LANGUAGE_SERVERS: &str = "tools.language_servers";
 const TERMINAL: &str = "tools.terminal_command";
+const TERMINAL_APP: &str = "tools.terminal_app";
+const TERMINAL_SHELL: &str = "tools.terminal_shell";
 const TELEMETRY: &str = "privacy.telemetry_opt_in";
 const AVATARS: &str = "privacy.gravatar_avatars";
 const SSH_KEY: &str = "git.ssh_key_path";
@@ -135,6 +137,13 @@ pub enum Density {
     Default,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum TerminalApp {
+    Integrated,
+    External,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(default)]
 pub struct AppSettings {
@@ -146,6 +155,8 @@ pub struct AppSettings {
     pub editor_command: String,
     pub language_servers: BTreeMap<String, String>,
     pub terminal_command: String,
+    pub terminal_app: TerminalApp,
+    pub terminal_shell: String,
     pub telemetry_opt_in: bool,
     pub gravatar_avatars: bool,
     #[ts(optional = nullable)]
@@ -163,6 +174,8 @@ impl Default for AppSettings {
             editor_command: String::new(),
             language_servers: BTreeMap::new(),
             terminal_command: String::new(),
+            terminal_app: TerminalApp::Integrated,
+            terminal_shell: String::new(),
             telemetry_opt_in: false,
             gravatar_avatars: true,
             ssh_key_path: None,
@@ -273,6 +286,8 @@ pub(crate) fn read_settings(conn: &Connection, dir: &Path) -> Result<AppSettings
         editor_command: parse(dir, &stored, EDITOR, defaults.editor_command)?,
         language_servers: parse(dir, &stored, LANGUAGE_SERVERS, defaults.language_servers)?,
         terminal_command: parse(dir, &stored, TERMINAL, defaults.terminal_command)?,
+        terminal_app: parse(dir, &stored, TERMINAL_APP, defaults.terminal_app)?,
+        terminal_shell: parse(dir, &stored, TERMINAL_SHELL, defaults.terminal_shell)?,
         telemetry_opt_in: parse(dir, &stored, TELEMETRY, defaults.telemetry_opt_in)?,
         gravatar_avatars: parse(dir, &stored, AVATARS, defaults.gravatar_avatars)?,
         ssh_key_path: parse(dir, &stored, SSH_KEY, defaults.ssh_key_path)?,
@@ -288,6 +303,8 @@ pub(crate) fn write_settings(conn: &Connection, settings: &AppSettings) -> rusql
     put_setting(conn, EDITOR, &settings.editor_command)?;
     put_setting(conn, LANGUAGE_SERVERS, &settings.language_servers)?;
     put_setting(conn, TERMINAL, &settings.terminal_command)?;
+    put_setting(conn, TERMINAL_APP, &settings.terminal_app)?;
+    put_setting(conn, TERMINAL_SHELL, &settings.terminal_shell)?;
     put_setting(conn, TELEMETRY, &settings.telemetry_opt_in)?;
     put_setting(conn, AVATARS, &settings.gravatar_avatars)?;
     put_setting(conn, SSH_KEY, &settings.ssh_key_path)
@@ -438,6 +455,9 @@ pub fn load_recents(dir: &Path) -> Result<Vec<RecentRepo>, CoreError> {
 
 pub fn add_recent(dir: &Path, repository: &str) -> Result<Vec<RecentRepo>, CoreError> {
     let conn = open(dir)?;
+    if repositories::is_linked_worktree(Path::new(repository)) {
+        return read_recents(&conn).map_err(sql(dir));
+    }
     insert_recent(
         &conn,
         &RecentRepo {

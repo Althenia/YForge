@@ -651,6 +651,23 @@ describe("external tools (S54)", () => {
     expect(savedSettings(calls).at(-1)?.terminal_command).toBe("open -a iTerm");
   });
 
+  it("chooses the YForge terminal or an external terminal and saves the shell command for the YForge terminal", async () => {
+    const { host, calls } = await open("tools");
+
+    expect(host.querySelector('button[aria-label="Terminal"]')?.textContent).toContain("YForge terminal");
+    await choose(host, "Terminal", "External terminal");
+    await flush();
+    const shell = host.querySelector<HTMLInputElement>('input[aria-label="Terminal shell"]');
+    type(shell, " /bin/bash --login ");
+    shell?.dispatchEvent(new FocusEvent("blur"));
+    await flush();
+
+    expect(savedSettings(calls).map((saved) => [saved.terminal_app, saved.terminal_shell])).toEqual([
+      ["external", ""],
+      ["external", "/bin/bash --login"],
+    ]);
+  });
+
   it("detects the tools against the open repository so its merge.tool counts", async () => {
     const calls = install();
     const mounted = mountWithApp(() => <SettingsView section="tools" />);

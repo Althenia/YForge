@@ -800,10 +800,61 @@ describe("moving local tags from the commit graph", () => {
       expect(dialog()?.textContent).toContain("Move tag overflow?");
       expect(moves()).toEqual([]);
       await flush();
-      buttonNamed(dialog()!, "Move local tag")!.click();
+      buttonNamed(dialog()!, "Move tag")!.click();
       await vi.waitFor(() => expect(moves()).toEqual([
         { cmd: "move_tag", args: { path: "/r", name: "overflow", expectedOid: annotatedOid, from, to } },
       ]));
+    } finally {
+      if (previous === undefined) Reflect.deleteProperty(document, "elementFromPoint");
+      else Object.defineProperty(document, "elementFromPoint", previous);
+    }
+  });
+});
+
+describe("moving a tag and re-tagging the remote", () => {
+  it("force-pushes the moved tag to origin when the confirmation keeps its option on, and only moves it locally when turned off", async () => {
+    const from = "a".repeat(40);
+    const to = "b".repeat(40);
+    const ref = { name: "v1", kind: "tag", is_head: false, tag_oid: from } as const;
+    const row = (sha: string, refs: GraphRow["refs"] = []): GraphRow => ({
+      sha, kind: "commit", refs, parents: [], summary: sha.slice(0, 1), body: "", author: null, time: null, column: 0, edges: [],
+    });
+    const rows = [row(from, [ref]), row(to)];
+    let hit: Element | null = null;
+    const previous = Object.getOwnPropertyDescriptor(document, "elementFromPoint");
+    Object.defineProperty(document, "elementFromPoint", { configurable: true, value: () => hit });
+    try {
+      const { host, calls } = await mountWorkspace(({ cmd }) => {
+        if (cmd === "repo_graph") return { rows, carried: [], total: rows.length };
+        if (cmd === "move_tag" || cmd === "force_push_tag") return null;
+        return undefined;
+      }, { ...snapshot, remotes: ["upstream", "origin"] });
+      const tagCalls = () => calls.filter(({ cmd }) => cmd === "move_tag" || cmd === "force_push_tag").map(({ cmd, args }) => [cmd, args.remote ?? null]);
+      const dialog = () => host.querySelector('[role="alertdialog"]');
+      const moveTo = () => {
+        const label = host.querySelector<HTMLElement>("#graph-row-0 .refcell > .label.tag")!;
+        hit = host.querySelector("#graph-row-1");
+        label.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, clientX: 5 }));
+        window.dispatchEvent(new PointerEvent("pointermove", { clientX: 50 }));
+        window.dispatchEvent(new PointerEvent("pointerup", { clientX: 50 }));
+      };
+      await vi.waitFor(() => expect(host.querySelector("#graph-row-0 .refcell > .label.tag")).not.toBeNull());
+
+      moveTo();
+      const option = dialog()!.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+      expect(option.closest("label")?.textContent).toContain("Also force-push v1 to origin");
+      expect(option.checked).toBe(true);
+      await flush();
+      buttonNamed(dialog()!, "Move tag")!.click();
+      await vi.waitFor(() => expect(tagCalls()).toEqual([["move_tag", null], ["force_push_tag", "origin"]]));
+
+      moveTo();
+      dialog()!.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click();
+      await flush();
+      buttonNamed(dialog()!, "Move tag")!.click();
+      await vi.waitFor(() => expect(tagCalls()).toEqual([["move_tag", null], ["force_push_tag", "origin"], ["move_tag", null]]));
+      await flush(40);
+      expect(tagCalls()).toHaveLength(3);
     } finally {
       if (previous === undefined) Reflect.deleteProperty(document, "elementFromPoint");
       else Object.defineProperty(document, "elementFromPoint", previous);
