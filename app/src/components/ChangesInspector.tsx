@@ -30,6 +30,7 @@ import {
   type FileSelection,
 } from "../state/changes";
 import { featureAvailable, featuresOptions } from "../state/aiFeatures";
+import { snapshotOptions } from "../state/workspace";
 import { useQuery } from "../state/query";
 import { createGenerateAction } from "../state/aiGenerate";
 import { AI_RUNNING_REASON, useAiSheet } from "../state/aiSheet";
@@ -79,6 +80,9 @@ export function ChangesInspector(props: {
   const app = useApp();
   const snapshot = () => props.session.snapshot();
   const path = props.session.path;
+  // Reconcile the shared snapshot if a filesystem event was missed, including
+  // changes between the initial repository read and watcher registration.
+  useQuery(() => ({ ...snapshotOptions(path), refetchInterval: 5_000 }), () => props.session.queryClient);
   const [pendingDiscard, setPendingDiscard] = createSignal<PendingDiscard | undefined>();
   const [pendingIgnore, setPendingIgnore] = createSignal<FileChange[] | undefined>();
   const [selection, setSelection] = createSignal<FileSelection | undefined>();

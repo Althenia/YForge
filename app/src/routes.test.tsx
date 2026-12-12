@@ -1,5 +1,6 @@
 import { QueryClientProvider } from "@tanstack/solid-query";
 import { createMemoryHistory, RouterProvider } from "@tanstack/solid-router";
+import { emit } from "@tauri-apps/api/event";
 import { clearMocks, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { render } from "solid-js/web";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -152,6 +153,26 @@ async function mountApp(
 }
 
 describe("routes", () => {
+  it("updates the open Changes list after external edits and index changes without user input", async () => {
+    restoreLayout = stubLayout();
+    let current = snapshotAt("/a");
+    const { host } = await mountApp({ tabs: ["/a"], active: 0 }, () => current);
+    expect(host.querySelector(".changes .clean-state")).toBeTruthy();
+
+    // The external edit arrives without a watcher notification.
+    current = {
+      ...current,
+      counts: { ...current.counts, modified: 1 },
+      files: [{ path: "work.txt", area: "unstaged", status: "modified", original_path: null }],
+    };
+    await vi.waitFor(() => expect(host.querySelector('[data-row="unstaged:work.txt"]')).toBeTruthy(), { timeout: 8_000 });
+
+    current = { ...current, files: [{ ...current.files[0]!, area: "staged" }] };
+    await emit("repo-changed", { path: "/a" });
+    await vi.waitFor(() => expect(host.querySelector('[data-row="staged:work.txt"]')).toBeTruthy());
+    expect(host.querySelector('[data-row="unstaged:work.txt"]')).toBeNull();
+  }, 12_000);
+
   it("offers a confirmed reset when the remote counterpart of the checked-out branch is activated", async () => {
     restoreLayout = stubLayout();
     const before = "a".repeat(40);

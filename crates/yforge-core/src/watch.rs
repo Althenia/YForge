@@ -90,6 +90,9 @@ fn is_relevant(
         let Ok(event) = result else {
             return true;
         };
+        if event.need_rescan() {
+            return true;
+        }
         if matches!(event.kind, EventKind::Access(_)) {
             continue;
         }
@@ -183,6 +186,12 @@ mod tests {
 
     fn classify_in(path: &str) -> Change {
         classify(Path::new(path), Path::new("/r"), &dirs(), &[])
+    }
+
+    #[test]
+    fn a_rescan_request_without_paths_refreshes_the_repository() {
+        let event = Event::new(EventKind::Other).set_flag(notify::event::Flag::Rescan);
+        assert!(is_relevant(Path::new("/r"), &dirs(), &[], &[Ok(event)]));
     }
 
     #[test]

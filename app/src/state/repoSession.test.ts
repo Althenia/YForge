@@ -46,6 +46,16 @@ describe("repo session", () => {
     expect(session.revision()).toBe(1);
   });
 
+  it("keeps the graph revision stable on unchanged status reads and advances it on explicit refresh", async () => {
+    const queryClient = sharedClient();
+    mockIPC(() => snapshotWith("/r"));
+    const session = sessionAt("/r", queryClient);
+    await queryClient.refetchQueries({ queryKey: repoKeys.snapshot("/r") });
+    expect(session.revision()).toBe(0);
+    await session.refresh();
+    expect(session.revision()).toBe(1);
+  });
+
   it("coalesces refreshes requested while one is running into a single follow-up reload", async () => {
     const repo = repository();
     repo.install();

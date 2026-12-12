@@ -82,9 +82,12 @@ jobs:
           cargo fmt --all -- --check
           cargo check --locked --workspace --all-targets
           cargo clippy --locked --workspace --all-targets -- -D warnings
+          cargo test --locked -p yforge-core --lib watch::tests
+          cargo test --locked -p yforge-core --test watch
           cargo test --locked -p yforge-core --test commit --test ui_prefs --test bindings
           cargo test --locked -p yforge --lib preview::tests
           cargo test --locked -p yforge --lib lsp::tests
+          cargo test --locked -p yforge --test ipc repo_watch_emits_repo_changed_with_the_watched_path
           cargo test --locked -p yforge --test ipc app_info_reports_the_app_and_git_versions
 
   prepare:

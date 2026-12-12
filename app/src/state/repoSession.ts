@@ -15,11 +15,18 @@ export function createRepoSession(path: string, initial: RepoSnapshot, queryClie
   const [revision, setRevision] = createSignal(0);
   const [notice, setNotice] = createSignal<string | undefined>();
   const snapshotHash = queryClient.getQueryCache().find({ queryKey: repoKeys.snapshot(path) })?.queryHash;
+  let previousSnapshot: unknown = snapshot.data;
+  let invalidated = false;
   onCleanup(
     queryClient.getQueryCache().subscribe((event) => {
       if (event.type !== "updated" || event.query.queryHash !== snapshotHash) return;
-      if (event.action.type === "success") setRevision((value) => value + 1);
-      else if (event.action.type === "error") setNotice(failureNotice(event.action.error));
+      if (event.action.type === "invalidate") invalidated = true;
+      if (event.action.type === "success") {
+        // An unchanged background status read need not reload graph pages.
+        if (invalidated || event.query.state.data !== previousSnapshot) setRevision((value) => value + 1);
+        previousSnapshot = event.query.state.data;
+        invalidated = false;
+      } else if (event.action.type === "error") setNotice(failureNotice(event.action.error));
     }),
   );
   type Reload = { waiters: Array<() => void> };
