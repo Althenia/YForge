@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.3.25] - 2026-12-12
+
+### Fixed
+
+- The open Changes inspector now picks up external edits and staging changes even if a filesystem notification is missed. Repository watchers also refresh status when the operating system requests a rescan.
+
+---
+
 ## [0.3.24] - 2026-12-08
 
 ### Added
