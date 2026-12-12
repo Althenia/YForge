@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.3.27] - 2026-12-12
+
+### Fixed
+
+- In the conflict resolver, click a line number or focus it and press Space or Enter to include or remove that line from Output.
+- Scrolling Yours, Theirs, or Output keeps the other panes aligned through wrapped lines, unequal hunks, and manual edits.
+
+---
+
 ## [0.3.26] - 2026-12-12
 
 ### Fixed
