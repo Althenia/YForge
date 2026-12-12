@@ -14,12 +14,12 @@ export function createRepoSession(path: string, initial: RepoSnapshot, queryClie
   const snapshot = useQuery(() => ({ ...snapshotOptions(path), initialData: initial }), () => queryClient);
   const [revision, setRevision] = createSignal(0);
   const [notice, setNotice] = createSignal<string | undefined>();
-  const snapshotHash = queryClient.getQueryCache().find({ queryKey: repoKeys.snapshot(path) })?.queryHash;
+  const cachedSnapshot = queryClient.getQueryCache().find({ queryKey: repoKeys.snapshot(path) });
   let previousSnapshot: unknown = snapshot.data;
-  let invalidated = false;
+  let invalidated = cachedSnapshot?.state.isInvalidated === true;
   onCleanup(
     queryClient.getQueryCache().subscribe((event) => {
-      if (event.type !== "updated" || event.query.queryHash !== snapshotHash) return;
+      if (event.type !== "updated" || event.query !== cachedSnapshot) return;
       if (event.action.type === "invalidate") invalidated = true;
       if (event.action.type === "success") {
         // An unchanged background status read need not reload graph pages.
