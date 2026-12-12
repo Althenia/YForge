@@ -115,38 +115,48 @@
   padding: 0 var(--spacing-2) 0 var(--spacing-1-5);
 }
 
-.mt-line-check {
-  display: inline-flex;
+.mt-number {
   flex: none;
-  align-items: center;
-  gap: var(--spacing-1-5);
+  box-sizing: border-box;
+  min-width: var(--controls-height);
   min-height: var(--controls-height-dense);
   padding: 0 var(--spacing-1);
   border: 0;
   border-radius: var(--rounded-sm);
   background: transparent;
-  color: var(--colors-text);
-  font: var(--font-ui-caption);
+  color: var(--colors-text-muted);
+  font: var(--font-code);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  user-select: none;
+}
+
+button.mt-number {
   cursor: var(--cursors-action);
 }
 
-.mt-line-check[aria-checked="true"] {
+@media (hover: hover) {
+  button.mt-number:hover {
+    background: var(--colors-accent-tint);
+    color: var(--colors-accent-ink);
+  }
+}
+
+button.mt-number[aria-pressed="true"] {
   background: var(--colors-accent-tint);
+  box-shadow: inset var(--controls-selection-bar) 0 var(--colors-accent);
   color: var(--colors-accent-ink);
+  font-weight: bold;
 }
 
-.mt-line-check[aria-checked="true"] .mt-box {
-  background: var(--colors-accent);
-  box-shadow: none;
-  color: var(--colors-on-accent);
-}
-
-.mt-line-check:focus-visible {
+button.mt-number:focus-visible {
   outline: var(--controls-focus-ring) solid var(--colors-focus);
   outline-offset: var(--controls-focus-offset);
 }
 
 .mt-code pre.mt-line {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   flex: 1 1 auto;
   min-width: 0;
   padding: 0;
@@ -246,6 +256,8 @@
 }
 
 .mt-code {
+  position: relative;
+  overflow-anchor: none;
   flex: 1;
   min-height: 0;
   padding: var(--spacing-1-5) 0;
@@ -360,16 +372,33 @@
 }
 
 .out-ln {
-  height: calc(12 * var(--spacing-5) + 2 * var(--spacing-1-5));
-  margin: 0;
-  padding: var(--spacing-1-5) 0;
+  position: relative;
+  margin-top: var(--spacing-1-5);
   overflow: hidden;
+  overflow-anchor: none;
   color: var(--colors-text-muted);
   font: var(--font-code);
   line-height: var(--spacing-5);
   text-align: right;
   font-variant-numeric: tabular-nums;
   user-select: none;
+}
+
+.out-line {
+  display: grid;
+  grid-template-columns: 100% var(--output-text-width);
+}
+
+.out-measure {
+  visibility: hidden;
+  text-align: left;
+}
+
+.out-measure,
+.rpanel.merge-tool .out-body .input.area textarea {
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  tab-size: 2;
 }
 
 .rpanel.merge-tool .out-body .input.area {
@@ -382,7 +411,6 @@
 .rpanel.merge-tool .out-body .input.area textarea {
   font: var(--font-code);
   line-height: var(--spacing-5);
-  white-space: pre;
   overflow: auto;
   scrollbar-width: thin;
   scrollbar-color: var(--colors-rule-strong) transparent;

@@ -16,18 +16,12 @@ let dispose: (() => void) | undefined;
 const opened: string[] = [];
 const openedDiffs: { source: string; area?: string; file: string }[] = [];
 const backs: string[] = [];
-const revealed: Element[] = [];
 let toolsStatus: unknown = { editor: "Visual Studio Code", diff: "FileMerge", merge: "FileMerge" };
-
-Element.prototype.scrollIntoView = function (this: Element) {
-  revealed.push(this);
-};
 
 let restoreLayout: (() => void) | undefined;
 
 beforeEach(() => {
   restoreLayout = stubScrollLayout({ viewport: 600, row: 20, total: 50 });
-  revealed.length = 0;
   openedDiffs.length = 0;
   backs.length = 0;
   toolsStatus = { editor: "Visual Studio Code", diff: "FileMerge", merge: "FileMerge" };
@@ -164,8 +158,9 @@ describe("conflict resolver", () => {
     for (const name of ["Yours", "Theirs"] as const) {
       const boxes = [...(pane(name)?.querySelectorAll('.mt-code .mt-check[role="checkbox"]') ?? [])];
       expect(boxes.map((box) => box.getAttribute("aria-checked"))).toEqual(["false", "false"]);
-      const lineBoxes = [...(pane(name)?.querySelectorAll('.mt-code .mt-line-check[role="checkbox"]') ?? [])];
-      expect(lineBoxes.map((box) => box.getAttribute("aria-checked"))).toEqual(["false", "false"]);
+      const lineBoxes = [...(pane(name)?.querySelectorAll('.mt-code button.mt-number') ?? [])];
+      expect(lineBoxes.map((box) => box.textContent?.trim())).toEqual(["2", "4"]);
+      expect(lineBoxes.map((box) => box.getAttribute("aria-pressed"))).toEqual(["false", "false"]);
       expect(selectAll(name)?.getAttribute("role")).toBe("checkbox");
       expect(selectAll(name)?.getAttribute("aria-checked")).toBe("false");
       expect(selectAll(name)?.textContent?.trim()).toBe("Select all");
@@ -199,7 +194,7 @@ describe("conflict resolver", () => {
 
     expect(output()?.value).toBe(marked);
     expect(output()?.closest(".input.area")).not.toBeNull();
-    expect(host.querySelector(".out-ln")?.textContent).toBe(Array.from({ length: 12 }, (_, index) => index + 1).join("\n"));
+    expect([...host.querySelectorAll(".out-line > :first-child")].map((line) => line.textContent)).toEqual(Array.from({ length: 12 }, (_, index) => String(index + 1)));
     expect(markButton()?.disabled).toBe(true);
     expect(host.querySelector(".rfoot .reason")?.textContent).toBe("6 conflict markers left: pick a side or remove the <<<<<<< ======= >>>>>>> markers");
   });
@@ -257,13 +252,13 @@ describe("conflict resolver", () => {
       segments: [{ kind: "conflict", current: [], incoming: ["kept"], base: null }],
     };
     const { pane, output, markButton, tick } = await mountResolver(deleted);
-    const empty = pane("Yours")?.querySelector<HTMLElement>(".mt-hunk .mt-line-check");
+    const empty = pane("Yours")?.querySelector<HTMLElement>(".mt-hunk .mt-empty");
 
-    expect(empty?.getAttribute("aria-checked")).toBe("false");
+    expect(empty?.getAttribute("aria-pressed")).toBe("false");
     empty?.click();
     await tick();
 
-    expect(empty?.getAttribute("aria-checked")).toBe("true");
+    expect(empty?.getAttribute("aria-pressed")).toBe("true");
     expect(output()?.value).toBe("");
     expect(markButton()?.disabled).toBe(false);
   });
@@ -336,6 +331,30 @@ describe("conflict resolver", () => {
     expect(output()?.value).toBe(marked);
   });
 
+  it("ignores delayed follower scrolls even when the target clamps, then accepts input from that pane", async () => {
+    const { pane, host, output, tick } = await mountResolver(twoRegions);
+    const yours = pane("Yours")!.querySelector<HTMLElement>(".mt-code")!;
+    const theirs = pane("Theirs")!.querySelector<HTMLElement>(".mt-code")!;
+    const result = output()!;
+    const offsets = (nodes: HTMLCollection, tops: number[]) => {
+      [...nodes].forEach((node, i) => Object.defineProperty(node, "offsetTop", { value: tops[i] }));
+    };
+    offsets(yours.children, [0, 20, 120, 140]);
+    offsets(theirs.children, [0, 20, 320, 340]);
+    offsets(host.querySelector(".out-ln")!.children, Array.from({ length: 12 }, (_, i) => 20 * i));
+    Object.defineProperty(theirs, "scrollHeight", { value: theirs.clientHeight + 140 });
+
+    yours.scrollTop = 70;
+    await tick();
+    expect([yours.scrollTop, theirs.scrollTop, result.scrollTop]).toEqual([70, 140, 70]);
+    theirs.scrollTop = 95;
+    await tick();
+    expect([yours.scrollTop, theirs.scrollTop, result.scrollTop]).toEqual([45, 95, 45]);
+    result.scrollTop = 60;
+    await tick();
+    expect([yours.scrollTop, theirs.scrollTop, result.scrollTop]).toEqual([60, 140, 60]);
+  });
+
   it("moves both panes and the Output to the next conflict with N and keeps focus on the resolver", async () => {
     const { press, pane, output, host, panel, tick } = await mountResolver(twoRegions);
 
@@ -345,7 +364,6 @@ describe("conflict resolver", () => {
     for (const name of ["Yours", "Theirs"] as const) {
       expect(pane(name)?.querySelector(".mt-pos")?.textContent).toBe("Conflict 2 of 2");
       expect(pane(name)?.querySelector(".mt-hunk.is-cur")?.getAttribute("data-region")).toBe("1");
-      expect(revealed).toContain(pane(name)?.querySelector(".mt-hunk.is-cur"));
     }
     expect(output()?.scrollTop).toBe(0);
     expect(host.querySelector<HTMLElement>(".out-ln")?.scrollTop).toBe(0);

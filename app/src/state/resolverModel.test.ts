@@ -3,6 +3,7 @@ import type { ConflictFile } from "../ipc/bindings/ConflictFile";
 import {
   anchorAtScroll,
   assemble,
+  editedBoundaries,
   choose,
   draftLines,
   initialState,
@@ -45,6 +46,16 @@ const pick = (side: RegionPick["side"], lineIndex: number): RegionPick => ({ sid
 const chosen = (picks: ResolverState["picks"], active = 0): ResolverState => ({ picks, active });
 
 describe("conflict regions", () => {
+  it("maps every shared context row once across unequal, empty and manually edited hunks", () => {
+    const conflict = file();
+    const built = assemble(conflict, initialState(conflict), labels);
+    expect(built.boundaries[0]).toBe(0);
+    expect(built.boundaries.at(-1)).toBe(built.text.split("\n").length);
+    const original = "before\nours\nafter";
+    expect(editedBoundaries(original, "before\nextra\nours\nafter", [0, 1, 2, 3])).toEqual([0, 2, 3, 4]);
+    expect(editedBoundaries(original, "before\nafter", [0, 1, 2, 3])).toEqual([0, 1, 1, 2]);
+  });
+
   it("lists the conflict segments in order with their base and starts unresolved on the first", () => {
     const parsed = file();
 
@@ -219,25 +230,17 @@ describe("markers and the saved text", () => {
 });
 
 describe("scroll mapping", () => {
-  it("maps a scroll position to a segment and fraction and back to another pane", () => {
-    const yours = [2, 1, 3];
-    const output = [2, 4, 1];
-
-    expect(anchorAtScroll(yours, 50, 40, 120, 20)).toEqual({ segmentIndex: 1, fraction: 0.5 });
-    expect(scrollTopAtAnchor(output, { segmentIndex: 1, fraction: 0.5 }, 40, 140, 20)).toBe(80);
-    expect(scrollTopAtAnchor(yours, anchorAtScroll(yours, 50, 40, 120, 20), 40, 120, 20)).toBe(50);
+  it("maps measured heights across unequal hunks, wrapped rows and collapsed segments", () => {
+    const yours = (i: number) => [6, 30, 130, 130, 190][i]!;
+    const theirs = (i: number) => [6, 54, 354, 414, 474][i]!;
+    const anchor = anchorAtScroll(4, yours, 80);
+    expect(anchor).toEqual({ segmentIndex: 1, fraction: 0.5 });
+    expect(scrollTopAtAnchor(theirs, anchor)).toBe(204);
+    expect(anchorAtScroll(4, theirs, 204)).toEqual(anchor);
+    expect(anchorAtScroll(4, yours, 145)).toEqual({ segmentIndex: 3, fraction: 0.25 });
+    expect(scrollTopAtAnchor(yours, { segmentIndex: 2, fraction: 0.75 })).toBe(130);
   });
 
-  it("returns zero without NaN when a pane fits or has only empty segments", () => {
-    expect(anchorAtScroll([0, 0], 10, 40, 30, 20)).toEqual({ segmentIndex: 0, fraction: 0 });
-    expect(anchorAtScroll([2, 1], 10, 40, 30, 20)).toEqual({ segmentIndex: 0, fraction: 0 });
-    expect(scrollTopAtAnchor([0, 2], { segmentIndex: 1, fraction: 0.5 }, 40, 30, 20)).toBe(0);
-    expect(scrollTopAtAnchor([2, 1], { segmentIndex: 9, fraction: 2 }, 40, 120, 20)).not.toBeNaN();
-  });
-
-  it("skips zero-line segments when anchoring", () => {
-    expect(anchorAtScroll([2, 0, 2], 50, 40, 80, 20)).toEqual({ segmentIndex: 2, fraction: 0.25 });
-  });
 });
 
 describe("merge bar", () => {

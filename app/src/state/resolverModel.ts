@@ -13,7 +13,7 @@ export type SideLabels = { current: string; incoming: string };
 
 export type CheckState = "true" | "false" | "mixed";
 
-export type Assembled = { text: string; starts: number[] };
+export type Assembled = { text: string; starts: number[]; boundaries: number[] };
 
 export type ResolverCommand = { kind: "choose"; choice: Choice } | { kind: "next" } | { kind: "previous" } | { kind: "save" };
 
@@ -118,20 +118,46 @@ export function draftLines(text: string): string[] {
 export function assemble(file: ConflictFile, state: ResolverState, labels: SideLabels, proposals: Record<number, string> = {}): Assembled {
   const lines: string[] = [];
   const starts: number[] = [];
+  const boundaries: number[] = [];
   for (const segment of file.segments) {
     if (segment.kind === "text") {
-      lines.push(...segment.lines);
+      for (const line of segment.lines) {
+        boundaries.push(lines.length);
+        lines.push(line);
+      }
       continue;
     }
     const index = starts.length;
     starts.push(lines.length);
+    boundaries.push(lines.length);
     const proposal = proposals[index];
     const picks = state.picks[index] ?? [];
     if (proposal !== undefined) lines.push(...draftLines(proposal));
     else if (picks.length > 0) lines.push(...pickedLines(segment, picks));
     else lines.push(`<<<<<<< ${labels.current}`, ...segment.current, "=======", ...segment.incoming, `>>>>>>> ${labels.incoming}`);
   }
-  return { text: lines.join("\n"), starts };
+  return { text: lines.join("\n"), starts, boundaries: [...boundaries, lines.length] };
+}
+
+// Keep unchanged prefix and suffix rows anchored through a textarea replacement.
+export function editedBoundaries(before: string, after: string, boundaries: number[]): number[] {
+  const oldLines = before.split("\n");
+  const newLines = after.split("\n");
+  let first = 0;
+  while (first < Math.min(oldLines.length, newLines.length) && oldLines[first] === newLines[first]) first++;
+  let oldEnd = oldLines.length;
+  let newEnd = newLines.length;
+  while (oldEnd > first && newEnd > first && oldLines[oldEnd - 1] === newLines[newEnd - 1]) {
+    oldEnd--;
+    newEnd--;
+  }
+  return boundaries.map((line, index) => {
+    if (index === 0) return 0;
+    if (index === boundaries.length - 1) return newLines.length;
+    if (line >= oldEnd) return line + newEnd - oldEnd;
+    if (line <= first) return line;
+    return first + Math.round((line - first) * (newEnd - first) / (oldEnd - first));
+  });
 }
 
 const MARKER = /^(?:<{7}|\|{7}|={7}|>{7})(?: |$)/;
@@ -153,44 +179,24 @@ export function mergeProgress(input: { conflicted: number; resolved: number; bus
   return { label: `${input.resolved} of ${total} files resolved`, commitReason };
 }
 
-const clamp = (value: number, low: number, high: number): number => Math.min(high, Math.max(low, value));
-
-export function anchorAtScroll(counts: readonly number[], scrollTop: number, clientHeight: number, scrollHeight: number, lineHeight: number): ScrollAnchor {
-  const total = counts.reduce((sum, count) => sum + Math.max(0, count), 0);
-  if (total <= 0 || lineHeight <= 0 || scrollHeight <= clientHeight || scrollTop <= 0) return { segmentIndex: 0, fraction: 0 };
-  const topLine = clamp(scrollTop / lineHeight, 0, total);
-  let start = 0;
-  let lastPositive = 0;
-  for (const [index, raw] of counts.entries()) {
-    const count = Math.max(0, raw);
-    if (count <= 0) continue;
-    lastPositive = index;
-    if (topLine < start + count) return { segmentIndex: index, fraction: clamp((topLine - start) / count, 0, 1) };
-    start += count;
+// Offsets are measured lazily so scrolling a large file needs only a binary
+// search and two reads per follower. Equal boundaries represent deleted rows.
+export function anchorAtScroll(count: number, offset: (index: number) => number, top: number): ScrollAnchor {
+  let low = 0;
+  let high = count;
+  while (high - low > 1) {
+    const mid = Math.floor((low + high) / 2);
+    if (offset(mid) <= top) low = mid;
+    else high = mid;
   }
-  return { segmentIndex: lastPositive, fraction: 1 };
+  const start = offset(low);
+  const height = offset(low + 1) - start;
+  return { segmentIndex: low, fraction: height > 0 ? Math.max(0, Math.min(1, (top - start) / height)) : 0 };
 }
 
-export function scrollTopAtAnchor(counts: readonly number[], anchor: ScrollAnchor, clientHeight: number, scrollHeight: number, lineHeight: number): number {
-  if (lineHeight <= 0 || scrollHeight <= clientHeight) return 0;
-  const index = clamp(Math.trunc(anchor.segmentIndex) || 0, 0, Math.max(0, counts.length - 1));
-  const start = counts.slice(0, index).reduce((sum, count) => sum + Math.max(0, count), 0);
-  const count = Math.max(0, counts[index] ?? 0);
-  const line = start + clamp(anchor.fraction || 0, 0, 1) * count;
-  const value = line * lineHeight;
-  return Number.isFinite(value) ? clamp(value, 0, Math.max(0, scrollHeight - clientHeight)) : 0;
-}
-
-export function mappedScrollTop(
-  sourceCounts: readonly number[],
-  targetCounts: readonly number[],
-  scrollTop: number,
-  clientHeight: number,
-  sourceScrollHeight: number,
-  targetScrollHeight: number,
-  lineHeight: number,
-): number {
-  return scrollTopAtAnchor(targetCounts, anchorAtScroll(sourceCounts, scrollTop, clientHeight, sourceScrollHeight, lineHeight), clientHeight, targetScrollHeight, lineHeight);
+export function scrollTopAtAnchor(offset: (index: number) => number, anchor: ScrollAnchor): number {
+  const start = offset(anchor.segmentIndex);
+  return start + anchor.fraction * (offset(anchor.segmentIndex + 1) - start);
 }
 
 type KeyLike = Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey">;

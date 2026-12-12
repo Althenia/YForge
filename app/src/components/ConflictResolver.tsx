@@ -1,6 +1,6 @@
 import { keepPreviousData } from "@tanstack/solid-query";
 import { useQuery } from "../state/query";
-import { createEffect, createMemo, createSignal, For, Index, on, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Index, on, onCleanup, onMount, Show } from "solid-js";
 import type { ConflictFile } from "../ipc/bindings/ConflictFile";
 import type { ConflictRegionProposal } from "../ipc/bindings/ConflictRegionProposal";
 import type { ConflictSide } from "../ipc/bindings/ConflictSide";
@@ -17,6 +17,8 @@ import type { RepoActions } from "../state/repoActions";
 import type { RepoSession } from "../state/repoSession";
 import {
   anchorAtScroll,
+  editedBoundaries,
+  scrollTopAtAnchor,
   assemble,
   choose,
   hasPick,
@@ -28,7 +30,6 @@ import {
   regionsOf,
   resolverCommand,
   savedContent,
-  scrollTopAtAnchor,
   sideState,
   step,
   toggleAll,
@@ -43,10 +44,9 @@ import { TextArea } from "./TextArea";
 import { tip } from "./Tooltip";
 import { ToolButton } from "./ToolButton";
 
-const OUTPUT_LINE_HEIGHT = 20;
 const OUTPUT_ROWS = 12;
 
-type OutputState = { text: string; starts: number[] | undefined; edited: boolean };
+type OutputState = { text: string; boundaries: number[]; edited: boolean };
 
 type PaneKind = "current" | "incoming" | "output";
 
@@ -83,7 +83,7 @@ export function ConflictResolver(props: {
     enabled: !resolvedHere(),
   }));
   const [state, setState] = createSignal<ResolverState>({ picks: [], active: 0 });
-  const [output, setOutput] = createSignal<OutputState>({ text: "", starts: undefined, edited: false });
+  const [output, setOutput] = createSignal<OutputState>({ text: "", boundaries: [], edited: false });
   const [undo, setUndo] = createSignal<{ output: OutputState; state: ResolverState } | undefined>();
   const [restore, setRestore] = createSignal<OutputState | undefined>();
   const [rationales, setRationales] = createSignal<ConflictRegionProposal[]>([]);
@@ -95,8 +95,9 @@ export function ConflictResolver(props: {
   const reloadConflict = () => void props.session.queryClient.invalidateQueries({ queryKey: repoKeys.conflict(path, props.file) });
   const panes: Partial<Record<ConflictSide, HTMLDivElement>> = {};
   let outBody: HTMLDivElement | undefined;
-  let gutter: HTMLPreElement | undefined;
-  let syncing = false;
+  let gutter: HTMLDivElement | undefined;
+  let scrollSource: PaneKind = "current";
+  const followers = new WeakMap<HTMLElement, { top: number; left: number }>();
 
   const back = () => (props.onBack ?? props.onClose)?.();
   const sides = () => conflictSides(props.session.snapshot());
@@ -116,7 +117,7 @@ export function ConflictResolver(props: {
     return file !== undefined && regions().length === 0 && !file.binary && file.sides.current && file.sides.incoming;
   };
   const left = () => markerCount(output().text);
-  const lineNumbers = () => Array.from({ length: output().text.split("\n").length }, (_, index) => index + 1).join("\n");
+  const outputLines = createMemo(() => output().text.split("\n"));
   const conflictedFiles = () => filesIn(props.session.snapshot().files, "conflicted").map((file) => file.path);
   const operation = () => props.session.snapshot().operation;
   const busy = () => props.actions?.operationBusy() ?? false;
@@ -130,7 +131,7 @@ export function ConflictResolver(props: {
 
   const derived = (file: ConflictFile, next: ResolverState): OutputState => {
     const built = assemble(file, next, labels());
-    return { text: built.text, starts: built.starts, edited: false };
+    return { text: built.text, boundaries: built.boundaries, edited: false };
   };
 
   const load = (file: ConflictFile) => {
@@ -165,7 +166,8 @@ export function ConflictResolver(props: {
     ),
   );
 
-  const rebuild = (next: ResolverState) => {
+  const rebuild = (next: ResolverState, source: PaneKind = scrollSource) => {
+    scrollSource = source;
     const file = loaded();
     if (file === undefined) return;
     const previous = output();
@@ -185,7 +187,8 @@ export function ConflictResolver(props: {
   };
 
   const edit = (text: string) => {
-    setOutput({ text, starts: undefined, edited: true });
+    scrollSource = "output";
+    setOutput({ text, boundaries: editedBoundaries(output().text, text, output().boundaries), edited: true });
     setUndo(undefined);
   };
 
@@ -195,7 +198,7 @@ export function ConflictResolver(props: {
     if (file === undefined || loaded() !== file || result === undefined || result.regions.length === 0) return;
     const built = assemble(file, state(), labels(), Object.fromEntries(result.regions.map((region) => [region.index, region.text])));
     setRestore(output());
-    setOutput({ text: built.text, starts: built.starts, edited: true });
+    setOutput({ text: built.text, boundaries: built.boundaries, edited: true });
     setUndo(undefined);
     setRationales([...result.regions].sort((a, b) => a.index - b.index));
   };
@@ -211,117 +214,65 @@ export function ConflictResolver(props: {
   const outputArea = () => outBody?.querySelector<HTMLTextAreaElement>("textarea") ?? undefined;
   const paneElement = (kind: PaneKind): HTMLElement | undefined => (kind === "output" ? outputArea() : panes[kind]);
 
-  const lineHeight = (): number => {
-    const area = outputArea();
-    const measured = area === undefined ? Number.NaN : Number.parseFloat(getComputedStyle(area).lineHeight);
-    return Number.isFinite(measured) && measured > 0 ? measured : OUTPUT_LINE_HEIGHT;
-  };
-
-  const segmentCounts = (kind: PaneKind): number[] => {
-    const file = held();
-    if (file === undefined) return [];
-    let regionIndex = 0;
-    const starts = output().starts;
-    const totalOutputLines = output().text === "" ? 0 : output().text.split("\n").length;
-    return file.segments.map((segment) => {
-      if (segment.kind === "text") return segment.lines.length;
-      const index = regionIndex++;
-      if (kind === "current") return segment.current.length;
-      if (kind === "incoming") return segment.incoming.length;
-      if (starts !== undefined) {
-        const start = starts[index] ?? 0;
-        const next = starts[index + 1];
-        return Math.max(0, (next === undefined ? totalOutputLines : next) - start);
-      }
-      return segment.current.length + segment.incoming.length + 3;
-    });
-  };
-
-  const setPaneScroll = (kind: PaneKind, value: number, horizontal: number) => {
+  // Every context row and every conflict block is a shared anchor. Source
+  // offsets include controls and wrapping. Output offsets come from its gutter,
+  // whose rows wrap at the same width as the editable text.
+  const offset = (kind: PaneKind, index: number): number => {
     const element = paneElement(kind);
-    if (element === undefined) return;
-    element.scrollTop = value;
-    element.scrollLeft = horizontal;
-    if (kind === "output" && gutter !== undefined) {
-      gutter.scrollTop = value;
+    if (!element) return 0;
+    if (kind === "output") {
+      const line = output().boundaries[index] ?? outputLines().length;
+      const row = gutter?.children[line] as HTMLElement | undefined;
+      const last = gutter?.lastElementChild as HTMLElement | null;
+      return row?.offsetTop ?? (last ? last.offsetTop + last.offsetHeight : 0);
     }
+    return (element.children[index] as HTMLElement | undefined)?.offsetTop ?? element.scrollHeight;
+  };
+
+  const writeScroll = (element: HTMLElement, top: number, left: number) => {
+    element.scrollTop = Math.max(0, Math.min(top, element.scrollHeight - element.clientHeight));
+    element.scrollLeft = left;
+    // Browser scroll events are asynchronous. Remember the actual, clamped
+    // coordinates until an event reports a different (user-driven) position.
+    followers.set(element, { top: element.scrollTop, left: element.scrollLeft });
+    if (element === outputArea() && gutter) gutter.scrollTop = element.scrollTop;
   };
 
   const syncFrom = (source: PaneKind, element: HTMLElement) => {
-    if (syncing) return;
-    syncing = true;
-    try {
-      const height = lineHeight();
-      const sourceCounts = segmentCounts(source);
-      const anchor = anchorAtScroll(sourceCounts, element.scrollTop, element.clientHeight, Math.max(element.scrollHeight, sourceCounts.reduce((sum, count) => sum + count, 0) * height), height);
-      for (const kind of ["current", "incoming", "output"] as PaneKind[]) {
-        if (kind === source) continue;
-        const target = paneElement(kind);
-        if (target === undefined) continue;
-        const counts = segmentCounts(kind);
-        const virtualHeight = counts.reduce((sum, count) => sum + count, 0) * height;
-        setPaneScroll(kind, scrollTopAtAnchor(counts, anchor, target.clientHeight, Math.max(target.scrollHeight, virtualHeight), height), element.scrollLeft);
-      }
-      if (source !== "output") {
-        const area = outputArea();
-        if (area !== undefined && gutter !== undefined) gutter.scrollTop = area.scrollTop;
-      }
-    } finally {
-      queueMicrotask(() => {
-        syncing = false;
-      });
+    const expected = followers.get(element);
+    if (expected?.top === element.scrollTop && expected.left === element.scrollLeft) return;
+    scrollSource = source;
+    followers.delete(element);
+    const count = output().boundaries.length - 1;
+    if (count <= 0) return;
+    const anchor = anchorAtScroll(count, (index) => offset(source, index), element.scrollTop);
+    for (const kind of ["current", "incoming", "output"] as const) {
+      const target = paneElement(kind);
+      if (kind === source || !target) continue;
+      const top = element.scrollTop === 0 ? 0 : scrollTopAtAnchor((index) => offset(kind, index), anchor);
+      writeScroll(target, top, element.scrollLeft);
     }
   };
 
-  const attachSync = (kind: PaneKind, element: HTMLElement) => {
-    element.addEventListener("scroll", () => syncFrom(kind, element));
+  const alignAfterLayout = () => {
+    const source = paneElement(scrollSource);
+    if (!source?.isConnected) return;
+    followers.delete(source);
+    syncFrom(scrollSource, source);
   };
+  createEffect(on(output, () => queueMicrotask(alignAfterLayout), { defer: true }));
 
-  const segmentPositionOfRegion = (regionIndex: number): number => {
-    const file = held();
-    if (file === undefined) return regionIndex;
-    let seen = -1;
-    for (const [index, segment] of file.segments.entries()) {
-      if (segment.kind !== "conflict") continue;
-      seen += 1;
-      if (seen === regionIndex) return index;
-    }
-    return regionIndex;
-  };
-
-  const revealActive = (index: number) => {
-    const height = lineHeight();
-    syncing = true;
-    try {
-      for (const side of ["current", "incoming"] as ConflictSide[]) {
-        const pane = panes[side];
-        const hunk = pane?.querySelector(`.mt-hunk[data-region="${index}"]`);
-        hunk?.scrollIntoView({ block: "center" });
-        if (pane !== undefined) {
-          const counts = segmentCounts(side);
-          const virtualHeight = Math.max(pane.scrollHeight, counts.reduce((sum, count) => sum + count, 0) * height);
-          const anchored = scrollTopAtAnchor(counts, { segmentIndex: segmentPositionOfRegion(index), fraction: 0 }, pane.clientHeight, virtualHeight, height);
-          pane.scrollTop = Math.max(0, Math.min(Math.max(0, virtualHeight - pane.clientHeight), anchored - Math.max(0, (pane.clientHeight - height) / 2)));
-        }
-      }
-      const line = output().starts?.[index];
-      const area = outputArea();
-      if (line !== undefined && area !== undefined) {
-        const centered = Math.max(0, Math.min(Math.max(0, area.scrollHeight - area.clientHeight), line * height - Math.max(0, (area.clientHeight - height) / 2)));
-        area.scrollTop = centered;
-        if (gutter !== undefined) gutter.scrollTop = centered;
-      }
-    } finally {
-      queueMicrotask(() => {
-        syncing = false;
-      });
+  const navigate = (delta: 1 | -1) => {
+    const next = step(state(), delta);
+    setState(next);
+    const hunk = panes.current?.querySelector(`.mt-hunk[data-region="${next.active}"]`);
+    if (!hunk || !panes.current) return;
+    const index = Array.prototype.indexOf.call(panes.current.children, hunk);
+    for (const kind of ["current", "incoming", "output"] as const) {
+      const pane = paneElement(kind);
+      if (pane) writeScroll(pane, offset(kind, index) - pane.clientHeight / 2, pane.scrollLeft);
     }
   };
-
-  const activeIndex = createMemo(() => state().active);
-  createEffect(
-    on(activeIndex, (index) => revealActive(index), { defer: true }),
-  );
 
   const syncGutter = (event: Event) => {
     const area = event.target;
@@ -377,7 +328,7 @@ export function ConflictResolver(props: {
     if (command.kind === "save") void resolve();
     else if (regions().length === 0) return;
     else if (command.kind === "choose") rebuild(choose(state(), state().active, command.choice, regions()));
-    else setState(step(state(), command.kind === "next" ? 1 : -1));
+    else navigate(command.kind === "next" ? 1 : -1);
   };
 
   const wholeFileNote = () => {
@@ -401,7 +352,13 @@ export function ConflictResolver(props: {
     const allState = () => sideState(state(), paneProps.side, regions());
     const segments = () => {
       let index = 0;
-      return paneProps.file.segments.map((segment) => (segment.kind === "text" ? { lines: segment.lines, region: undefined } : { lines: segment[paneProps.side], region: index++, segment }));
+      let nextLine = 1;
+      return paneProps.file.segments.map((segment) => {
+        const lines = segment.kind === "text" ? segment.lines : segment[paneProps.side];
+        const first = nextLine;
+        nextLine += lines.length;
+        return { lines, first, region: segment.kind === "text" ? undefined : index++ };
+      });
     };
     return (
       <section class="mt-pane" classList={{ [`side-${paneProps.side}`]: true }} aria-label={names.title}>
@@ -415,7 +372,7 @@ export function ConflictResolver(props: {
             class="mt-all"
             aria-checked={allState()}
             {...tip(allState() === "true" ? `Clear every ${names.word} block in this file` : `Use every ${names.word} block in this file`, undefined, "Select all")}
-            onClick={() => rebuild(toggleAll(state(), paneProps.side, regions()))}
+            onClick={() => rebuild(toggleAll(state(), paneProps.side, regions()), paneProps.side)}
           >
             <span class="mt-box" aria-hidden="true">
               <Show when={allState() !== "false"}>
@@ -426,29 +383,27 @@ export function ConflictResolver(props: {
           </button>
           <span class="mt-nav" role="group" aria-label={`Conflict navigation in ${names.title}`}>
             <span class="mt-pos">{position()}</span>
-            <button type="button" class="icon-btn dense" {...tip("Previous conflict", "P")} onClick={() => setState(step(state(), -1))}>
+            <button type="button" class="icon-btn dense" {...tip("Previous conflict", "P")} onClick={() => navigate(-1)}>
               <Icon name="previous" />
             </button>
-            <button type="button" class="icon-btn dense" {...tip("Next conflict", "N")} onClick={() => setState(step(state(), 1))}>
+            <button type="button" class="icon-btn dense" {...tip("Next conflict", "N")} onClick={() => navigate(1)}>
               <Icon name="next" />
             </button>
           </span>
         </div>
         <div
           class="mt-code"
-          ref={(element) => {
-            panes[paneProps.side] = element;
-            attachSync(paneProps.side, element);
-          }}
+          onScroll={(event) => syncFrom(paneProps.side, event.currentTarget)}
+          ref={(element) => (panes[paneProps.side] = element)}
         >
           <Index each={segments()}>
             {(segment) => (
               <Show
                 when={segment().region !== undefined}
                 fallback={
-                  <Show when={segment().lines.length > 0}>
-                    <pre class="mt-ctx">{segment().lines.join("\n")}</pre>
-                  </Show>
+                  <Index each={segment().lines}>{(line, i) => (
+                    <div class="mt-line-row mt-ctx"><span class="mt-number" aria-hidden="true">{segment().first + i}</span><pre class="mt-line">{line() || "\u00a0"}</pre></div>
+                  )}</Index>
                 }
               >
                 {(() => {
@@ -465,7 +420,7 @@ export function ConflictResolver(props: {
                         aria-checked={sideCheck()}
                         aria-label={`Use ${names.word} for conflict ${region() + 1}`}
                         data-region={region()}
-                        onClick={() => rebuild(toggleSide(state(), region(), paneProps.side, regionObject()))}
+                        onClick={() => rebuild(toggleSide(state(), region(), paneProps.side, regionObject()), paneProps.side)}
                       >
                         <span class="mt-box" aria-hidden="true">
                           <Show when={sideCheck() !== "false"}>
@@ -479,18 +434,12 @@ export function ConflictResolver(props: {
                         fallback={
                           <button
                             type="button"
-                            role="checkbox"
-                            class="mt-line-check mt-empty"
-                            aria-checked={hasPick(picks(), paneProps.side, -1)}
+                            class="mt-number mt-empty"
+                            aria-pressed={hasPick(picks(), paneProps.side, -1)}
                             aria-label={`Select empty ${names.word} side for conflict ${region() + 1}`}
                             data-line={-1}
-                            onClick={() => rebuild(toggleLinePick(state(), region(), { side: paneProps.side, lineIndex: -1 }))}
+                            onClick={() => rebuild(toggleLinePick(state(), region(), { side: paneProps.side, lineIndex: -1 }), paneProps.side)}
                           >
-                            <span class="mt-box" aria-hidden="true">
-                              <Show when={hasPick(picks(), paneProps.side, -1)}>
-                                <Icon name="check" />
-                              </Show>
-                            </span>
                             <span class="mt-line-text">(no lines)</span>
                           </button>
                         }
@@ -501,18 +450,13 @@ export function ConflictResolver(props: {
                               <div class="mt-line-row">
                                 <button
                                   type="button"
-                                  role="checkbox"
-                                  class="mt-line-check"
-                                  aria-checked={hasPick(picks(), paneProps.side, lineIndex())}
-                                  aria-label={`Select ${names.word} line ${lineIndex() + 1} for conflict ${region() + 1}`}
+                                  class="mt-number"
+                                  aria-pressed={hasPick(picks(), paneProps.side, lineIndex())}
+                                  aria-label={`${names.title} line ${segment().first + lineIndex()}, conflict ${region() + 1}`}
                                   data-line={lineIndex()}
-                                  onClick={() => rebuild(toggleLinePick(state(), region(), { side: paneProps.side, lineIndex: lineIndex() }))}
+                                  onClick={() => rebuild(toggleLinePick(state(), region(), { side: paneProps.side, lineIndex: lineIndex() }), paneProps.side)}
                                 >
-                                  <span class="mt-box" aria-hidden="true">
-                                    <Show when={hasPick(picks(), paneProps.side, lineIndex())}>
-                                      <Icon name="check" />
-                                    </Show>
-                                  </span>
+                                  {segment().first + lineIndex()}
                                 </button>
                                 <pre class="mt-line">{line}</pre>
                               </div>
@@ -695,11 +639,27 @@ export function ConflictResolver(props: {
                   ref={(element) => {
                     outBody = element;
                     element.addEventListener("scroll", syncGutter, true);
+                    onMount(() => {
+                      const area = outputArea();
+                      if (!area || !gutter) return;
+                      const updateSize = () => {
+                        if (!gutter) return;
+                        gutter.style.setProperty("--output-text-width", area.clientWidth + "px");
+                        gutter.style.height = area.clientHeight + "px";
+                        alignAfterLayout();
+                      };
+                      const observer = new ResizeObserver(updateSize);
+                      observer.observe(area);
+                      updateSize();
+                      onCleanup(() => observer.disconnect());
+                    });
                   }}
                 >
-                  <pre class="out-ln" aria-hidden="true" ref={gutter}>
-                    {lineNumbers()}
-                  </pre>
+                  <div class="out-ln" aria-hidden="true" ref={gutter} style={{ width: outputLines().length.toString().length + "ch" }}>
+                    <Index each={outputLines()}>{(line, i) => (
+                      <div class="out-line"><span>{i + 1}</span><span class="out-measure">{line() || "\u00a0"}</span></div>
+                    )}</Index>
+                  </div>
                   <TextArea label="Output" value={output().text} minRows={OUTPUT_ROWS} maxRows={OUTPUT_ROWS} onInput={edit} />
                 </div>
               </section>
