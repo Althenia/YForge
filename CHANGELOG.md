@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.4.0] - 2026-12-13
+
+### Added
+
+- Sign in to Jira Cloud with Atlassian OAuth 2.0 (3LO), discover accessible Jira sites automatically, and store OAuth refresh tokens in the operating system's credential store instead of the local SQLite database. A user-configured OAuth app path and collapsible Data Center / API token fallback stay available alongside one-click sign-in.
+- Open a repository's Jira Board directly inside the YForge workspace (from the Sidebar, Launchpad, or Command Palette) with Kanban and Scrum columns, sprint switching, filters, linked Git branch and pull request badges, keyboard and drag-and-drop status transitions, delta JQL sync, and a durable outbox with retry and discard controls.
+- Inspect any Jira issue interactively in the workspace inspector: view rendered ADF descriptions, transition issue status, change assignees, browse linked branches, commits, and pull requests, and add, edit, or delete live comments.
+- Choose SHA-1 or SHA-256 hash algorithms when initializing a repository or configuring repository settings, with remote object-format compatibility checks on fetch, pull, and push.
+
+### Changed
+
+- Redesigned Settings → Repository and Settings → Jira with carded sections, a 4-column Remotes grid, balanced Git Flow fields, semantic LFS status pills, per-repository Jira board bindings, and scope-preserving navigation between All repositories and This repository.
+
+---
+
 ## [0.3.27] - 2026-12-12
 
 ### Fixed
