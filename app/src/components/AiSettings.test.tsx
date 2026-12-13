@@ -295,7 +295,11 @@ describe("reconnecting an existing provider", () => {
     const { host, calls } = await mount([summary("p1", { kind: "openrouter", name: "OpenRouter", has_api_key: true })], ({ cmd }) =>
       cmd === "ai_reconnect_key" ? Promise.reject({ kind: "ai_auth_required", message: "Replacement rejected" }) : undefined,
     );
-    host.querySelector<HTMLButtonElement>('button[aria-label="Reconnect OpenRouter"]')!.click();
+    const opener = host.querySelector<HTMLButtonElement>('button[aria-label="Reconnect OpenRouter"]')!;
+    opener.focus();
+    opener.click();
+    await flush();
+    expect(document.activeElement).toBe(dialog());
     const input = dialog()?.querySelector<HTMLInputElement>('input[aria-label="Replacement API key"]');
     type(input, "temporary-fixture-key");
     buttonNamed(dialog()!, "Reconnect")!.click();
@@ -304,6 +308,9 @@ describe("reconnecting an existing provider", () => {
     expect(host.querySelector(".provider-row")?.textContent).toContain("Ready");
     expect(calls.filter((call) => ["ai_reconnect_key", "ai_models", "ai_provider_add", "ai_provider_update"].includes(call.cmd)))
       .toEqual([{ cmd: "ai_reconnect_key", args: { provider: "p1", id: expect.any(String), key: "temporary-fixture-key" } }]);
+    dialog()!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(dialog()).toBeNull();
+    expect(document.activeElement).toBe(opener);
   });
 
   it("opens the existing subscription reauthorization flow on the same provider record", async () => {

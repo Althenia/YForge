@@ -39,12 +39,12 @@ export function AiModelPicker(props: {
   return (
     <>
       <div class="feature-grid">
-        <label class="field">
+        <div class="field">
           <span class="field-label">Provider</span>
           <Select label={`${props.label} provider`} value={props.providerId} options={providerOptions()}
             placeholder="Choose…" disabled={props.disabled} onChange={props.onProvider} />
-        </label>
-        <label class="field">
+        </div>
+        <div class="field">
           <span class="field-label">Model</span>
           <span class="field-row">
             <Select label={`${props.label} model`} value={props.modelId} options={modelOptions()}
@@ -56,7 +56,7 @@ export function AiModelPicker(props: {
               <Icon name="sync" size={16} />
             </button>
           </span>
-        </label>
+        </div>
       </div>
       <Show when={models.error}>{(error) => <p class="field-note error">{featureFailure(error())}</p>}</Show>
       <Show when={models.isSuccess && (models.data ?? []).length === 0}>

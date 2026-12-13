@@ -1,7 +1,7 @@
 import { createForm } from "@tanstack/solid-form";
 import { useMutation, useQueryClient } from "@tanstack/solid-query";
 import { useQuery } from "../state/query";
-import { createMemo, createSignal, createUniqueId, For, onCleanup, Show } from "solid-js";
+import { createMemo, createSignal, createUniqueId, For, onCleanup, onMount, Show } from "solid-js";
 import type { ApiKeyChange } from "../ipc/bindings/ApiKeyChange";
 import type { AuthMode } from "../ipc/bindings/AuthMode";
 import type { ProviderKind } from "../ipc/bindings/ProviderKind";
@@ -345,6 +345,12 @@ export type ProviderDialogStart = { kind: "add" } | { kind: "edit" | "reconnect"
 
 export function ProviderDialog(props: { start: ProviderDialogStart; onClose: () => void; onRemove: (summary: ProviderSummary) => void }) {
   const queryClient = useQueryClient();
+  const opener = document.activeElement;
+  let dialog: HTMLDivElement | undefined;
+  onMount(() => dialog?.focus());
+  onCleanup(() => {
+    if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
+  });
   const titleId = createUniqueId();
   const [kind, setKind] = createSignal<ProviderKind | undefined>();
   const [providerId, setProviderId] = createSignal<string | undefined>(props.start.kind !== "add" ? props.start.id : undefined);
@@ -369,6 +375,8 @@ export function ProviderDialog(props: { start: ProviderDialogStart; onClose: () 
     <div class="scrim" onPointerDown={(event) => event.target === event.currentTarget && props.onClose()}>
       <div
         class="dialog provider-dialog"
+        ref={dialog}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
