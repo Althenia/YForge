@@ -27,6 +27,7 @@ import {
   dropStashCopy,
   forcePushCopy,
   ignoreFilesCopy,
+  pushBlockedCopy,
   pullStashKeptCopy,
   rebaseCopy,
   resetCopy,
@@ -233,6 +234,7 @@ describe("force push with lease copy", () => {
           { sha: "e2b1c09aaaa", summary: "Tweak greeting" },
         ],
       },
+      protection: "unknown",
     });
 
     expect(copy.title).toBe("Force Push with Lease");
@@ -240,9 +242,49 @@ describe("force push with lease copy", () => {
     expect(copy.namesHeading).toBe("These remote-only commits will be discarded from the remote branch");
     expect(copy.names).toEqual(["f86d53a Personalize greeting", "e2b1c09 Tweak greeting"]);
     expect(copy.lead).toContain("origin · refs/heads/feature/greeting");
-    expect(copy.consequences).toContain(`Local tip: ${lease.local_sha}`);
-    expect(copy.consequences).toContain(`Expected remote tip: ${lease.expected_sha}`);
+    expect(copy.details).toEqual([
+      { label: "Target", value: "origin · refs/heads/feature/greeting", mono: true },
+      {
+        label: "Branch protection",
+        value: "Remote branch protection cannot be verified locally. Server protection rules and hooks still apply.",
+        tone: "default",
+      },
+      { label: "Local tip", value: lease.local_sha, mono: true },
+      { label: "Expected remote tip", value: lease.expected_sha, mono: true },
+    ]);
+    expect(copy.consequences.join(" ")).toContain("Pinned to the expected remote tip above");
     expect(copy.warning).toBe(true);
+    expect(copy.neutral).toBeUndefined();
+  });
+
+  it("preserves full 64-character SHA-256 tips and default-branch protection warnings", () => {
+    const sha256Lease = {
+      remote: "origin",
+      branch: "main",
+      remote_ref: "refs/heads/main",
+      local_sha: "1".repeat(64),
+      expected_sha: "2".repeat(64),
+    };
+    const copy = forcePushCopy({
+      lease: sha256Lease,
+      upstream: "origin/main",
+      replaced: { count: 1, commits: [{ sha: sha256Lease.expected_sha, summary: "Remote SHA-256 tip" }] },
+      protection: "default_branch",
+    });
+
+    expect(copy.details?.find((detail) => detail.label === "Local tip")).toEqual({
+      label: "Local tip",
+      value: sha256Lease.local_sha,
+      mono: true,
+    });
+    expect(copy.details?.find((detail) => detail.label === "Expected remote tip")).toEqual({
+      label: "Expected remote tip",
+      value: sha256Lease.expected_sha,
+      mono: true,
+    });
+    expect(copy.details?.find((detail) => detail.label === "Branch protection")).toMatchObject({
+      tone: "attention",
+    });
   });
 
   it("counts every replaced commit when only a preview of them was fetched", () => {
@@ -257,6 +299,78 @@ describe("force push with lease copy", () => {
     const copy = forcePushCopy({ lease, upstream: "origin/x", replaced: { count: 1, commits: [{ sha: "f86d53a9999", summary: "Only" }] } });
 
     expect(copy.namesHeading).toBe("This remote-only commit will be discarded from the remote branch");
+  });
+});
+
+describe("push blocked recovery copy", () => {
+  it("offers Pull to update as safe default and conditional Review force-push… with policy and dirty-worktree details", () => {
+    const copy = pushBlockedCopy({
+      branch: "feature/topic",
+      upstream: "origin/feature/topic",
+      remote: "origin",
+      remoteRef: "refs/heads/feature/topic",
+      pullMode: "rebase",
+      ahead: 2,
+      behind: 1,
+      dirtyFiles: 3,
+      canReviewForcePush: true,
+    });
+
+    expect(copy.title).toBe("Remote has newer commits");
+    expect(copy.confirmLabel).toBe("Pull to update");
+    expect(copy.neutral).toBe(true);
+    expect(copy.defaultFocus).toBe("confirm");
+    expect(copy.secondaryAction).toEqual({ label: "Review force-push…" });
+    expect(copy.details).toContainEqual({ label: "Target", value: "origin · refs/heads/feature/topic", mono: true });
+    expect(copy.details).toContainEqual({ label: "Pull policy", value: "Rebase" });
+    expect(copy.details?.find((d) => d.label === "Uncommitted changes")?.tone).toBe("attention");
+    expect(copy.consequences.join(" ")).toContain("never pushes automatically afterward");
+  });
+
+  it("withholds Review force-push… when disallowed or unverified, preserving default-branch protection awareness", () => {
+    const disallowed = pushBlockedCopy({
+      branch: "main",
+      upstream: "origin/main",
+      remote: "origin",
+      remoteRef: "refs/heads/main",
+      pullMode: "fast_forward_only",
+      ahead: 1,
+      behind: 2,
+      dirtyFiles: 0,
+      canReviewForcePush: false,
+      forcePushWithheldReason: "The remote disallows non-fast-forward pushes on this branch.",
+      protection: { kind: "disallowed", tone: "danger", label: "Disallowed" },
+    });
+
+    expect(disallowed.secondaryAction).toBeUndefined();
+    expect(disallowed.details).toContainEqual({
+      label: "Force push",
+      value: "The remote disallows non-fast-forward pushes on this branch.",
+      tone: "danger",
+    });
+
+    const unverifiedDefault = pushBlockedCopy({
+      branch: "main",
+      upstream: "origin/main",
+      remote: "origin",
+      remoteRef: "refs/heads/main",
+      pullMode: "fast_forward_or_merge",
+      ahead: 1,
+      behind: 1,
+      dirtyFiles: 0,
+      canReviewForcePush: false,
+      forcePushWithheldReason:
+        "Remote force-push capability and branch protection could not be independently verified for this target, so Review force-push is withheld.",
+      protection: {
+        kind: "default_branch",
+        tone: "attention",
+        label: "Protected or default branch (main). Remote protection cannot be verified locally.",
+      },
+    });
+
+    expect(unverifiedDefault.secondaryAction).toBeUndefined();
+    expect(unverifiedDefault.details?.find((d) => d.label === "Branch protection")?.tone).toBe("attention");
+    expect(unverifiedDefault.details?.find((d) => d.label === "Force push")?.tone).toBe("attention");
   });
 });
 

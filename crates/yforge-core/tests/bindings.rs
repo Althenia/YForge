@@ -7,11 +7,12 @@ use yforge_core::EditableFile;
 use yforge_core::{
     ActivityEntry, AmendInfo, AppInfo, AppSettings, AppUiPrefs, AuthPromptEvent, AuthReply,
     CheckoutOutcome, CheckoutTarget, CloneOptions, CommitBrief, CommitDetails, ConflictFile,
-    ConflictSide, CrashRecord, CrashReport, ErrorPayload, FileDiff, ForceLease, ForcePushPlan,
-    GraphPage, Identity, IdentityField, IntegrationPreview, MergeMode, ObjectFormat,
-    ObjectFormatConfig, OperationKind, OperationOutcome, OperationProgress, PullMode, PullOutcome,
-    RecentRepo, RecentStatus, RemoteInfo, RepoChanged, RepoSettings, RepoSnapshot, ResetMode,
-    SearchResult, StashRestore, TabSession, UsageRecord,
+    ConflictSide, CrashRecord, CrashReport, ErrorPayload, FileDiff, ForceLease,
+    ForcePushCapability, ForcePushPlan, ForcePushProtection, GraphPage, Identity, IdentityField,
+    IntegrationPreview, MergeMode, ObjectFormat, ObjectFormatConfig, OperationKind,
+    OperationOutcome, OperationProgress, PullMode, PullOutcome, RecentRepo, RecentStatus,
+    RemoteInfo, RepoChanged, RepoSettings, RepoSnapshot, ResetMode, SearchResult, StashRestore,
+    TabSession, UsageRecord,
 };
 use yforge_core::{
     AiFeature, AiFeatureConfig, AiFeatureSummary, AiSignInEvent, AiSignInMethod, ApiKeyChange,
@@ -92,7 +93,9 @@ fn export_all(dir: &Path) {
     yforge_core::AuthorEditPlan::export_all(&config).expect("export AuthorEditPlan");
     yforge_core::AuthorEditResult::export_all(&config).expect("export AuthorEditResult");
     ForceLease::export_all(&config).expect("export ForceLease");
+    ForcePushCapability::export_all(&config).expect("export ForcePushCapability");
     ForcePushPlan::export_all(&config).expect("export ForcePushPlan");
+    ForcePushProtection::export_all(&config).expect("export ForcePushProtection");
     OperationOutcome::export_all(&config).expect("export OperationOutcome");
     OperationProgress::export_all(&config).expect("export OperationProgress");
     MergeMode::export_all(&config).expect("export MergeMode");

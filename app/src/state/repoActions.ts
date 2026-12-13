@@ -39,6 +39,7 @@ import {
   dropStashCopy,
   dropStashesCopy,
   forcePushCopy,
+  pushBlockedCopy,
   pullStashKeptCopy,
   rebaseCopy,
   resetCopy,
@@ -46,6 +47,13 @@ import {
   undoForcePushCopy,
   type ConfirmCopy,
 } from "./confirmCopy";
+import {
+  isAuthoritativeNonFastForward,
+  isStaleLeaseRejection,
+  resolveBranchProtection,
+  validateForcePushPlan,
+  validateForcePushReview,
+} from "./pushFlow";
 import { abortCopy } from "./operationModel";
 import {
   branchPickerMenu,
@@ -113,7 +121,7 @@ export type HistoryRow = { root?: boolean; squashReason?: string; refs?: readonl
 
 export type StripNotice = { id: string; text: string; icon?: IconName; detail?: string; dismiss?: boolean; actions: Array<{ label: string; run: () => void | Promise<void> }> };
 
-export type DialogState = { copy: ConfirmCopy; run: (option: boolean) => void | Promise<void> };
+export type DialogState = { copy: ConfirmCopy; run: (option: boolean) => void | Promise<void>; secondary?: () => void | Promise<void> };
 
 type SyncName = "Fetch" | "Pull" | "Push" | "Push to" | "Publish" | "Force push" | "Push tag" | "Force push tag" | "Delete tag" | "Delete remote tag" | "Delete remote branch" | "Maintain";
 
@@ -254,7 +262,8 @@ export function createRepoActions(session: RepoSession, deps: RepoActionDeps) {
     return head.kind === "branch" ? head.name : undefined;
   };
   const fail = (failure: unknown) => session.report(failure);
-  const confirm = (copy: ConfirmCopy, run: (option: boolean) => void | Promise<void>) => setDialog({ copy, run });
+  const confirm = (copy: ConfirmCopy, run: (option: boolean) => void | Promise<void>, secondary?: () => void | Promise<void>) =>
+    setDialog(secondary === undefined ? { copy, run } : { copy, run, secondary });
   const busy = () => sync().kind === "running";
   const addNotice = (notice: StripNotice) => setNotices((list) => [...list.filter((entry) => entry.id !== notice.id), notice]);
   let pendingPullStash: string | undefined;
@@ -430,27 +439,142 @@ export function createRepoActions(session: RepoSession, deps: RepoActionDeps) {
     }
   }
 
+  function openReviewedForcePush(plan: ForcePushPlan, requireVerifiedCapability = false): void {
+    if (deps.offline()) {
+      session.inform("You are offline. Nothing was replaced.");
+      return;
+    }
+    const check = validateForcePushPlan(plan, snapshot(), { requireVerifiedCapability });
+    if (!check.ok) {
+      session.inform(check.reason);
+      return;
+    }
+    confirm(forcePushCopy(check.plan), () => confirmForcePush(check.plan, requireVerifiedCapability));
+  }
+
   async function openForcePush(): Promise<void> {
+    if (deps.offline()) {
+      session.inform("You are offline.");
+      return;
+    }
+    if (snapshot().operation !== null) {
+      session.inform("Finish the operation in progress before reviewing a force push.");
+      return;
+    }
     try {
       const plan = await client.pushPlan(path);
-      confirm(forcePushCopy(plan), () => confirmForcePush(plan));
+      openReviewedForcePush(plan);
     } catch (failure) {
       fail(failure);
     }
   }
 
-  async function push(): Promise<void> {
-    await runSync("Push", (id) => client.push(path, id), (error) => {
-      if (error.kind !== "push_rejected" || snapshot().upstream == null ||
-        !/\[rejected\].*\((non-fast-forward|fetch first)\)/i.test(error.output ?? "")) return false;
-      session.inform("Remote has new commits. To replace them, use Push menu → Force Push with Lease.");
-      return true;
-    });
+  function splitUpstream(upstream: string): { remote: string; remoteRef: string } {
+    const slash = upstream.indexOf("/");
+    if (slash <= 0 || slash === upstream.length - 1) return { remote: upstream, remoteRef: `refs/heads/${upstream}` };
+    return { remote: upstream.slice(0, slash), remoteRef: `refs/heads/${upstream.slice(slash + 1)}` };
   }
 
-  async function confirmForcePush(plan: ForcePushPlan): Promise<void> {
-    await runSync("Force push", (id) => client.pushForce(path, id, plan.lease), (error) => {
-      if (error.kind !== "push_rejected" || !/\[rejected\].*\(stale info\)/i.test(error.output ?? "")) return false;
+  async function recoverFromBlockedPush(expectedBranch: string, expectedUpstream: string): Promise<void> {
+    if (deps.offline()) {
+      session.inform("Remote has new commits, and you are offline. Reconnect and pull to update before pushing.");
+      return;
+    }
+    const current = snapshot();
+    if (current.operation !== null) {
+      session.inform("Remote has new commits. Finish the operation in progress before pulling or reviewing a force push.");
+      return;
+    }
+    if (current.head.kind !== "branch" || current.head.name !== expectedBranch || current.upstream?.name !== expectedUpstream) {
+      session.inform("Branch or upstream changed while pushing. Recheck your branch before retrying.");
+      return;
+    }
+
+    const recheck = await runSync("Fetch", (id) => client.fetch(path, id, false, false), () => true);
+    const fresh = snapshot();
+    if (fresh.operation !== null) {
+      session.inform("Finish the operation in progress before pulling or reviewing a force push.");
+      return;
+    }
+    if (fresh.head.kind !== "branch" || fresh.head.name !== expectedBranch || fresh.upstream?.name !== expectedUpstream) {
+      session.inform("Branch or upstream changed while checking the remote. Recheck your branch before retrying.");
+      return;
+    }
+
+    const fallbackTarget = splitUpstream(fresh.upstream.name);
+    let reviewedPlan: ForcePushPlan | undefined;
+    let forcePushWithheldReason: string | undefined;
+    let protection: ReturnType<typeof resolveBranchProtection> | undefined;
+
+    if ("error" in recheck) {
+      if (recheck.error.kind === "cancelled" || recheck.error.kind === "auth_failed") return;
+      forcePushWithheldReason = "Remote status could not be refreshed, so force-push is withheld until you fetch or pull.";
+    } else {
+      try {
+        const plan = await client.pushPlan(path);
+        const check = validateForcePushReview(plan, fresh);
+        protection = resolveBranchProtection(plan);
+        if (check.ok) {
+          reviewedPlan = check.plan;
+        } else {
+          forcePushWithheldReason = check.reason;
+        }
+      } catch (failure) {
+        const message = asIpcError(failure).message.trim();
+        forcePushWithheldReason = message.length > 0 ? message : "Force-push is unavailable for this remote.";
+      }
+    }
+
+    const copy = pushBlockedCopy({
+      branch: fresh.head.name,
+      upstream: fresh.upstream.name,
+      remote: reviewedPlan?.lease.remote ?? fallbackTarget.remote,
+      remoteRef: reviewedPlan?.lease.remote_ref ?? fallbackTarget.remoteRef,
+      pullMode: deps.pullMode(),
+      ahead: fresh.upstream.ahead_behind?.ahead ?? 0,
+      behind: fresh.upstream.ahead_behind?.behind ?? 0,
+      dirtyFiles: changeTotal(fresh.counts),
+      canReviewForcePush: reviewedPlan !== undefined,
+      ...(forcePushWithheldReason === undefined ? {} : { forcePushWithheldReason }),
+      ...(protection === undefined ? {} : { protection }),
+    });
+
+    confirm(
+      copy,
+      () => pullDefault(),
+      reviewedPlan === undefined ? undefined : () => openReviewedForcePush(reviewedPlan, true),
+    );
+  }
+
+  async function push(): Promise<void> {
+    const before = snapshot();
+    const trackedBranch = before.head.kind === "branch" ? before.head.name : undefined;
+    const trackedUpstream = before.upstream?.name;
+    let blockedByRemote = false;
+    await runSync("Push", (id) => client.push(path, id), (error) => {
+      if (trackedBranch === undefined || trackedUpstream === undefined || !isAuthoritativeNonFastForward(error)) {
+        return false;
+      }
+      blockedByRemote = true;
+      return true;
+    });
+    if (blockedByRemote && trackedBranch !== undefined && trackedUpstream !== undefined) {
+      await recoverFromBlockedPush(trackedBranch, trackedUpstream);
+    }
+  }
+
+  async function confirmForcePush(plan: ForcePushPlan, requireVerifiedCapability = false): Promise<void> {
+    if (deps.offline()) {
+      session.inform("You are offline. Nothing was replaced.");
+      return;
+    }
+    const check = validateForcePushPlan(plan, snapshot(), { requireVerifiedCapability });
+    if (!check.ok) {
+      session.inform(`${check.reason} Nothing was replaced.`);
+      return;
+    }
+    await runSync("Force push", (id) => client.pushForce(path, id, check.plan.lease), (error) => {
+      if (!isStaleLeaseRejection(error)) return false;
       session.inform("Remote tip changed. Nothing was replaced. Fetch and review a new lease.");
       return true;
     });

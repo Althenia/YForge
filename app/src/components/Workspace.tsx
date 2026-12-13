@@ -714,6 +714,15 @@ export function Workspace(props: { view: Extract<WorkspaceView, { status: "ready
                 actions.closeDialog();
                 void run(option);
               }}
+              onSecondary={
+                dialog.secondary === undefined
+                  ? undefined
+                  : () => {
+                      const secondary = dialog.secondary;
+                      actions.closeDialog();
+                      void secondary?.();
+                    }
+              }
               onCancel={actions.closeDialog}
             />
           )}

@@ -2,10 +2,24 @@ import type { DiffHunk } from "../ipc/bindings/DiffHunk";
 import type { FileChange } from "../ipc/bindings/FileChange";
 import type { Operation } from "../ipc/bindings/Operation";
 import type { ForcePushPlan } from "../ipc/bindings/ForcePushPlan";
+import type { PullMode } from "../ipc/bindings/PullMode";
 import type { ResetMode } from "../ipc/bindings/ResetMode";
 import type { RevisionRange } from "../ipc/bindings/RevisionRange";
 import type { StashEntry } from "../ipc/bindings/StashEntry";
 import { hunkLineRange } from "./diffModel";
+import { pullPolicyLabel, resolveBranchProtection, type ResolvedProtection } from "./pushFlow";
+
+export type ConfirmDetail = {
+  label: string;
+  value: string;
+  mono?: boolean;
+  tone?: "default" | "attention" | "danger";
+};
+
+export type ConfirmSecondaryAction = {
+  label: string;
+  tone?: "default" | "danger";
+};
 
 export type ConfirmCopy = {
   title: string;
@@ -17,9 +31,12 @@ export type ConfirmCopy = {
   neutral?: boolean;
   warning?: boolean;
   lead?: string;
+  details?: ConfirmDetail[];
   namesHeading?: string;
   also?: { heading: string; names: string[]; total?: number };
   option?: ConfirmOption;
+  secondaryAction?: ConfirmSecondaryAction;
+  defaultFocus?: "cancel" | "confirm";
 };
 
 export type ConfirmOption = { label: string; checked: boolean; disabledReason?: string; detail: { on: string; off: string } };
@@ -235,19 +252,102 @@ export function dropStashesCopy(stashes: ReadonlyArray<Pick<StashEntry, "index" 
   };
 }
 
+export type PushBlockedInput = {
+  branch: string;
+  upstream: string;
+  remote: string;
+  remoteRef: string;
+  pullMode: PullMode;
+  ahead: number;
+  behind: number;
+  dirtyFiles: number;
+  canReviewForcePush: boolean;
+  forcePushWithheldReason?: string;
+  protection?: ResolvedProtection;
+};
+
+export function pushBlockedCopy(input: PushBlockedInput): ConfirmCopy {
+  const status =
+    input.ahead > 0 && input.behind > 0
+      ? `${plural(input.ahead, "local commit", "local commits")} ahead, ${plural(input.behind, "remote commit", "remote commits")} behind`
+      : input.behind > 0
+        ? `${plural(input.behind, "remote commit", "remote commits")} behind ${input.upstream}`
+        : `Remote ${input.upstream} has commits not in local ${input.branch}`;
+  const details: ConfirmDetail[] = [
+    { label: "Target", value: `${input.remote} · ${input.remoteRef}`, mono: true },
+    { label: "Branch status", value: status },
+    { label: "Pull policy", value: pullPolicyLabel(input.pullMode) },
+  ];
+  if (input.dirtyFiles > 0) {
+    details.push({
+      label: "Uncommitted changes",
+      value: `${plural(input.dirtyFiles, "local file has", "local files have")} uncommitted changes. Pull will stash them before updating and restore them afterward; if conflicts occur, they remain in a stash.`,
+      tone: "attention",
+    });
+  }
+  if (input.protection !== undefined && input.protection.kind === "default_branch") {
+    details.push({
+      label: "Branch protection",
+      value: input.protection.label,
+      tone: input.protection.tone,
+    });
+  }
+  if (input.forcePushWithheldReason !== undefined) {
+    details.push({
+      label: "Force push",
+      value: input.forcePushWithheldReason,
+      tone: input.protection?.kind === "disallowed" ? "danger" : "attention",
+    });
+  } else if (input.protection !== undefined && input.protection.kind === "disallowed") {
+    details.push({
+      label: "Branch protection",
+      value: input.protection.label,
+      tone: input.protection.tone,
+    });
+  }
+  const consequences = [
+    "Pull to update applies your configured pull policy, surfaces any conflicts for resolution, and never pushes automatically afterward.",
+  ];
+  if (input.canReviewForcePush) {
+    consequences.push(
+      "Only choose Review force-push… if you intend to replace remote history with your local branch in a separate Force Push with Lease confirmation.",
+    );
+  } else if (input.forcePushWithheldReason === undefined) {
+    consequences.push("Force-push is unavailable because remote status or capability could not be verified.");
+  }
+  return {
+    title: "Remote has newer commits",
+    warning: true,
+    neutral: true,
+    defaultFocus: "confirm",
+    lead: `Normal push stopped to prevent overwriting commits on ${input.upstream}. Pull to update local ${input.branch} first.`,
+    details,
+    names: [],
+    consequences,
+    confirmLabel: "Pull to update",
+    ...(input.canReviewForcePush ? { secondaryAction: { label: "Review force-push…" } } : {}),
+  };
+}
+
 export function forcePushCopy(plan: ForcePushPlan): ConfirmCopy {
   const { lease, replaced } = plan;
+  const protection = resolveBranchProtection(plan);
   return {
     title: "Force Push with Lease",
     warning: true,
     lead: `Replace ${lease.remote} · ${lease.remote_ref} with the reviewed tip of local ${lease.branch}?`,
+    details: [
+      { label: "Target", value: `${lease.remote} · ${lease.remote_ref}`, mono: true },
+      { label: "Branch protection", value: protection.label, tone: protection.tone },
+      { label: "Local tip", value: lease.local_sha, mono: true },
+      { label: "Expected remote tip", value: lease.expected_sha, mono: true },
+    ],
     namesHeading: `${replaced.count === 1 ? "This remote-only commit" : "These remote-only commits"} will be discarded from the remote branch`,
     names: replaced.commits.map(commitLine),
     total: replaced.count,
     consequences: [
-      `Local tip: ${lease.local_sha}`,
-      `Expected remote tip: ${lease.expected_sha}`,
-      "Git rejects the push if the remote tip has changed. Repository protections still apply.",
+      "This rewrites remote history and discards the listed remote-only commits from the remote branch.",
+      "Pinned to the expected remote tip above: Git rejects the push without retrying if the remote tip has changed. Repository protections still apply.",
     ],
     confirmLabel: "Force Push with Lease",
   };

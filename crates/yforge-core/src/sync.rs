@@ -1,6 +1,8 @@
 use std::fs;
 use std::io;
-use std::path::Path;
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use crate::activity::redact;
@@ -12,8 +14,8 @@ use crate::git::{self, CancelToken, Completed};
 use crate::hooks::{self, HookOperation};
 use crate::integrate;
 use crate::model::{
-    ForceLease, ForcePushPlan, Operation, PullMode, PullOutcome, PullReport, PullStash,
-    StashKeptReason, StashRestore,
+    ForceLease, ForcePushCapability, ForcePushPlan, ForcePushProtection, Operation, PullMode,
+    PullOutcome, PullReport, PullStash, StashKeptReason, StashRestore,
 };
 use crate::recovery::git_path;
 use crate::refs;
@@ -699,6 +701,7 @@ pub fn push_to(
 
 pub fn push_plan(path: &Path) -> Result<ForcePushPlan, CoreError> {
     let root = repo::open(path)?;
+    crate::operation::require_settled(&root)?;
     let branch = checked_out_branch(&root, "force push")?;
     let upstream = require_tracking(&root, &branch)?;
     if upstream.remote == "." || !upstream.merge_ref.starts_with("refs/heads/") {
@@ -706,7 +709,7 @@ pub fn push_plan(path: &Path) -> Result<ForcePushPlan, CoreError> {
             "{branch} does not track a remote branch"
         )));
     }
-    require_single_push_destination(&root, &upstream.remote)?;
+    let push_url = require_single_push_destination(&root, &upstream.remote)?;
     let local_sha = rev_parse(&root, &format!("refs/heads/{branch}"))?;
     let expected_sha = rev_parse(&root, &upstream.ref_name)?;
     let range = format!("{local_sha}..{expected_sha}");
@@ -717,6 +720,8 @@ pub fn push_plan(path: &Path) -> Result<ForcePushPlan, CoreError> {
             upstream.short
         )));
     }
+    let (capability, protection) =
+        inspect_force_push_target(&root, &upstream, &push_url, &expected_sha);
     Ok(ForcePushPlan {
         lease: ForceLease {
             remote: upstream.remote,
@@ -727,17 +732,326 @@ pub fn push_plan(path: &Path) -> Result<ForcePushPlan, CoreError> {
         },
         upstream: upstream.short,
         replaced,
+        capability: Some(capability),
+        protection: Some(protection),
     })
 }
 
-fn require_single_push_destination(root: &Path, remote: &str) -> Result<(), CoreError> {
+fn require_single_push_destination(root: &Path, remote: &str) -> Result<String, CoreError> {
     let destinations = git::run(root, &["remote", "get-url", "--push", "--all", remote])?;
-    if destinations.lines().count() != 1 {
+    let mut lines = destinations.lines();
+    let Some(first) = lines.next() else {
+        return Err(CoreError::invalid_request(format!(
+            "{remote} must have exactly one push destination to use Force Push with Lease"
+        )));
+    };
+    if lines.next().is_some() {
         return Err(CoreError::invalid_request(format!(
             "{remote} must have exactly one push destination to use Force Push with Lease"
         )));
     }
-    Ok(())
+    Ok(first.trim().to_owned())
+}
+
+struct LocalRemoteRepo {
+    dir: PathBuf,
+    git_dir: PathBuf,
+    is_bare: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ConfigBool {
+    True,
+    False,
+    Unset,
+    Error,
+}
+
+enum ConfigString {
+    Value(String),
+    Unset,
+    Error,
+}
+
+fn git_config_bool(dir: &Path, key: &str) -> ConfigBool {
+    let Ok(completed) = git::run_unchecked(dir, &["config", "--bool", "--get", key], None) else {
+        return ConfigBool::Error;
+    };
+    match completed.status {
+        Some(0) => match completed.stdout.trim() {
+            "true" => ConfigBool::True,
+            "false" => ConfigBool::False,
+            _ => ConfigBool::Error,
+        },
+        Some(1) => ConfigBool::Unset,
+        _ => ConfigBool::Error,
+    }
+}
+
+fn git_config_string(dir: &Path, key: &str) -> ConfigString {
+    let Ok(completed) = git::run_unchecked(dir, &["config", "--get", key], None) else {
+        return ConfigString::Error;
+    };
+    match completed.status {
+        Some(0) => ConfigString::Value(completed.stdout.trim().to_owned()),
+        Some(1) => ConfigString::Unset,
+        _ => ConfigString::Error,
+    }
+}
+
+fn is_scp_style_remote(url: &str) -> bool {
+    let Some(colon) = url.find(':') else {
+        return false;
+    };
+    if colon == 1
+        && url.as_bytes()[0].is_ascii_alphabetic()
+        && matches!(url.as_bytes().get(2), Some(b'/' | b'\\'))
+    {
+        return false;
+    }
+    match url.find('/') {
+        Some(slash) => colon < slash,
+        None => true,
+    }
+}
+
+fn resolve_local_remote_repo(root: &Path, push_url: &str) -> Option<LocalRemoteRepo> {
+    let trimmed = push_url.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let local_path: PathBuf = if let Some(rest) = trimmed.strip_prefix("file://") {
+        if rest.starts_with('/') {
+            PathBuf::from(rest)
+        } else {
+            let after_host = rest.strip_prefix("localhost/")?;
+            PathBuf::from(format!("/{after_host}"))
+        }
+    } else if trimmed.contains("://") || is_scp_style_remote(trimmed) {
+        return None;
+    } else {
+        PathBuf::from(trimmed)
+    };
+    let candidate = root.join(local_path);
+    if !candidate.is_dir() {
+        return None;
+    }
+    let git_dir_out = git::run_unchecked(&candidate, &["rev-parse", "--absolute-git-dir"], None)
+        .ok()
+        .filter(Completed::succeeded)?;
+    let git_dir = PathBuf::from(git_dir_out.stdout.trim());
+    let is_bare = git::run_unchecked(&candidate, &["rev-parse", "--is-bare-repository"], None)
+        .ok()
+        .filter(Completed::succeeded)?
+        .stdout
+        .trim()
+        == "true";
+    let canon_candidate = fs::canonicalize(&candidate).ok()?;
+    if is_bare {
+        let canon_git_dir = fs::canonicalize(&git_dir).ok()?;
+        if canon_git_dir != canon_candidate {
+            return None;
+        }
+    } else {
+        let top = git::run_unchecked(&candidate, &["rev-parse", "--show-toplevel"], None)
+            .ok()
+            .filter(Completed::succeeded)?;
+        let canon_top = fs::canonicalize(top.stdout.trim()).ok()?;
+        if canon_top != canon_candidate {
+            return None;
+        }
+    }
+    Some(LocalRemoteRepo {
+        dir: canon_candidate,
+        git_dir,
+        is_bare,
+    })
+}
+
+fn repo_object_format(dir: &Path) -> Option<String> {
+    let completed = git::run_unchecked(dir, &["rev-parse", "--show-object-format"], None)
+        .ok()
+        .filter(Completed::succeeded)?;
+    let format = completed.stdout.trim();
+    (!format.is_empty()).then(|| format.to_owned())
+}
+
+fn is_executable_hook(path: &Path) -> bool {
+    let Ok(meta) = fs::metadata(path) else {
+        return false;
+    };
+    if !meta.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        meta.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
+}
+
+fn local_remote_has_receive_hooks(remote: &LocalRemoteRepo) -> Result<bool, ()> {
+    let configured_hooks =
+        git::run_unchecked(&remote.dir, &["config", "--get-regexp", "^hook\\."], None)
+            .map_err(|_| ())?;
+    match configured_hooks.status {
+        Some(0) => return Ok(true),
+        Some(1) => {}
+        _ => return Err(()),
+    }
+
+    let hooks_dir_cfg = git::run_unchecked(
+        &remote.dir,
+        &["config", "--path", "--get", "core.hooksPath"],
+        None,
+    )
+    .map_err(|_| ())?;
+    let hooks_dir = match hooks_dir_cfg.status {
+        Some(0) => {
+            let configured = PathBuf::from(hooks_dir_cfg.stdout.trim());
+            if configured.is_absolute() {
+                configured
+            } else {
+                remote.dir.join(configured)
+            }
+        }
+        Some(1) => remote.git_dir.join("hooks"),
+        _ => return Err(()),
+    };
+
+    const RECEIVE_HOOKS: [&str; 4] = [
+        "pre-receive",
+        "update",
+        "proc-receive",
+        "reference-transaction",
+    ];
+    Ok(RECEIVE_HOOKS
+        .iter()
+        .any(|name| is_executable_hook(&hooks_dir.join(name))))
+}
+
+fn is_shared_default_branch_name(remote_ref: &str) -> bool {
+    let short = remote_ref.strip_prefix("refs/heads/").unwrap_or(remote_ref);
+    matches!(
+        short,
+        "main" | "master" | "trunk" | "develop" | "production"
+    ) || short.starts_with("release/")
+}
+
+fn inspect_force_push_target(
+    root: &Path,
+    upstream: &Tracking,
+    push_url: &str,
+    expected_sha: &str,
+) -> (ForcePushCapability, ForcePushProtection) {
+    let head_ref = format!("refs/remotes/{}/HEAD", upstream.remote);
+    let matches_remote_head =
+        git::run_unchecked(root, &["symbolic-ref", "--quiet", &head_ref], None)
+            .ok()
+            .filter(Completed::succeeded)
+            .is_some_and(|completed| completed.stdout.trim() == upstream.ref_name);
+    let is_default_branch =
+        matches_remote_head || is_shared_default_branch_name(&upstream.merge_ref);
+    let unknown_protection = if is_default_branch {
+        ForcePushProtection::DefaultBranch
+    } else {
+        ForcePushProtection::Unknown
+    };
+
+    let mirror_key = format!("remote.{}.mirror", upstream.remote);
+    if git_config_bool(root, &mirror_key) == ConfigBool::True {
+        return (
+            ForcePushCapability::Disallowed,
+            ForcePushProtection::Disallowed,
+        );
+    }
+
+    let Some(local_remote) = resolve_local_remote_repo(root, push_url) else {
+        return (ForcePushCapability::Unknown, unknown_protection);
+    };
+
+    let (Some(local_fmt), Some(remote_fmt)) = (
+        repo_object_format(root),
+        repo_object_format(&local_remote.dir),
+    ) else {
+        return (ForcePushCapability::Unknown, unknown_protection);
+    };
+    if local_fmt != remote_fmt {
+        return (
+            ForcePushCapability::Disallowed,
+            ForcePushProtection::Disallowed,
+        );
+    }
+
+    match git_config_bool(&local_remote.dir, "receive.denyNonFastForwards") {
+        ConfigBool::True => {
+            return (
+                ForcePushCapability::Disallowed,
+                ForcePushProtection::Disallowed,
+            );
+        }
+        ConfigBool::False | ConfigBool::Unset => {}
+        ConfigBool::Error => return (ForcePushCapability::Unknown, unknown_protection),
+    }
+
+    if !local_remote.is_bare {
+        let checked_out_same = git::run_unchecked(
+            &local_remote.dir,
+            &["symbolic-ref", "--quiet", "HEAD"],
+            None,
+        )
+        .ok()
+        .filter(Completed::succeeded)
+        .is_some_and(|completed| completed.stdout.trim() == upstream.merge_ref);
+        if checked_out_same {
+            match git_config_string(&local_remote.dir, "receive.denyCurrentBranch") {
+                ConfigString::Unset => {
+                    return (
+                        ForcePushCapability::Disallowed,
+                        ForcePushProtection::Disallowed,
+                    );
+                }
+                ConfigString::Value(val) => match val.to_ascii_lowercase().as_str() {
+                    "ignore" | "false" | "warn" => {}
+                    "refuse" | "true" => {
+                        return (
+                            ForcePushCapability::Disallowed,
+                            ForcePushProtection::Disallowed,
+                        );
+                    }
+                    _ => return (ForcePushCapability::Unknown, unknown_protection),
+                },
+                ConfigString::Error => return (ForcePushCapability::Unknown, unknown_protection),
+            }
+        }
+    }
+
+    match local_remote_has_receive_hooks(&local_remote) {
+        Ok(false) => {}
+        Ok(true) | Err(()) => return (ForcePushCapability::Unknown, unknown_protection),
+    }
+
+    let remote_tip = git::run_unchecked(
+        &local_remote.dir,
+        &["rev-parse", "--verify", "--quiet", &upstream.merge_ref],
+        None,
+    )
+    .ok()
+    .filter(Completed::succeeded)
+    .map(|completed| completed.stdout.trim().to_owned());
+    if remote_tip.as_deref() != Some(expected_sha) {
+        return (ForcePushCapability::Unknown, unknown_protection);
+    }
+
+    let protection = if is_default_branch {
+        ForcePushProtection::DefaultBranch
+    } else {
+        ForcePushProtection::Unprotected
+    };
+    (ForcePushCapability::Verified, protection)
 }
 
 fn rev_parse(root: &Path, reference: &str) -> Result<String, CoreError> {
@@ -753,6 +1067,7 @@ pub fn push_force(
     on_progress: &mut dyn FnMut(Progress),
 ) -> Result<(), CoreError> {
     let root = repo::open(path)?;
+    crate::operation::require_settled(&root)?;
     validate_sha(&lease.expected_sha)?;
     validate_sha(&lease.local_sha)?;
     let branch = checked_out_branch(&root, "force push")?;

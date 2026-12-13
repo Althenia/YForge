@@ -897,4 +897,471 @@ describe("Force Push with Lease", () => {
     expect(calls.filter(({ cmd }) => cmd === "push_force")).toMatchObject([{ args: { lease } }]);
     expect(calls.some(({ cmd }) => cmd === "push")).toBe(false);
   });
+
+  it("opens Pull-to-update recovery on normal Push non-fast-forward rejection and routes Review force-push… to Force Push with Lease only when capability is verified", async () => {
+    const localSha = "1".repeat(64);
+    const expectedSha = "2".repeat(64);
+    const lease = {
+      remote: "origin",
+      branch: "feature/topic",
+      remote_ref: "refs/heads/feature/topic",
+      expected_sha: expectedSha,
+      local_sha: localSha,
+    };
+    const tracked: RepoSnapshot = {
+      ...snapshot,
+      head: { kind: "branch", name: "feature/topic", sha: localSha },
+      remotes: ["origin"],
+      upstream: { name: "origin/feature/topic", ahead_behind: { ahead: 1, behind: 1 } },
+    };
+    const { host, calls } = await mountWorkspace(({ cmd }) => {
+      if (cmd === "push") throw { kind: "push_rejected", message: "The remote rejected the push", output: "! [rejected] feature/topic -> feature/topic (non-fast-forward)" };
+      if (cmd === "fetch") return null;
+      if (cmd === "push_plan") {
+        return {
+          lease,
+          upstream: "origin/feature/topic",
+          replaced: { count: 1, commits: [{ sha: expectedSha, summary: "Remote SHA-256 commit" }] },
+          capability: "verified",
+          protection: "unprotected",
+        };
+      }
+      return undefined;
+    }, tracked);
+
+    host.querySelector<HTMLButtonElement>('button[aria-label="Push, 1 ahead"]')!.click();
+    await vi.waitFor(() => {
+      const dialog = document.querySelector<HTMLElement>('[role="alertdialog"]');
+      expect(dialog?.textContent).toContain("Remote has newer commits");
+    });
+
+    const recovery = document.querySelector<HTMLElement>('[role="alertdialog"]')!;
+    expect(document.activeElement).toBe(buttonNamed(recovery, "Pull to update"));
+    expect(calls.some(({ cmd }) => cmd === "push_force")).toBe(false);
+
+    buttonNamed(recovery, "Review force-push…")!.click();
+    await flush();
+
+    const forceDialog = document.querySelector<HTMLElement>('[role="alertdialog"]')!;
+    expect(forceDialog.textContent).toContain("Force Push with Lease");
+    expect(forceDialog.textContent).toContain(localSha);
+    expect(forceDialog.textContent).toContain(expectedSha);
+    expect(document.activeElement).toBe(buttonNamed(forceDialog, "Cancel"));
+    expect(calls.some(({ cmd }) => cmd === "push_force")).toBe(false);
+  });
+
+  it("withholds Review force-push… in the rendered Workspace dialog when capability is unknown on SHA-256 or default-branch targets", async () => {
+    const localSha = "1".repeat(64);
+    const expectedSha = "2".repeat(64);
+    const tracked: RepoSnapshot = {
+      ...snapshot,
+      head: { kind: "branch", name: "main", sha: localSha },
+      remotes: ["origin"],
+      upstream: { name: "origin/main", ahead_behind: { ahead: 1, behind: 1 } },
+    };
+    const { host, calls } = await mountWorkspace(({ cmd }) => {
+      if (cmd === "push") throw { kind: "push_rejected", message: "The remote rejected the push", output: "! [rejected] main -> main (non-fast-forward)" };
+      if (cmd === "fetch") return null;
+      if (cmd === "push_plan") {
+        return {
+          lease: { remote: "origin", branch: "main", remote_ref: "refs/heads/main", expected_sha: expectedSha, local_sha: localSha },
+          upstream: "origin/main",
+          replaced: { count: 1, commits: [{ sha: expectedSha, summary: "Remote SHA-256 main commit" }] },
+          capability: "unknown",
+          protection: "default_branch",
+        };
+      }
+      return undefined;
+    }, tracked);
+
+    host.querySelector<HTMLButtonElement>('button[aria-label="Push, 1 ahead"]')!.click();
+    await vi.waitFor(() => {
+      const dialog = document.querySelector<HTMLElement>('[role="alertdialog"]');
+      expect(dialog?.textContent).toContain("Remote has newer commits");
+    });
+
+    const recovery = document.querySelector<HTMLElement>('[role="alertdialog"]')!;
+    expect(buttonNamed(recovery, "Pull to update")).toBeDefined();
+    expect(buttonNamed(recovery, "Cancel")).toBeDefined();
+    expect(buttonNamed(recovery, "Review force-push…")).toBeUndefined();
+    expect(document.activeElement).toBe(buttonNamed(recovery, "Pull to update"));
+    expect(calls.some(({ cmd }) => cmd === "push_force")).toBe(false);
+  });
+});
+
+describe("push-flow prompt cancellation", () => {
+  const PULL_CMDS = new Set(["pull"]);
+  const AUTOSTASH_CMDS = new Set([
+    "pull_with_autostash",
+    "stash_push",
+    "stash_push_paths",
+    "stash_apply",
+    "stash_pop",
+    "stash_drop",
+    "drop_stashes",
+    "stash_rename",
+    "switch_stash_restore",
+    "switch_stash_dismiss",
+  ]);
+  const PUSH_CMDS = new Set([
+    "push",
+    "push_to",
+    "publish",
+    "push_tag",
+    "force_push_tag",
+    "delete_remote_branch",
+    "delete_remote_tag",
+    "delete_tag_everywhere",
+  ]);
+  const FORCE_CMDS = new Set(["push_force"]);
+  const RETRY_CMDS = new Set([
+    "fetch",
+    "push_plan",
+    "operation_cancel",
+    "operation_continue",
+    "operation_skip",
+    "operation_abort",
+  ]);
+  const READ_ONLY_BOOT_CMDS = new Set([
+    "settings_load",
+    "repo_aliases_list",
+    "session_load",
+    "launch_path",
+    "repo_open",
+    "repo_graph",
+    "recents_list",
+    "activity_list",
+    "remotes_list",
+    "switch_stashes",
+    "platform_repo_match",
+    "repo_ui_prefs_load",
+    "app_ui_prefs_load",
+    "external_tools_load",
+    "profiles_list",
+    "git_hosts_list",
+    "jira_connections_list",
+    "platform_connections_list",
+    "hooks_list",
+    "submodule_list",
+    "worktree_list",
+    "git_flow_config",
+    "snapshots_list",
+    "incoming_commits",
+    "repo_settings_load",
+    "ai_providers_list",
+    "ai_feature_config_list",
+    "ai_default_model",
+    "ssh_keys_list",
+    "menu_update",
+    "merge_prediction",
+    "external_tools_status",
+    "optional_hooks",
+    "repo_watch",
+    "repo_unwatch",
+    "lfs_status",
+  ]);
+
+  function countForbidden(slice: readonly Call[]) {
+    let pull = 0;
+    let autostash = 0;
+    let push = 0;
+    let force = 0;
+    let retry = 0;
+    let write = 0;
+    for (const { cmd } of slice) {
+      if (PULL_CMDS.has(cmd)) pull += 1;
+      else if (AUTOSTASH_CMDS.has(cmd)) autostash += 1;
+      else if (FORCE_CMDS.has(cmd)) force += 1;
+      else if (PUSH_CMDS.has(cmd)) push += 1;
+      else if (RETRY_CMDS.has(cmd)) retry += 1;
+      else if (!READ_ONLY_BOOT_CMDS.has(cmd)) write += 1;
+    }
+    return { pull, autostash, push, force, retry, write, total: pull + autostash + push + force + retry + write };
+  }
+
+  type CancellationCase = {
+    label: string;
+    format: "SHA-1" | "SHA-256";
+    prompt: "Remote has newer commits" | "Force Push with Lease";
+    dismiss: "Cancel" | "Escape";
+    branch: string;
+    localSha: string;
+    expectedSha: string;
+    dirty: boolean;
+    capability: "verified" | "unknown";
+    protection: "default_branch" | "unprotected";
+  };
+
+  const cases: CancellationCase[] = [
+    {
+      label: "SHA-1 · Remote has newer commits · Cancel click",
+      format: "SHA-1",
+      prompt: "Remote has newer commits",
+      dismiss: "Cancel",
+      branch: "main",
+      localSha: "a".repeat(40),
+      expectedSha: "b".repeat(40),
+      dirty: false,
+      capability: "verified",
+      protection: "default_branch",
+    },
+    {
+      label: "SHA-1 · Remote has newer commits · Escape key",
+      format: "SHA-1",
+      prompt: "Remote has newer commits",
+      dismiss: "Escape",
+      branch: "main",
+      localSha: "a".repeat(40),
+      expectedSha: "b".repeat(40),
+      dirty: false,
+      capability: "verified",
+      protection: "default_branch",
+    },
+    {
+      label: "SHA-1 · Force Push with Lease · Cancel click",
+      format: "SHA-1",
+      prompt: "Force Push with Lease",
+      dismiss: "Cancel",
+      branch: "main",
+      localSha: "a".repeat(40),
+      expectedSha: "b".repeat(40),
+      dirty: false,
+      capability: "verified",
+      protection: "default_branch",
+    },
+    {
+      label: "SHA-1 · Force Push with Lease · Escape key",
+      format: "SHA-1",
+      prompt: "Force Push with Lease",
+      dismiss: "Escape",
+      branch: "main",
+      localSha: "a".repeat(40),
+      expectedSha: "b".repeat(40),
+      dirty: false,
+      capability: "verified",
+      protection: "default_branch",
+    },
+    {
+      label: "SHA-256 · Remote has newer commits (dirty, verified) · Cancel click",
+      format: "SHA-256",
+      prompt: "Remote has newer commits",
+      dismiss: "Cancel",
+      branch: "feature/sha256-cancel",
+      localSha: "1".repeat(64),
+      expectedSha: "2".repeat(64),
+      dirty: true,
+      capability: "verified",
+      protection: "unprotected",
+    },
+    {
+      label: "SHA-256 · Remote has newer commits (dirty, verified) · Escape key",
+      format: "SHA-256",
+      prompt: "Remote has newer commits",
+      dismiss: "Escape",
+      branch: "feature/sha256-cancel",
+      localSha: "1".repeat(64),
+      expectedSha: "2".repeat(64),
+      dirty: true,
+      capability: "verified",
+      protection: "unprotected",
+    },
+    {
+      label: "SHA-256 · Remote has newer commits (dirty, unknown capability) · Cancel click",
+      format: "SHA-256",
+      prompt: "Remote has newer commits",
+      dismiss: "Cancel",
+      branch: "main",
+      localSha: "3".repeat(64),
+      expectedSha: "4".repeat(64),
+      dirty: true,
+      capability: "unknown",
+      protection: "default_branch",
+    },
+    {
+      label: "SHA-256 · Remote has newer commits (dirty, unknown capability) · Escape key",
+      format: "SHA-256",
+      prompt: "Remote has newer commits",
+      dismiss: "Escape",
+      branch: "main",
+      localSha: "3".repeat(64),
+      expectedSha: "4".repeat(64),
+      dirty: true,
+      capability: "unknown",
+      protection: "default_branch",
+    },
+    {
+      label: "SHA-256 · Force Push with Lease · Cancel click",
+      format: "SHA-256",
+      prompt: "Force Push with Lease",
+      dismiss: "Cancel",
+      branch: "feature/sha256-cancel",
+      localSha: "1".repeat(64),
+      expectedSha: "2".repeat(64),
+      dirty: true,
+      capability: "verified",
+      protection: "unprotected",
+    },
+    {
+      label: "SHA-256 · Force Push with Lease · Escape key",
+      format: "SHA-256",
+      prompt: "Force Push with Lease",
+      dismiss: "Escape",
+      branch: "feature/sha256-cancel",
+      localSha: "1".repeat(64),
+      expectedSha: "2".repeat(64),
+      dirty: true,
+      capability: "verified",
+      protection: "unprotected",
+    },
+  ];
+
+  it.each(cases)("$label dismisses with zero subsequent pull, autostash, push, force, retry, or write calls", async (tc) => {
+    const upstream = `origin/${tc.branch}`;
+    const remoteRef = `refs/heads/${tc.branch}`;
+    const shape: RepoSnapshot = {
+      ...snapshot,
+      head: { kind: "branch", name: tc.branch, sha: tc.localSha },
+      remotes: ["origin"],
+      upstream: { name: upstream, ahead_behind: { ahead: 1, behind: 1 } },
+      counts: tc.dirty ? { ...counts, modified: 1 } : counts,
+    };
+    const plan = {
+      lease: {
+        remote: "origin",
+        branch: tc.branch,
+        remote_ref: remoteRef,
+        expected_sha: tc.expectedSha,
+        local_sha: tc.localSha,
+      },
+      upstream,
+      replaced: { count: 1, commits: [{ sha: tc.expectedSha, summary: `Remote ${tc.format} commit` }] },
+      capability: tc.capability,
+      protection: tc.protection,
+    };
+
+    const calls: Call[] = [];
+    const unexpectedCalls: Call[] = [];
+    let promptOpen = false;
+    let setupPushCalls = 0;
+    let setupFetchCalls = 0;
+    let setupPlanCalls = 0;
+
+    mockIPC(
+      (cmd, args) => {
+        const call = { cmd, args: (args ?? {}) as Record<string, unknown> };
+        calls.push(call);
+
+        if (promptOpen) {
+          unexpectedCalls.push(call);
+          throw new Error(`Forbidden or unexpected IPC call after prompt opened: ${cmd}`);
+        }
+
+        if (cmd === "push") {
+          setupPushCalls += 1;
+          if (setupPushCalls > 1) {
+            unexpectedCalls.push(call);
+            throw new Error(`Unexpected repeated push call #${setupPushCalls}`);
+          }
+          throw {
+            kind: "push_rejected",
+            message: "The remote rejected the push",
+            output: `! [rejected] ${tc.branch} -> ${tc.branch} (non-fast-forward)`,
+          };
+        }
+        if (cmd === "fetch") {
+          setupFetchCalls += 1;
+          if (setupFetchCalls > 1) {
+            unexpectedCalls.push(call);
+            throw new Error(`Unexpected repeated fetch call #${setupFetchCalls}`);
+          }
+          return null;
+        }
+        if (cmd === "push_plan") {
+          setupPlanCalls += 1;
+          if (setupPlanCalls > 1) {
+            unexpectedCalls.push(call);
+            throw new Error(`Unexpected repeated push_plan call #${setupPlanCalls}`);
+          }
+          return plan;
+        }
+        if (cmd === "settings_load") return defaultSettings;
+        if (cmd === "repo_aliases_list") return [];
+        if (cmd === "session_load") return { tabs: ["/r"], active: 0, groups: [] };
+        if (cmd === "launch_path") return "/nowhere";
+        if (cmd === "repo_open") return shape;
+        if (cmd === "repo_graph") return { rows: [], carried: [], total: 0 };
+        if (cmd === "recents_list" || cmd === "activity_list" || cmd === "remotes_list" || cmd === "switch_stashes") return [];
+        if (cmd === "platform_repo_match") return null;
+        if (READ_ONLY_BOOT_CMDS.has(cmd)) return null;
+
+        unexpectedCalls.push(call);
+        throw new Error(`Unexpected IPC command in strict fake IPC: ${cmd}`);
+      },
+      { shouldMockEvents: true },
+    );
+
+    const mounted = mountWithApp(() => (
+      <>
+        <Workspace view={{ status: "ready", path: "/r", snapshot: shape, info }} geometry={geometry} />
+        <Toasts onUndo={() => undefined} />
+      </>
+    ));
+    dispose = mounted.dispose;
+    await mounted.app.boot();
+    await flush(60);
+
+    mounted.host.querySelector<HTMLButtonElement>('button[aria-label="Push, 1 ahead"]')!.click();
+    await vi.waitFor(() => {
+      const dialog = document.querySelector<HTMLElement>('[role="alertdialog"]');
+      expect(dialog?.textContent).toContain("Remote has newer commits");
+    });
+    await flush(20);
+
+    let activeDialog = document.querySelector<HTMLElement>('[role="alertdialog"]')!;
+    if (tc.prompt === "Force Push with Lease") {
+      buttonNamed(activeDialog, "Review force-push…")!.click();
+      await vi.waitFor(() => {
+        const dialog = document.querySelector<HTMLElement>('[role="alertdialog"]');
+        expect(dialog?.textContent).toContain("Force Push with Lease");
+      });
+      await flush(20);
+      activeDialog = document.querySelector<HTMLElement>('[role="alertdialog"]')!;
+      expect(activeDialog.textContent).toContain(tc.localSha);
+      expect(activeDialog.textContent).toContain(tc.expectedSha);
+      expect(document.activeElement).toBe(buttonNamed(activeDialog, "Cancel"));
+    } else {
+      expect(document.activeElement).toBe(buttonNamed(activeDialog, "Pull to update"));
+    }
+
+    const callsAtOpen = calls.length;
+    promptOpen = true;
+
+    if (tc.dismiss === "Cancel") {
+      buttonNamed(activeDialog, "Cancel")!.click();
+    } else {
+      expect(activeDialog.contains(document.activeElement)).toBe(true);
+      const escape = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+      document.activeElement!.dispatchEvent(escape);
+      expect(escape.defaultPrevented).toBe(true);
+    }
+
+    await flush(60);
+
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+    const callsAfterOpen = calls.slice(callsAtOpen);
+    expect(unexpectedCalls).toEqual([]);
+    expect(countForbidden(callsAfterOpen)).toEqual({
+      pull: 0,
+      autostash: 0,
+      push: 0,
+      force: 0,
+      retry: 0,
+      write: 0,
+      total: 0,
+    });
+    expect(callsAfterOpen).toEqual([]);
+    expect(setupPushCalls).toBe(1);
+    expect(setupFetchCalls).toBe(1);
+    expect(setupPlanCalls).toBe(1);
+  });
 });

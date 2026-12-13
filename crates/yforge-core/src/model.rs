@@ -545,11 +545,34 @@ pub struct PushTarget {
     pub skip_hooks: Vec<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum ForcePushCapability {
+    Verified,
+    Disallowed,
+    Unknown,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum ForcePushProtection {
+    Unprotected,
+    DefaultBranch,
+    Disallowed,
+    Unknown,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 pub struct ForcePushPlan {
     pub lease: ForceLease,
     pub upstream: String,
     pub replaced: RevisionRange,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub capability: Option<ForcePushCapability>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub protection: Option<ForcePushProtection>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]

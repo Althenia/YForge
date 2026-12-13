@@ -1999,50 +1999,180 @@ svg.lanes {
   inset: 0;
   z-index: 70;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   place-items: center;
+  padding: var(--spacing-4);
   background: color-mix(in srgb, var(--colors-backdrop) 60%, transparent);
 }
 
 .dialog {
-  width: 480px;
-  max-width: calc(100vw - 2 * var(--spacing-6));
+  width: min(480px, 100%);
+  max-width: min(100%, calc(100vw - 2 * var(--spacing-4)));
+  max-height: calc(100vh - 2 * var(--spacing-4));
   padding: var(--spacing-5);
   border-radius: var(--rounded-xl);
   background: var(--colors-surface-raised);
   border: 1px solid var(--colors-rule-panel);
   box-shadow: var(--elevation-modal);
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--spacing-3);
+  overflow-x: hidden;
+  overflow-y: auto;
   animation: overlay-enter var(--motion-quick) var(--ease-standard);
+}
+
+.dialog > * {
+  min-width: 0;
+}
+
+.confirm-dialog {
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  overflow: hidden;
+}
+
+.confirm-dialog > .dialog-body {
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 
 .dialog h3 {
   margin: 0;
+  min-width: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: var(--spacing-2);
   font: var(--font-title);
   letter-spacing: var(--typography-title-letter-spacing);
   overflow-wrap: anywhere;
 }
 
+.dialog h3 .icon {
+  flex: none;
+  margin-top: 4px;
+  color: var(--colors-danger-ink);
+}
+
+.dialog.neutral h3 .icon {
+  color: var(--colors-attention-ink);
+}
+
+.dialog-title-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .dialog-body {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
   gap: var(--spacing-2);
   color: var(--colors-text-muted);
   font: var(--font-ui-body);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.dialog-body > * {
+  min-width: 0;
 }
 
 .dialog-body p {
   margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.dialog-details {
+  margin: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  gap: var(--spacing-2);
+}
+
+.dialog-detail {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  gap: var(--spacing-0-5);
+}
+
+.dialog-detail dt {
+  margin: 0;
+  font: var(--font-ui-small);
+  color: var(--colors-text-muted);
+}
+
+.dialog-detail dd {
+  margin: 0;
+  min-width: 0;
+  color: var(--colors-text);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.dialog-detail.attention dd {
+  padding: var(--spacing-1-5) var(--spacing-2);
+  border-radius: var(--rounded-md);
+  background: var(--colors-attention-tint);
+  color: var(--colors-attention-ink);
+  font: var(--font-ui-small);
+}
+
+.dialog-detail.danger dd {
+  padding: var(--spacing-1-5) var(--spacing-2);
+  border-radius: var(--rounded-md);
+  background: var(--colors-danger-tint);
+  color: var(--colors-danger-ink);
+  font: var(--font-ui-small);
+}
+
+.dialog-code {
+  display: block;
+  max-width: 100%;
+  padding: var(--spacing-1) var(--spacing-2);
+  border-radius: var(--rounded-md);
+  background: var(--colors-canvas);
+  box-shadow: inset 0 0 0 1px var(--colors-rule);
+  font: var(--font-code);
+  color: var(--colors-text);
+  overflow-wrap: anywhere;
+  word-break: break-all;
+  user-select: text;
 }
 
 .dialog-option {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
   gap: var(--spacing-1);
   color: var(--colors-text);
 }
 
+.dialog-option .check {
+  display: flex;
+  align-items: flex-start;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.dialog-option .check input {
+  flex: none;
+  margin-top: 2px;
+}
+
+.dialog-option-label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .dialog-option-detail {
   margin-left: calc(16px + var(--spacing-2));
+  min-width: 0;
   color: var(--colors-text-muted);
+  overflow-wrap: anywhere;
 }
 
 .dialog-names {
@@ -2050,20 +2180,46 @@ svg.lanes {
   margin: 0;
   padding: 0;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
   gap: var(--spacing-0-5);
   color: var(--colors-text);
   overflow-wrap: anywhere;
 }
 
+.dialog-names li {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.dialog-names li.ref,
+.dialog-names .ref {
+  font: var(--font-ref);
+}
+
 .dialog-names.scrollable {
   max-height: 35vh;
-  overflow: auto;
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 
 .dialog .foot {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
+  align-items: center;
   gap: var(--spacing-2);
+  min-width: 0;
+}
+
+.dialog .foot .btn {
+  max-width: 100%;
+  height: auto;
+  min-height: var(--controls-height);
+  padding-block: var(--spacing-1-5);
+  white-space: normal;
+  text-align: center;
+  overflow-wrap: anywhere;
 }
 
 @keyframes overlay-enter {
@@ -2918,20 +3074,11 @@ svg.lanes {
   }
 }
 
-.dialog h3 {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-2);
-}
-
-.dialog h3 .icon {
-  flex: none;
-  color: var(--colors-danger-ink);
-}
-
 .dialog-heading {
+  min-width: 0;
   font: var(--font-ui-small);
   color: var(--colors-text-muted);
+  overflow-wrap: anywhere;
 }
 
 .input.mtext {
@@ -3400,7 +3547,7 @@ button.cmd {
 /* dialogs and forms */
 
 .entry-dialog {
-  width: 520px;
+  width: min(520px, 100%);
 }
 
 .entry-form,
@@ -3431,6 +3578,7 @@ button.cmd {
 .field-row > .input,
 .field-row > .select {
   flex: 1;
+  min-width: 0;
 }
 
 .field-row > .input > input {
@@ -3485,6 +3633,8 @@ button.cmd {
 
 .auth-dialog .fingerprint {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
   gap: var(--spacing-1);
 }
 
@@ -3492,13 +3642,22 @@ button.cmd {
   font: var(--font-code);
   color: var(--colors-text);
   overflow-wrap: anywhere;
+  word-break: break-all;
+  user-select: text;
 }
 
 .warn-line {
   display: flex;
   gap: var(--spacing-2);
-  align-items: center;
+  align-items: flex-start;
+  min-width: 0;
   color: var(--colors-attention-ink);
+  overflow-wrap: anywhere;
+}
+
+.warn-line .icon {
+  flex: none;
+  margin-top: 2px;
 }
 
 /* settings */
@@ -4717,15 +4876,18 @@ button.cmd {
 
 .provider-dialog,
 .squash-dialog {
-  width: 560px;
-  max-height: calc(100vh - 2 * var(--spacing-6));
-  overflow: auto;
+  width: min(560px, 100%);
+  max-height: calc(100vh - 2 * var(--spacing-4));
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 
 .provider-dialog h3 {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
+  min-width: 0;
   gap: var(--spacing-2);
+  overflow-wrap: anywhere;
 }
 
 .provider-cards {
@@ -4929,6 +5091,8 @@ button.cmd {
 .dialog .foot .reason {
   align-self: center;
   margin-right: auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .composer .note {

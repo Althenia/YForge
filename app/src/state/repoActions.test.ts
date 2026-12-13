@@ -24,7 +24,8 @@ const counts = { modified: 0, added: 0, deleted: 0, renamed: 0, untracked: 0, co
 const snapshot = (overrides: Partial<RepoSnapshot> = {}): RepoSnapshot =>
   ({
     root: "/r",
-    head: { kind: "branch", name: "main", startPoint: "a" },
+    main_root: "/r",
+    head: { kind: "branch", name: "main", sha: "a".repeat(40) },
     upstream: { name: "origin/main", ahead_behind: { ahead: 0, behind: 0 } },
     counts,
     files: [],
@@ -460,22 +461,229 @@ describe("sync", () => {
     expect(session.notice()).toBeUndefined();
   });
 
-  it.each([0, 2])("keeps ordinary Push safe when %i ahead and behind", async (ahead) => {
+  it.each([0, 2])("keeps ordinary Push safe when %i ahead and behind, rechecks, and offers Pull to update + conditional Review force-push…", async (ahead) => {
+    const localSha = "a".repeat(40);
+    const remoteSha = "b".repeat(40);
     const upstream = { name: "origin/main", ahead_behind: { ahead, behind: 1 } };
-    const { actions, names, session } = setup((call) => {
+    const plan = {
+      lease: { remote: "origin", branch: "main", remote_ref: "refs/heads/main", expected_sha: remoteSha, local_sha: localSha },
+      upstream: "origin/main",
+      replaced: { count: 1, commits: [{ sha: remoteSha, summary: "Remote change" }] },
+      capability: "verified" as const,
+      protection: "default_branch" as const,
+    };
+    const { actions, names, calls } = setup((call) => {
       if (call.cmd === "push") throw rejection("push_rejected", "The remote rejected the push", "! [rejected] main -> main (non-fast-forward)");
+      if (call.cmd === "fetch") return null;
+      if (call.cmd === "push_plan") return plan;
+      if (call.cmd === "pull") return "merged";
       return null;
-    }, snapshot({ upstream }));
+    }, snapshot({ head: { kind: "branch", name: "main", sha: localSha }, upstream }));
 
     await actions.push();
 
-    expect(names()).toEqual(["push", "repo_open"]);
-    expect(session.notice()).toContain("Push menu → Force Push with Lease");
+    expect(names()).toEqual(["push", "repo_open", "fetch", "repo_open", "push_plan"]);
+    expect(calls.some((call) => call.cmd === "push_force")).toBe(false);
+    const dialog = actions.dialog();
+    expect(dialog?.copy.title).toBe("Remote has newer commits");
+    expect(dialog?.copy.confirmLabel).toBe("Pull to update");
+    expect(dialog?.copy.defaultFocus).toBe("confirm");
+    expect(dialog?.copy.secondaryAction).toEqual({ label: "Review force-push…" });
+
+    await dialog?.run(false);
+    expect(calls.filter((call) => call.cmd === "pull")).toMatchObject([{ args: { path: "/r", mode: "fast_forward_or_merge" } }]);
+    expect(calls.filter((call) => call.cmd === "push")).toHaveLength(1);
+    expect(calls.some((call) => call.cmd === "push_force")).toBe(false);
+  });
+
+  it("Pull to update honors configured pull policy, auto-stashes dirty worktrees, surfaces conflicts, and never auto-pushes", async () => {
+    const calls: Call[] = [];
+    const dirty = snapshot({
+      counts: { ...counts, modified: 1 },
+      upstream: { name: "origin/main", ahead_behind: { ahead: 1, behind: 1 } },
+    });
+    mockIPC((cmd, args) => {
+      const call = { cmd, args: (args ?? {}) as Record<string, unknown> };
+      calls.push(call);
+      if (cmd === "repo_open") return dirty;
+      if (cmd === "push") throw rejection("push_rejected", "The remote rejected the push", "! [rejected] main -> main (fetch first)");
+      if (cmd === "fetch") return null;
+      if (cmd === "push_plan") {
+        return {
+          lease: { remote: "origin", branch: "main", remote_ref: "refs/heads/main", expected_sha: "b".repeat(40), local_sha: "a".repeat(40) },
+          upstream: "origin/main",
+          replaced: { count: 1, commits: [{ sha: "b".repeat(40), summary: "Remote commit" }] },
+          protection: "default_branch",
+        };
+      }
+      if (cmd === "pull_with_autostash") {
+        return { outcome: "conflicts", stash: { kind: "kept", reference: "stash@{0}", sha: "c".repeat(40), reason: "pull_conflicts" } };
+      }
+      return null;
+    });
+    const session = testSession("/r", dirty);
+    const actions = createRepoActions(session, {
+      selectedSha: () => undefined,
+      onSelectionGone: () => undefined,
+      pullMode: () => "rebase",
+      offline: () => false,
+      inspectStash: () => undefined,
+      undoEntry: () => undefined,
+    });
+
+    await actions.push();
+    const dialog = actions.dialog();
+    expect(dialog?.copy.details).toContainEqual({ label: "Pull policy", value: "Rebase" });
+    expect(dialog?.copy.details?.some((detail) => detail.label === "Uncommitted changes")).toBe(true);
+
+    await dialog?.run(false);
+    expect(calls.filter((call) => call.cmd === "pull_with_autostash")).toMatchObject([{ args: { path: "/r", mode: "rebase" } }]);
+    expect(session.notice()).toBe("Pull stopped on conflicts");
+    expect(calls.filter((call) => call.cmd === "push")).toHaveLength(1);
+    expect(calls.some((call) => call.cmd === "push_force")).toBe(false);
+  });
+
+  it("opens a separate Force Push with Lease confirmation from Review force-push… only when capability is verified, including 64-char SHA-256 tips", async () => {
+    const localSha = "1".repeat(64);
+    const remoteSha = "2".repeat(64);
+    const plan = {
+      lease: { remote: "origin", branch: "feature/sha256", remote_ref: "refs/heads/feature/sha256", expected_sha: remoteSha, local_sha: localSha },
+      upstream: "origin/feature/sha256",
+      replaced: { count: 1, commits: [{ sha: remoteSha, summary: "Remote SHA-256 commit" }] },
+      capability: "verified" as const,
+      protection: "unprotected" as const,
+    };
+    const { actions, calls } = setup(
+      (call) => {
+        if (call.cmd === "push") throw rejection("push_rejected", "The remote rejected the push", "! [rejected] feature/sha256 -> feature/sha256 (non-fast-forward)");
+        if (call.cmd === "fetch") return null;
+        if (call.cmd === "push_plan") return plan;
+        return null;
+      },
+      snapshot({
+        head: { kind: "branch", name: "feature/sha256", sha: localSha },
+        upstream: { name: "origin/feature/sha256", ahead_behind: { ahead: 1, behind: 1 } },
+      }),
+    );
+
+    await actions.push();
+    const recovery = actions.dialog();
+    expect(recovery?.copy.title).toBe("Remote has newer commits");
+    expect(calls.some((call) => call.cmd === "push_force")).toBe(false);
+
+    await recovery?.secondary?.();
+    const confirmDialog = actions.dialog();
+    expect(confirmDialog?.copy.title).toBe("Force Push with Lease");
+    expect(confirmDialog?.copy.neutral).toBeUndefined();
+    expect(confirmDialog?.copy.details?.find((d) => d.label === "Local tip")?.value).toBe(localSha);
+    expect(confirmDialog?.copy.details?.find((d) => d.label === "Expected remote tip")?.value).toBe(remoteSha);
+    expect(calls.some((call) => call.cmd === "push_force")).toBe(false);
+
+    await confirmDialog?.run(false);
+    expect(calls.filter((call) => call.cmd === "push_force")).toMatchObject([{ args: { path: "/r", lease: plan.lease } }]);
+  });
+
+  it("withholds Review force-push… when capability is unknown, only a default-branch label is present, remote protection disallows force push, or status recheck fails", async () => {
+    const unknownSha256 = setup(
+      (call) => {
+        if (call.cmd === "push") throw rejection("push_rejected", "The remote rejected the push", "! [rejected] feature/sha256 -> feature/sha256 (non-fast-forward)");
+        if (call.cmd === "fetch") return null;
+        if (call.cmd === "push_plan") {
+          return {
+            lease: { remote: "origin", branch: "feature/sha256", remote_ref: "refs/heads/feature/sha256", expected_sha: "2".repeat(64), local_sha: "1".repeat(64) },
+            upstream: "origin/feature/sha256",
+            replaced: { count: 1, commits: [{ sha: "2".repeat(64), summary: "Remote SHA-256" }] },
+            capability: "unknown",
+            protection: "unknown",
+          };
+        }
+        return null;
+      },
+      snapshot({
+        head: { kind: "branch", name: "feature/sha256", sha: "1".repeat(64) },
+        upstream: { name: "origin/feature/sha256", ahead_behind: { ahead: 1, behind: 1 } },
+      }),
+    );
+    await unknownSha256.actions.push();
+    expect(unknownSha256.actions.dialog()?.copy.title).toBe("Remote has newer commits");
+    expect(unknownSha256.actions.dialog()?.copy.confirmLabel).toBe("Pull to update");
+    expect(unknownSha256.actions.dialog()?.copy.secondaryAction).toBeUndefined();
+    expect(unknownSha256.actions.dialog()?.secondary).toBeUndefined();
+    expect(unknownSha256.calls.some((call) => call.cmd === "push_force")).toBe(false);
+
+    const unverifiedDefault = setup((call) => {
+      if (call.cmd === "push") throw rejection("push_rejected", "The remote rejected the push", "! [rejected] main -> main (non-fast-forward)");
+      if (call.cmd === "fetch") return null;
+      if (call.cmd === "push_plan") {
+        return {
+          lease: { remote: "origin", branch: "main", remote_ref: "refs/heads/main", expected_sha: "b".repeat(40), local_sha: "a".repeat(40) },
+          upstream: "origin/main",
+          replaced: { count: 1, commits: [{ sha: "b".repeat(40), summary: "Remote" }] },
+          capability: "unknown",
+          protection: "default_branch",
+        };
+      }
+      return null;
+    });
+    await unverifiedDefault.actions.push();
+    expect(unverifiedDefault.actions.dialog()?.copy.title).toBe("Remote has newer commits");
+    expect(unverifiedDefault.actions.dialog()?.copy.secondaryAction).toBeUndefined();
+    expect(unverifiedDefault.actions.dialog()?.secondary).toBeUndefined();
+    expect(unverifiedDefault.actions.dialog()?.copy.details?.some((d) => d.label === "Branch protection")).toBe(true);
+    expect(unverifiedDefault.actions.dialog()?.copy.details?.some((d) => d.label === "Force push")).toBe(true);
+
+    const disallowed = setup((call) => {
+      if (call.cmd === "push") throw rejection("push_rejected", "The remote rejected the push", "! [rejected] main -> main (non-fast-forward)");
+      if (call.cmd === "fetch") return null;
+      if (call.cmd === "push_plan") {
+        return {
+          lease: { remote: "origin", branch: "main", remote_ref: "refs/heads/main", expected_sha: "b".repeat(40), local_sha: "a".repeat(40) },
+          upstream: "origin/main",
+          replaced: { count: 1, commits: [{ sha: "b".repeat(40), summary: "Remote" }] },
+          capability: "disallowed",
+          protection: "disallowed",
+        };
+      }
+      return null;
+    });
+    await disallowed.actions.push();
+    expect(disallowed.actions.dialog()?.copy.secondaryAction).toBeUndefined();
+    expect(disallowed.actions.dialog()?.secondary).toBeUndefined();
+
+    const fetchFailed = setup((call) => {
+      if (call.cmd === "push") throw rejection("push_rejected", "The remote rejected the push", "! [rejected] main -> main (non-fast-forward)");
+      if (call.cmd === "fetch") throw rejection("network", "Could not reach origin");
+      return null;
+    });
+    await fetchFailed.actions.push();
+    expect(fetchFailed.actions.dialog()?.copy.title).toBe("Remote has newer commits");
+    expect(fetchFailed.actions.dialog()?.copy.secondaryAction).toBeUndefined();
+    expect(fetchFailed.actions.dialog()?.secondary).toBeUndefined();
+  });
+
+  it.each([
+    ["auth_failed", "Authentication failed for origin", "Permission denied"],
+    ["network", "Could not resolve host", "fatal: unable to access"],
+    ["git_failed", "mismatched algorithms", "fatal: mismatched algorithms: client sha1; server sha256"],
+    ["push_rejected", "Protected branch", "! [remote rejected] main -> main (protected branch hook declined)"],
+    ["push_rejected", "Remote rejected", "! [remote rejected] main -> main (non-fast-forward)"],
+    ["push_rejected", "The remote rejected the push", null],
+  ])("never offers force-push recovery on %s (%s)", async (kind, message, output) => {
+    const { actions, calls } = setup((call) => {
+      if (call.cmd === "push") throw rejection(kind, message, output);
+      return null;
+    });
+
+    await actions.push();
+
     expect(actions.dialog()).toBeUndefined();
+    expect(calls.some((call) => call.cmd === "fetch")).toBe(false);
+    expect(calls.some((call) => call.cmd === "push_plan")).toBe(false);
+    expect(calls.some((call) => call.cmd === "push_force")).toBe(false);
   });
 
   it("force pushes with the lease from the plan and reports a rejected lease", async () => {
-    const plan = { lease: { remote: "origin", branch: "main", remote_ref: "refs/heads/main", expected_sha: "f86d53a", local_sha: "a".repeat(40) }, upstream: "origin/main", replaced: { count: 0, commits: [] } };
+    const plan = { lease: { remote: "origin", branch: "main", remote_ref: "refs/heads/main", expected_sha: "b".repeat(40), local_sha: "a".repeat(40) }, upstream: "origin/main", replaced: { count: 1, commits: [{ sha: "b".repeat(40), summary: "Remote" }] } };
     const { actions, calls, session } = setup((call) => {
       if (call.cmd === "push_force") throw rejection("push_rejected", "The remote rejected the push", "! [rejected] (stale info)");
       return null;
@@ -483,9 +691,23 @@ describe("sync", () => {
 
     await actions.confirmForcePush(plan);
 
-    expect(calls.find((call) => call.cmd === "push_force")?.args).toMatchObject({ lease: plan.lease });
+    expect(calls.filter((call) => call.cmd === "push_force")).toMatchObject([{ args: { lease: plan.lease } }]);
     expect(session.notice()).toMatch(/Nothing was replaced/);
     expect(actions.dialog()).toBeUndefined();
+  });
+
+  it("refuses confirmForcePush without calling push_force when local tip changed since review", async () => {
+    const plan = {
+      lease: { remote: "origin", branch: "main", remote_ref: "refs/heads/main", expected_sha: "b".repeat(40), local_sha: "d".repeat(40) },
+      upstream: "origin/main",
+      replaced: { count: 1, commits: [{ sha: "b".repeat(40), summary: "Remote" }] },
+    };
+    const { actions, calls, session } = setup(() => null);
+
+    await actions.confirmForcePush(plan);
+
+    expect(calls.some((call) => call.cmd === "push_force")).toBe(false);
+    expect(session.notice()).toMatch(/Nothing was replaced/);
   });
 
   it("ignores a second sync while one is running", async () => {
@@ -2154,7 +2376,7 @@ describe("operation pill and result chip (S73)", () => {
 
   it("shows Force push stage, progress and Cancel while running, then clears without a result chip", async () => {
     let release: () => void = () => undefined;
-    const plan = { lease: { remote: "origin", branch: "main", remote_ref: "refs/heads/main", expected_sha: "c4d5e6f", local_sha: "a".repeat(40) }, upstream: "origin/main", replaced: { count: 0, commits: [] } };
+    const plan = { lease: { remote: "origin", branch: "main", remote_ref: "refs/heads/main", expected_sha: "c".repeat(40), local_sha: "a".repeat(40) }, upstream: "origin/main", replaced: { count: 1, commits: [{ sha: "c".repeat(40), summary: "Remote" }] } };
     const { actions } = operations((call) => call.cmd === "push_force" ? new Promise<void>((resolve) => { release = resolve; }) : null, tracking(2, 1));
     const pushing = actions.confirmForcePush(plan);
     const running = actions.sync();
