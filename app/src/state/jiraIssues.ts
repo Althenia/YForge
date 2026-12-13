@@ -12,13 +12,14 @@ import { useQueryList } from "./queryList";
 
 export type JiraSource = Paged & { connection: JiraConnection; issues: JiraIssue[]; loading: boolean; failure: PlatformFailure | undefined; updatedAt: number };
 
-/// The issues assigned to the user, one source per Jira connection so a failing site never hides the others.
+/// The issues assigned to the user, one source per enabled Jira connection so a failing site never hides the others.
 export function createJiraIssues() {
   const connections = useQuery(jiraConnectionsOptions);
   const list = (): JiraConnection[] => connections.data ?? [];
-  const results = useQueryList(() => list().map((connection) => jiraIssuesOptions(connection.id)));
+  const enabledConnections = createMemo((): JiraConnection[] => list().filter((connection) => connection.enabled !== false));
+  const results = useQueryList(() => enabledConnections().map((connection) => jiraIssuesOptions(connection.id)));
   const sources = createMemo((): JiraSource[] =>
-    list().map((connection, index) => {
+    enabledConnections().map((connection, index) => {
       const result = results()[index];
       const page = result?.data as JiraIssueList | undefined;
       return {
@@ -34,7 +35,8 @@ export function createJiraIssues() {
   );
   return {
     connections: list,
-    connected: () => list().length > 0,
+    enabledConnections,
+    connected: () => enabledConnections().length > 0,
     sources,
     issues: (): JiraIssue[] => sources().flatMap((source) => source.issues),
     total: (): number => sources().reduce((sum, source) => sum + countOf(source.issues.length, source), 0),
@@ -46,12 +48,19 @@ export function createJiraIssues() {
 
 export type JiraIssuesState = ReturnType<typeof createJiraIssues>;
 
-export type JiraSidebar = { state: JiraIssuesState; chips: IssueChips; select: (key: string) => void; openSettings: () => void; openInBrowser: (issue: Pick<JiraIssue, "web_url">) => void };
+export type JiraSidebar = {
+  state: JiraIssuesState;
+  chips: IssueChips;
+  select: (key: string, connectionId?: string) => void;
+  openSettings: () => void;
+  openBoard?: () => void;
+  openInBrowser: (issue: Pick<JiraIssue, "web_url">) => void;
+};
 
 /// The issue keys inside each text (known projects only) and what the sites say about them.
 export function createIssueChips(texts: () => readonly string[]) {
   const connections = useQuery(jiraConnectionsOptions);
-  const connected = () => (connections.data ?? []).length > 0;
+  const connected = () => (connections.data ?? []).some((connection) => connection.enabled !== false);
   const found = useQuery(() => issueKeysOptions(texts(), connected()));
   const byText = createMemo(() => new Map<string, readonly string[]>(connected() ? (found.data ?? []) : []));
   const keys = createMemo(() => uniqueKeys([...byText().values()]));

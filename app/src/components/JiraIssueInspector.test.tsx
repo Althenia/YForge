@@ -1,19 +1,41 @@
+import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { JiraAssignableUser } from "../ipc/bindings/JiraAssignableUser";
 import type { JiraConnection } from "../ipc/bindings/JiraConnection";
 import type { JiraIssue } from "../ipc/bindings/JiraIssue";
-import { JiraIssueInspector } from "./JiraIssueInspector";
-import { buttonNamed, flush, mountWithApp } from "./testkit";
+import type { JiraIssueFull } from "../ipc/bindings/JiraIssueFull";
+import type { JiraOutboxItem } from "../ipc/bindings/JiraOutboxItem";
+import type { JiraTransition } from "../ipc/bindings/JiraTransition";
+import type { PullRequest } from "../ipc/bindings/PullRequest";
+import { JiraIssueInspector, type JiraIssueInspectorProps } from "./JiraIssueInspector";
+import { buttonNamed, choose, flush, mountWithApp, type } from "./testkit";
 
 let dispose: (() => void) | undefined;
 
 afterEach(async () => {
   dispose?.();
   dispose = undefined;
+  clearMocks();
   await flush();
   document.body.innerHTML = "";
 });
 
-const connection: JiraConnection = { id: "j1", kind: "cloud", site: "https://your-site.atlassian.net", host: "your-site.atlassian.net", email: "a@b.c", display_name: "Sam Lee", projects: [{ key: "ABC", name: "Accounts" }], created_at: 1 };
+const connection: JiraConnection = {
+  id: "j1",
+  kind: "cloud",
+  auth_method: "oauth_cloud",
+  account_id: "acc-sam",
+  cloud_id: "cloud-1",
+  site: "https://your-site.atlassian.net",
+  host: "your-site.atlassian.net",
+  email: "a@b.c",
+  display_name: "Sam Lee",
+  projects: [{ key: "ABC", name: "Accounts" }],
+  enabled: true,
+  last_synced_at: null,
+  sync_error: null,
+  created_at: 1,
+};
 
 const issue = (overrides: Partial<JiraIssue> = {}): JiraIssue => ({
   key: "ABC-155",
@@ -29,14 +51,91 @@ const issue = (overrides: Partial<JiraIssue> = {}): JiraIssue => ({
   ...overrides,
 });
 
-function mount(found: JiraIssue | undefined, onOpen = vi.fn()) {
-  const view = mountWithApp(() => <JiraIssueInspector issueKey="ABC-155" issue={found} connection={connection} onOpen={onOpen} />);
+const fullIssue = (overrides: Partial<JiraIssueFull> = {}): JiraIssueFull => ({
+  issue: {
+    connection_id: "j1",
+    key: "ABC-155",
+    issue_id: "1001",
+    summary: "Show the account switcher on the login screen",
+    description_adf: JSON.stringify({
+      type: "doc",
+      version: 1,
+      content: [
+        { type: "heading", attrs: { level: 2 }, content: [{ type: "text", text: "Acceptance" }] },
+        {
+          type: "paragraph",
+          content: [
+            { type: "text", text: "Open " },
+            { type: "text", text: "Spec", marks: [{ type: "link", attrs: { href: "https://docs.example.com/spec" } }] },
+          ],
+        },
+        { type: "codeBlock", attrs: { language: "sh" }, content: [{ type: "text", text: "pnpm test" }] },
+      ],
+    }),
+    description_text: "Fallback description",
+    status_id: "3",
+    status: "In Progress",
+    status_category: "in_progress",
+    issue_type: "Story",
+    priority: "High",
+    project: "ABC",
+    assignee_id: "acc-alex",
+    assignee: "Alex Rivera",
+    sprint_id: 12,
+    board_id: 7,
+    labels: ["auth"],
+    parent_key: null,
+    updated_at: "2026-10-01T09:30:00.000+0000",
+    web_url: "https://your-site.atlassian.net/browse/ABC-155",
+    synced_at: 1700000000,
+  },
+  comments: [
+    {
+      connection_id: "j1",
+      comment_id: "c1",
+      issue_key: "ABC-155",
+      author_id: "acc-sam",
+      author_name: "Sam Lee",
+      body_adf: null,
+      body_text: "Working on the OAuth callback now.",
+      created_at: "2026-10-01T09:00:00.000+0000",
+      updated_at: "2026-10-01T09:15:00.000+0000",
+      is_mine: true,
+      pending_outbox_id: null,
+    },
+    {
+      connection_id: "j1",
+      comment_id: "c2",
+      issue_key: "ABC-155",
+      author_id: "acc-alex",
+      author_name: "Alex Rivera",
+      body_adf: null,
+      body_text: "Looks good!",
+      created_at: "2026-10-01T09:20:00.000+0000",
+      updated_at: "2026-10-01T09:20:00.000+0000",
+      is_mine: false,
+      pending_outbox_id: null,
+    },
+  ],
+  transitions: [
+    { id: "t-done", name: "Complete", to_status_id: "5", to_status_name: "Done", to_status_category: "done", has_required_fields: false },
+    { id: "t-todo", name: "Reopen", to_status_id: "1", to_status_name: "To Do", to_status_category: "todo", has_required_fields: false },
+  ],
+  pending_outbox: [],
+  ...overrides,
+});
+
+function mount(found: JiraIssue | undefined, overrides: Partial<JiraIssueInspectorProps> = {}) {
+  const onOpen = overrides.onOpen ?? vi.fn();
+  const view = mountWithApp(() => (
+    <JiraIssueInspector issueKey="ABC-155" issue={found} connection={connection} onOpen={onOpen} {...overrides} />
+  ));
   dispose = view.dispose;
   return { ...view, onOpen };
 }
 
 describe("Jira issue inspector", () => {
-  it("shows the key, site and project, summary, status and type chips, assignee, update time, and the read-only note", () => {
+  it("shows the key, site and project, summary, status and type chips, assignee, and update time", () => {
     const { host } = mount(issue());
 
     const panel = host.querySelector('aside[aria-label="Issue"]') as HTMLElement;
@@ -46,7 +145,6 @@ describe("Jira issue inspector", () => {
     expect([...panel.querySelectorAll(".chip")].map((chip) => chip.textContent)).toEqual(["In Progress", "Story"]);
     expect(panel.textContent).toContain("Assigned to you");
     expect(panel.textContent).toMatch(/Updated \d+\w+ ago/);
-    expect(panel.textContent).toContain("Read-only. Status and comments change in Jira.");
   });
 
   it("ages the update time as the clock ticks", async () => {
@@ -79,13 +177,12 @@ describe("Jira issue inspector", () => {
     expect(tone({ status: "Done", status_category: "done" })).toEqual([false, true]);
   });
 
-  it("opens the issue in the browser from a text button and never offers to change it", () => {
+  it("opens the issue in the browser from a text button", () => {
     const { host, onOpen } = mount(issue());
 
     buttonNamed(host, "Open in browser")?.click();
 
     expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ key: "ABC-155" }));
-    expect([...host.querySelectorAll("button")].map((button) => button.textContent?.trim())).toEqual(["Open in browser"]);
   });
 
   it("says in text when the issue is no longer among the open issues assigned to the user", () => {
@@ -94,5 +191,199 @@ describe("Jira issue inspector", () => {
     expect(host.querySelector("h2")?.textContent).toBe("Issue ABC-155");
     expect(host.textContent).toContain("ABC-155 is no longer in your open issues assigned to you.");
     expect(buttonNamed(host, "Open in browser")).toBeUndefined();
+  });
+
+  it("renders rich ADF description, transitions status, assigns user, and manages live comments", async () => {
+    let state = fullIssue();
+    const calls: Array<{ cmd: string; args: unknown }> = [];
+    const users: JiraAssignableUser[] = [
+      { account_id: "acc-sam", display_name: "Sam Lee", email: "sam@example.com" },
+      { account_id: "acc-alex", display_name: "Alex Rivera", email: "alex@example.com" },
+    ];
+
+    mockIPC((cmd, args) => {
+      calls.push({ cmd, args });
+      if (cmd === "jira_issue_get") return state;
+      if (cmd === "jira_issue_transitions") return state.transitions as JiraTransition[];
+      if (cmd === "jira_outbox_list") return state.pending_outbox;
+      if (cmd === "jira_assignable_users") return users;
+      if (cmd === "jira_issue_transition") {
+        state = {
+          ...state,
+          issue: { ...state.issue, status_id: "5", status: "Done", status_category: "done" },
+        };
+        return state;
+      }
+      if (cmd === "jira_issue_assign") {
+        const payload = args as { accountId: string | null; displayName: string | null };
+        state = {
+          ...state,
+          issue: { ...state.issue, assignee_id: payload.accountId, assignee: payload.displayName },
+        };
+        return state;
+      }
+      if (cmd === "jira_comment_add") {
+        const payload = args as { bodyText: string };
+        state = {
+          ...state,
+          comments: [
+            ...state.comments,
+            {
+              connection_id: "j1",
+              comment_id: "c3",
+              issue_key: "ABC-155",
+              author_id: "acc-sam",
+              author_name: "Sam Lee",
+              body_adf: null,
+              body_text: payload.bodyText,
+              created_at: "2026-10-01T09:30:00.000+0000",
+              updated_at: "2026-10-01T09:30:00.000+0000",
+              is_mine: true,
+              pending_outbox_id: null,
+            },
+          ],
+        };
+        return state;
+      }
+      if (cmd === "jira_comment_edit") {
+        const payload = args as { commentId: string; bodyText: string };
+        state = {
+          ...state,
+          comments: state.comments.map((entry) =>
+            entry.comment_id === payload.commentId ? { ...entry, body_text: payload.bodyText } : entry,
+          ),
+        };
+        return state;
+      }
+      if (cmd === "jira_comment_delete") {
+        const payload = args as { commentId: string };
+        state = {
+          ...state,
+          comments: state.comments.filter((entry) => entry.comment_id !== payload.commentId),
+        };
+        return state;
+      }
+      if (cmd === "open_url") return null;
+      return null;
+    });
+
+    const { host } = mount(issue());
+    await vi.waitFor(() => expect(host.textContent).toContain("Acceptance"));
+    expect(host.querySelector(".jira-adf-code")?.textContent).toBe("pnpm test");
+
+    const link = host.querySelector<HTMLAnchorElement>(".jira-link");
+    link?.click();
+    await flush();
+    expect(calls.some((entry) => entry.cmd === "open_url" && (entry.args as { url: string }).url === "https://docs.example.com/spec")).toBe(true);
+
+    await choose(host, "Status", "Done");
+    await vi.waitFor(() => expect(host.querySelector(".chip")?.textContent).toBe("Done"));
+    expect(calls.some((entry) => entry.cmd === "jira_issue_transition")).toBe(true);
+
+    buttonNamed(host, "Assign to me")?.click();
+    await vi.waitFor(() => expect(host.textContent).toContain("Assigned to you"));
+    expect(calls.some((entry) => entry.cmd === "jira_issue_assign")).toBe(true);
+
+    const addBox = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Add comment"]');
+    type(addBox, "Ready for QA");
+    buttonNamed(host, "Comment")?.click();
+    await vi.waitFor(() => expect(host.textContent).toContain("Ready for QA"));
+
+    const ownComment = host.querySelector('[data-comment-id="c1"]') as HTMLElement;
+    buttonNamed(ownComment, "Edit")?.click();
+    await flush();
+    const editBox = ownComment.querySelector<HTMLTextAreaElement>('textarea[aria-label="Edit comment"]');
+    type(editBox, "Updated OAuth note");
+    buttonNamed(ownComment, "Save")?.click();
+    await vi.waitFor(() => expect(host.textContent).toContain("Updated OAuth note"));
+
+    const updatedOwnComment = host.querySelector('[data-comment-id="c1"]') as HTMLElement;
+    buttonNamed(updatedOwnComment, "Delete")?.click();
+    await vi.waitFor(() => expect(host.textContent).not.toContain("Updated OAuth note"));
+
+    const otherComment = host.querySelector('[data-comment-id="c2"]') as HTMLElement;
+    expect(buttonNamed(otherComment, "Edit")).toBeUndefined();
+    expect(buttonNamed(otherComment, "Delete")).toBeUndefined();
+  });
+
+  it("shows linked Git branches, PRs, outbox retry/discard, and refresh", async () => {
+    const outbox: JiraOutboxItem[] = [
+      {
+        id: "ob-1",
+        connection_id: "j1",
+        issue_key: "ABC-155",
+        op: "transition",
+        payload_json: "{}",
+        status: "failed",
+        attempts: 2,
+        next_retry_at: 0,
+        last_error: "Workflow validation failed",
+        created_at: 1,
+        updated_at: 2,
+      },
+    ];
+    const calls: Array<{ cmd: string; args: unknown }> = [];
+    mockIPC((cmd, args) => {
+      calls.push({ cmd, args });
+      if (cmd === "jira_issue_get") return fullIssue({ pending_outbox: outbox });
+      if (cmd === "jira_issue_transitions") return [];
+      if (cmd === "jira_outbox_list") return outbox;
+      if (cmd === "jira_outbox_retry") return [];
+      if (cmd === "jira_outbox_discard") return null;
+      return null;
+    });
+
+    const onCheckoutBranch = vi.fn();
+    const onCreateBranch = vi.fn();
+    const onSelectPull = vi.fn();
+    const pulls: PullRequest[] = [
+      {
+        draft: false,
+        number: 77,
+        title: "ABC-155 login switcher",
+        body: "",
+        state: "open",
+        source_ref: "feature/ABC-155-login",
+        target_ref: "main",
+        author: "sam",
+        created_at: "2026-10-01T09:00:00Z",
+        updated_at: "2026-10-01T09:30:00Z",
+        mergeable: true,
+        web_url: "https://github.com/org/repo/pull/77",
+      },
+    ];
+
+    const { host } = mount(issue(), {
+      branches: ["main", "feature/ABC-155-login", "fix/ABC-155-polish"],
+      currentBranch: "feature/ABC-155-login",
+      pulls,
+      onCheckoutBranch,
+      onCreateBranch,
+      onSelectPull,
+    });
+
+    await vi.waitFor(() => expect(host.textContent).toContain("Workflow validation failed"));
+    expect(host.textContent).toContain("Current");
+
+    buttonNamed(host, "Checkout")?.click();
+    expect(onCheckoutBranch).toHaveBeenCalledWith("fix/ABC-155-polish");
+
+    buttonNamed(host, "Create branch")?.click();
+    expect(onCreateBranch).toHaveBeenCalledWith(expect.objectContaining({ key: "ABC-155" }));
+
+    host.querySelector<HTMLButtonElement>(".jira-git-pr-btn")?.click();
+    expect(onSelectPull).toHaveBeenCalledWith(77);
+
+    buttonNamed(host, "Retry")?.click();
+    await flush();
+    expect(calls.some((entry) => entry.cmd === "jira_outbox_retry")).toBe(true);
+
+    buttonNamed(host, "Discard")?.click();
+    await flush();
+    expect(calls.some((entry) => entry.cmd === "jira_outbox_discard")).toBe(true);
+
+    buttonNamed(host, "Refresh")?.click();
+    await flush();
+    expect(calls.some((entry) => entry.cmd === "jira_issue_get" && (entry.args as { refresh: boolean }).refresh === true)).toBe(true);
   });
 });

@@ -55,6 +55,7 @@ import { RecomposeView } from "./RecomposeView";
 import { SquashDialog } from "./SquashDialog";
 import { CreateWorktreeDialog, IntegrateWorktreeDialog } from "./WorktreeDialogs";
 import { RecoveryView, type RecoveryTab } from "./RecoveryView";
+import { JiraBoard } from "./JiraBoard";
 import { WorktreePanel } from "./WorktreePanel";
 import { FindBar } from "./FindBar";
 import { SearchBar } from "./SearchBar";
@@ -65,7 +66,7 @@ import { TerminalPanel } from "./TerminalPanel";
 import { Icon } from "./Icon";
 import { createMinWidth } from "../state/viewport";
 
-type Panel = { kind: "worktrees" } | { kind: "recovery"; tab: RecoveryTab };
+type Panel = { kind: "worktrees" } | { kind: "recovery"; tab: RecoveryTab } | { kind: "jira_board" };
 
 const MINUTE_MS = 60_000;
 
@@ -159,9 +160,13 @@ export function Workspace(props: { view: Extract<WorkspaceView, { status: "ready
   const conflicts = createConflictPredictions(session, () => platform.pullLookup());
   const jira: JiraSidebar = {
     state: createJiraIssues(),
-    select: (key) => select({ kind: "issue", key }),
+    select: (key, connectionId) => {
+      app.showInspector();
+      select({ kind: "issue", key, connectionId });
+    },
     chips: createIssueChips(() => [...session.snapshot().branches, ...platform.pulls().map(pullText)]),
     openSettings: () => app.openSettings("jira"),
+    openBoard: () => openPanel({ kind: "jira_board" }),
     openInBrowser: (issue) => {
       void client.openUrl(issue.web_url).catch((failure) => session.report(failure));
     },
@@ -245,6 +250,7 @@ export function Workspace(props: { view: Extract<WorkspaceView, { status: "ready
   };
   const requestPanel = (request: PanelRequest) => {
     if (request === "reflog" || request === "lost" || request === "snapshots") openPanel({ kind: "recovery", tab: request });
+    else if (request === "jira_board") openPanel({ kind: "jira_board" });
     else {
       openPanel({ kind: "worktrees" });
       if (request === "create_worktree") worktrees.openCreate();
@@ -352,6 +358,10 @@ export function Workspace(props: { view: Extract<WorkspaceView, { status: "ready
     const head = session.snapshot().head;
     return head.kind === "branch" ? head.name : undefined;
   });
+  const selectedIssueKey = () => {
+    const current = selection();
+    return current?.kind === "issue" ? current.key : undefined;
+  };
   createEffect(on(headKey, () => revealHead(false)));
   createEffect(on(checkedOutBranch, () => void actions.offerSwitchStashes()));
 
@@ -393,6 +403,7 @@ export function Workspace(props: { view: Extract<WorkspaceView, { status: "ready
           else if (fileTarget() !== undefined) closeFile();
           else if (historyRequest() !== undefined) closeFileHistory();
           else if (diffTarget() !== undefined) closeDiff();
+          else if (panel()?.kind === "jira_board") closePanel();
         },
       },
       ...(["Mod+G", "Mod+Shift+G"] as const).map((hotkey) => ({
@@ -555,6 +566,26 @@ export function Workspace(props: { view: Extract<WorkspaceView, { status: "ready
               {(current) => (
                 <Show when={current.kind === "recovery" && current}>{(recovery) => <RecoveryView session={session} tab={recovery().tab} onClose={closePanel} />}</Show>
               )}
+            </Show>
+            <Show when={panel()?.kind === "jira_board"}>
+              <JiraBoard
+                repoPath={session.path}
+                connections={jira.state.connections()}
+                branches={session.snapshot().branches}
+                currentBranch={checkedOutBranch()}
+                pulls={platform.pulls()}
+                selectedIssueKey={selectedIssueKey()}
+                onSelectIssue={(key, connectionId) => jira.select(key, connectionId)}
+                onCreateBranch={(issue) => void actions.openCreateBranchFromIssue(issue, { left: 240, top: 120 })}
+                onCheckoutBranch={(branch) => actions.checkout({ kind: "local_branch", name: branch })}
+                onSelectPull={(number) => {
+                  app.showInspector();
+                  select({ kind: "pull", number });
+                }}
+                onOpenInBrowser={jira.openInBrowser}
+                onOpenSettings={jira.openSettings}
+                onClose={closePanel}
+              />
             </Show>
             <Show when={historyRequest()} keyed>
               {(request) => <FileHistory session={session} request={request} prefs={diffPrefs} onClose={closeFileHistory} onSelectCommit={(sha) => select({ kind: "commit", sha })} onViewFile={viewFile} />}

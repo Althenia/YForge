@@ -2,6 +2,7 @@ use std::fs;
 use std::path::Path;
 
 use crate::activity::redact;
+use crate::config::{self, ConfigSource, ObjectFormat};
 use crate::error::CoreError;
 use crate::git::{self, CancelToken};
 use crate::repo;
@@ -118,7 +119,11 @@ pub(crate) fn valid_default_branch(name: &str) -> Result<String, CoreError> {
     Ok(branch.to_owned())
 }
 
-pub fn init_repository(path: &Path, default_branch: &str) -> Result<String, CoreError> {
+pub fn init_repository(
+    path: &Path,
+    default_branch: &str,
+    object_format: Option<ObjectFormat>,
+) -> Result<String, CoreError> {
     git::ensure_supported()?;
     if !path.is_absolute() {
         return Err(CoreError::invalid_request(
@@ -137,6 +142,20 @@ pub fn init_repository(path: &Path, default_branch: &str) -> Result<String, Core
         }
     }
     let branch = valid_default_branch(default_branch)?;
-    git::run(&canonical, &["init", "--quiet", "-b", &branch])?;
+    let effective_format = match object_format {
+        Some(format) => Some(format),
+        None => {
+            let global = config::read_object_format(None)?;
+            (global.source != ConfigSource::Unset).then_some(global.format)
+        }
+    };
+    let mut args = vec!["init", "--quiet"];
+    let format_flag =
+        effective_format.map(|format| format!("--object-format={}", format.as_git_str()));
+    if let Some(flag) = format_flag.as_deref() {
+        args.push(flag);
+    }
+    args.extend(["-b", &branch]);
+    git::run(&canonical, &args)?;
     Ok(canonical.to_string_lossy().into_owned())
 }

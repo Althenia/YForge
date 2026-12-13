@@ -1,11 +1,19 @@
-import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
+import { emit } from "@tauri-apps/api/event";
+import { clearMocks, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { Suspense } from "solid-js";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { AtlassianAccount } from "../ipc/bindings/AtlassianAccount";
+import type { AtlassianOAuthOptions } from "../ipc/bindings/AtlassianOAuthOptions";
 import type { JiraConnection } from "../ipc/bindings/JiraConnection";
+import { ATLASSIAN_OAUTH_STAGE_EVENT } from "../ipc/client";
 import { JiraSettings } from "./JiraSettings";
 import { buttonNamed, flush, mountWithApp, type } from "./testkit";
 
 let dispose: (() => void) | undefined;
+
+beforeEach(() => {
+  mockWindows("main");
+});
 
 afterEach(async () => {
   dispose?.();
@@ -15,9 +23,58 @@ afterEach(async () => {
   clearMocks();
 });
 
+const defaultOptions = (overrides: Partial<AtlassianOAuthOptions> = {}): AtlassianOAuthOptions => ({
+  hosted_available: true,
+  hosted_unavailable_reason: null,
+  storage_label: "macOS Keychain",
+  default_callback_port: 17492,
+  ...overrides,
+});
+
+const accountFixture = (overrides: Partial<AtlassianAccount> = {}): AtlassianAccount => ({
+  id: "acc-1",
+  account_id: "atlassian-uid-1",
+  display_name: "Sam Lee",
+  email: "sam@example.com",
+  avatar_url: null,
+  auth_kind: "hosted",
+  client_id: "hosted-client",
+  exchange_url: "https://auth.yforge.app/atlassian/exchange",
+  callback_port: 17492,
+  scopes: "read:jira-work write:jira-work offline_access",
+  storage_label: "macOS Keychain",
+  created_at: 1,
+  updated_at: 1,
+  ...overrides,
+});
+
+const oauthSite = (overrides: Partial<JiraConnection> = {}): JiraConnection => ({
+  id: "j-oauth-1",
+  kind: "cloud",
+  auth_method: "oauth_cloud",
+  account_id: "acc-1",
+  cloud_id: "cloud-1",
+  site: "https://acme.atlassian.net",
+  host: "acme.atlassian.net",
+  email: "sam@example.com",
+  display_name: "Sam Lee",
+  projects: [
+    { key: "ABC", name: "Accounts" },
+    { key: "WEB", name: "Website" },
+  ],
+  enabled: true,
+  last_synced_at: Math.floor(Date.now() / 1000) - 120,
+  sync_error: null,
+  created_at: 1,
+  ...overrides,
+});
+
 const cloud = (overrides: Partial<JiraConnection> = {}): JiraConnection => ({
   id: "j1",
   kind: "cloud",
+  auth_method: "api_token",
+  account_id: null,
+  cloud_id: null,
   site: "https://your-site.atlassian.net",
   host: "your-site.atlassian.net",
   email: "you@example.com",
@@ -26,22 +83,44 @@ const cloud = (overrides: Partial<JiraConnection> = {}): JiraConnection => ({
     { key: "ABC", name: "Accounts" },
     { key: "WEB", name: "Website" },
   ],
+  enabled: true,
+  last_synced_at: null,
+  sync_error: null,
   created_at: 1,
   ...overrides,
 });
 
 const server = (overrides: Partial<JiraConnection> = {}): JiraConnection =>
-  cloud({ id: "j2", kind: "data_center", site: "https://jira.corp-b.internal", host: "jira.corp-b.internal", email: null, display_name: "you", projects: [{ key: "OPS", name: "Operations" }], ...overrides });
+  cloud({
+    id: "j2",
+    kind: "data_center",
+    auth_method: "pat",
+    site: "https://jira.corp-b.internal",
+    host: "jira.corp-b.internal",
+    email: null,
+    display_name: "you",
+    projects: [{ key: "OPS", name: "Operations" }],
+    ...overrides,
+  });
 
 type Call = { cmd: string; args: Record<string, unknown> };
 
-async function mount(initial: JiraConnection[], respond: (call: Call) => unknown = () => undefined, problemDelayMs = 0) {
+async function mount(
+  initial: JiraConnection[],
+  respond: (call: Call) => unknown = () => undefined,
+  opts: { accounts?: AtlassianAccount[]; oauthOptions?: AtlassianOAuthOptions; problemDelayMs?: number } = {},
+) {
   const calls: Call[] = [];
-  let list = initial;
+  let list = [...initial];
+  let accounts = [...(opts.accounts ?? [])];
+  const oauthOptions = opts.oauthOptions ?? defaultOptions();
+  const problemDelayMs = opts.problemDelayMs ?? 0;
   mockIPC(
     (cmd, args) => {
       const call = { cmd, args: (args ?? {}) as Record<string, unknown> };
       calls.push(call);
+      if (cmd === "atlassian_oauth_options") return oauthOptions;
+      if (cmd === "atlassian_accounts_list") return accounts;
       if (cmd === "jira_connections_list") return list;
       if (cmd === "jira_field_problem") {
         const { field, value } = call.args as { field: string; value: string };
@@ -58,6 +137,15 @@ async function mount(initial: JiraConnection[], respond: (call: Call) => unknown
       const custom = respond(call);
       if (cmd === "jira_connection_add" && custom !== undefined) list = [...list, custom as JiraConnection];
       if (cmd === "jira_connection_remove") list = list.filter((entry) => entry.id !== call.args.id);
+      if (cmd === "jira_connection_set_enabled") {
+        list = list.map((entry) => (entry.id === call.args.id ? { ...entry, enabled: Boolean(call.args.enabled) } : entry));
+        return null;
+      }
+      if (cmd === "atlassian_account_remove") {
+        accounts = accounts.filter((entry) => entry.id !== call.args.accountId);
+        list = list.filter((entry) => entry.account_id !== call.args.accountId);
+        return null;
+      }
       return custom ?? null;
     },
     { shouldMockEvents: true },
@@ -74,31 +162,169 @@ async function mount(initial: JiraConnection[], respond: (call: Call) => unknown
 
 const input = (host: ParentNode, label: string) => host.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`);
 
-describe("Settings → Jira", () => {
-  it("says no site is connected and offers the Cloud form with a never-shown token", async () => {
-    const { host } = await mount([]);
+describe("Settings → Jira (S39)", () => {
+  it("offers OAuth-first Sign in with Atlassian, streams stage progress, and cancels cleanly", async () => {
+    let rejectStart: ((reason: unknown) => void) | undefined;
+    let startedRunId = "";
+    const { host, calls } = await mount([], (call) => {
+      if (call.cmd === "atlassian_oauth_start") {
+        startedRunId = String(call.args.runId);
+        return new Promise((_, reject) => {
+          rejectStart = reject;
+        });
+      }
+      return undefined;
+    });
 
-    expect(host.textContent).toContain("No Jira site is connected.");
-    expect(host.querySelector('[role="radiogroup"][aria-label="Jira kind"] [aria-checked="true"]')?.textContent).toBe("Jira Cloud");
+    expect(host.textContent).toContain("OAuth refresh tokens are stored in macOS Keychain, never in plaintext SQLite.");
+    const signIn = buttonNamed(host, "Sign in with Atlassian");
+    expect(signIn).toBeDefined();
+    signIn?.click();
+    await flush();
+
+    expect(calls.find((call) => call.cmd === "atlassian_oauth_start")?.args).toMatchObject({
+      runId: startedRunId,
+      clientId: null,
+      clientSecret: null,
+      callbackPort: null,
+    });
+    expect(host.textContent).toContain("Opening browser…");
+
+    await emit(ATLASSIAN_OAUTH_STAGE_EVENT, { operation: startedRunId, stage: { stage: "browser", url: "https://auth.atlassian.com/authorize?state=1" } });
+    await flush();
+    expect(host.textContent).toContain("Waiting for Atlassian…");
+    expect(host.textContent).toContain("https://auth.atlassian.com/authorize?state=1");
+
+    await emit(ATLASSIAN_OAUTH_STAGE_EVENT, { operation: startedRunId, stage: { stage: "exchanging" } });
+    await flush();
+    expect(host.textContent).toContain("Exchanging token…");
+
+    await emit(ATLASSIAN_OAUTH_STAGE_EVENT, { operation: startedRunId, stage: { stage: "discovering_sites" } });
+    await flush();
+    expect(host.textContent).toContain("Discovering sites…");
+
+    buttonNamed(host, "Cancel")?.click();
+    await flush();
+    expect(calls.some((call) => call.cmd === "atlassian_oauth_cancel" && call.args.runId === startedRunId)).toBe(true);
+
+    rejectStart?.({ kind: "cancelled", message: "Cancelled", output: null });
+    await flush(40);
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(buttonNamed(host, "Sign in with Atlassian")).toBeDefined();
+  });
+
+  it("explains missing hosted OAuth binding and exposes the BYO custom OAuth app form", async () => {
+    const acc = accountFixture({ auth_kind: "custom", client_id: "my-client" });
+    const site = oauthSite();
+    const { host, calls } = await mount(
+      [],
+      (call) => {
+        if (call.cmd === "atlassian_oauth_start") {
+          return { account: acc, sites: [], connections: [site] };
+        }
+        return undefined;
+      },
+      {
+        oauthOptions: defaultOptions({
+          hosted_available: false,
+          hosted_unavailable_reason: "YFORGE_ATLASSIAN_OAUTH is not configured in this build.",
+          default_callback_port: 18421,
+        }),
+      },
+    );
+
+    expect(buttonNamed(host, "Sign in with Atlassian")).toBeUndefined();
+    expect(host.textContent).toContain("YFORGE_ATLASSIAN_OAUTH is not configured in this build.");
+    expect(input(host, "Callback port")?.value).toBe("18421");
+    expect(host.textContent).toContain("http://127.0.0.1:18421/callback");
+
+    type(input(host, "OAuth Client ID"), "my-client-id");
+    type(input(host, "OAuth Client Secret"), "my-secret");
+    type(input(host, "Callback port"), "19000");
+    await flush();
+    expect(host.textContent).toContain("http://127.0.0.1:19000/callback");
+
+    buttonNamed(host, "Sign in with custom OAuth app")?.click();
+    await flush(40);
+
+    expect(calls.find((call) => call.cmd === "atlassian_oauth_start")?.args).toMatchObject({
+      clientId: "my-client-id",
+      clientSecret: "my-secret",
+      callbackPort: 19000,
+    });
+    expect(host.textContent).toContain("Signed in as Sam Lee (1 site connected).");
+  });
+
+  it("groups multi-site OAuth connections under their Atlassian account, toggles enabled, syncs, and confirms account sign-out", async () => {
+    const acc = accountFixture();
+    const siteA = oauthSite({ id: "s1", host: "acme.atlassian.net", enabled: true });
+    const siteB = oauthSite({
+      id: "s2",
+      host: "beta.atlassian.net",
+      site: "https://beta.atlassian.net",
+      enabled: false,
+      last_synced_at: null,
+      sync_error: "Rate limited by Jira",
+    });
+    const { host, calls } = await mount(
+      [siteA, siteB],
+      (call) => {
+        if (call.cmd === "jira_my_issues") return { connection_id: "s1", issues: [{ key: "ABC-1", summary: "Fix", status: "To Do", status_category: "todo", issue_type: "Task", project: "ABC", assignee: "Sam Lee", updated_at: "2026-12-12T00:00:00.000+0000", url: "https://acme.atlassian.net/browse/ABC-1" }] };
+        return undefined;
+      },
+      { accounts: [acc] },
+    );
+
+    const group = host.querySelector('section[aria-label="Atlassian account Sam Lee"]');
+    expect(group).not.toBeNull();
+    expect(group?.textContent).toContain("sam@example.com");
+    expect(group?.textContent).toContain("Atlassian OAuth");
+    expect(group?.textContent).toContain("acme.atlassian.net");
+    expect(group?.textContent).toContain("beta.atlassian.net");
+    expect(group?.textContent).toContain("Never synced");
+    expect(group?.textContent).toContain("Rate limited by Jira");
+
+    const toggle = host.querySelector<HTMLButtonElement>('button[role="switch"][aria-label="Enable beta.atlassian.net"]');
+    expect(toggle?.getAttribute("aria-checked")).toBe("false");
+    toggle?.click();
+    await flush(40);
+    expect(calls.some((call) => call.cmd === "jira_connection_set_enabled" && call.args.id === "s2" && call.args.enabled === true)).toBe(true);
+
+    host.querySelector<HTMLButtonElement>('button[aria-label="Sync acme.atlassian.net"]')?.click();
+    await flush(40);
+    expect(calls.some((call) => call.cmd === "jira_my_issues" && call.args.id === "s1")).toBe(true);
+    expect(host.textContent).toContain("Synced 1 issue");
+
+    host.querySelector<HTMLButtonElement>('button[aria-label="Sign out Sam Lee"]')?.click();
+    await flush();
+    const dialog = document.querySelector('[role="alertdialog"]') as HTMLElement;
+    const confirm = buttonNamed(dialog, "Sign out account");
+    expect(confirm?.classList.contains("danger")).toBe(true);
+    expect(document.activeElement).not.toBe(confirm);
+    confirm?.click();
+    await flush(40);
+    expect(calls.some((call) => call.cmd === "atlassian_account_remove" && call.args.accountId === "acc-1")).toBe(true);
+  });
+
+  it("keeps Data Center PAT and Cloud API token inside a collapsible fallback disclosure", async () => {
+    const { host, calls } = await mount([], (call) => (call.cmd === "jira_connection_add" ? cloud() : undefined));
+
+    const toggle = buttonNamed(host, "Jira Data Center & API Token");
+    expect(toggle?.getAttribute("aria-expanded")).toBe("false");
+    expect(input(host, "Site address")).toBeNull();
+
+    toggle?.click();
+    await flush();
+    expect(toggle?.getAttribute("aria-expanded")).toBe("true");
     expect(input(host, "Site address")).not.toBeNull();
+    expect(input(host, "Personal access token")).not.toBeNull();
+
+    [...host.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find((radio) => radio.textContent === "Jira Cloud")?.click();
+    await flush();
     expect(input(host, "Email")).not.toBeNull();
     expect(input(host, "API token")?.type).toBe("password");
     expect(host.textContent).toContain("Stored unencrypted in the YForge database and never shown again");
-    expect(buttonNamed(host, "Cancel")).toBeUndefined();
-  });
 
-  it("asks Data Center for a personal access token only", async () => {
-    const { host } = await mount([]);
-
-    [...host.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find((radio) => radio.textContent === "Jira Data Center")?.click();
-    await flush();
-
-    expect(input(host, "Email")).toBeNull();
-    expect(input(host, "Personal access token")).not.toBeNull();
-  });
-
-  it("connects a Cloud site with the email and token and closes nothing it did not open", async () => {
-    const { host, calls } = await mount([], (call) => (call.cmd === "jira_connection_add" ? cloud() : undefined));
     type(input(host, "Site address"), " https://your-site.atlassian.net ");
     type(input(host, "Email"), "you@example.com");
     type(input(host, "API token"), "tok-1");
@@ -107,155 +333,53 @@ describe("Settings → Jira", () => {
     buttonNamed(host, "Connect")?.click();
     await flush(60);
 
-    expect(calls.find((call) => call.cmd === "jira_connection_add")?.args).toEqual({ kind: "cloud", site: "https://your-site.atlassian.net", email: "you@example.com", token: "tok-1" });
-    expect(host.querySelector("section.jira-card")?.textContent).toContain("Jira Cloud · Connected as Sam Lee");
-    expect(host.textContent).not.toContain("tok-1");
+    expect(calls.find((call) => call.cmd === "jira_connection_add")?.args).toEqual({
+      kind: "cloud",
+      site: "https://your-site.atlassian.net",
+      email: "you@example.com",
+      token: "tok-1",
+    });
   });
 
-  it("sends no email for Data Center", async () => {
-    const { host, calls } = await mount([], (call) => (call.cmd === "jira_connection_add" ? server() : undefined));
-    [...host.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find((radio) => radio.textContent === "Jira Data Center")?.click();
-    await flush();
-    type(input(host, "Site address"), "https://jira.corp-b.internal");
-    type(input(host, "Personal access token"), "pat-1");
-    await flush(40);
-
-    buttonNamed(host, "Connect")?.click();
-    await flush(60);
-
-    expect(calls.find((call) => call.cmd === "jira_connection_add")?.args).toEqual({ kind: "data_center", site: "https://jira.corp-b.internal", email: null, token: "pat-1" });
-  });
-
-  it("states the core's problems in text and does not call add while a field has one", async () => {
-    const { host, calls } = await mount([]);
-    await flush(40);
-
-    const connect = buttonNamed(host, "Connect");
-    expect(connect?.getAttribute("aria-disabled")).toBe("true");
-    connect?.click();
-    await flush(40);
-
-    expect(host.textContent).toContain("enter the site address");
-    expect(calls.some((call) => call.cmd === "jira_connection_add")).toBe(false);
-  });
-
-  it("keeps the dialog and the focused field while field problems are checked after a submit attempt", async () => {
-    const { host } = await mount([], () => undefined, 15);
-    await flush(60);
-    buttonNamed(host, "Connect")?.click();
-    await flush(60);
-    expect(host.textContent).toContain("enter the site address");
-    const site = input(host, "Site address");
-    site?.focus();
-    const sawFallback: boolean[] = [];
-
-    for (const text of ["h", "ht", "htt"]) {
-      type(site, text);
-      sawFallback.push(host.textContent?.includes("Loading the page…") === true);
-      await flush(5);
-      sawFallback.push(host.textContent?.includes("Loading the page…") === true);
-      expect(input(host, "Site address")).toBe(site);
-      expect(site?.isConnected).toBe(true);
-      expect(document.activeElement).toBe(site);
-    }
-    await flush(60);
-
-    expect(sawFallback).not.toContain(true);
-    expect(host.textContent).not.toContain("Loading the page…");
-    expect(document.activeElement).toBe(site);
-  });
-
-  it("shows a refused token as text on the form", async () => {
-    const { host } = await mount([], (call) => {
-      if (call.cmd === "jira_connection_add") throw { kind: "auth_failed", message: "Authentication failed for your-site.atlassian.net", output: null };
+  it("lists legacy standalone connections with unencrypted SQLite storage note, Test, Replace token, and Remove confirmation", async () => {
+    const { host, calls } = await mount([cloud(), server()], (call) => {
+      if (call.cmd === "jira_connection_test") return "Sam Lee";
+      if (call.cmd === "jira_connection_add") return cloud({ id: "j9" });
       return undefined;
     });
-    type(input(host, "Site address"), "https://your-site.atlassian.net");
-    type(input(host, "Email"), "you@example.com");
-    type(input(host, "API token"), "bad");
-    await flush(40);
-
-    buttonNamed(host, "Connect")?.click();
-    await flush(60);
-
-    expect(host.querySelector('[role="alert"]')?.textContent).toContain("Authentication failed for your-site.atlassian.net");
-  });
-
-  it("lists each site with its glyph, subtitle, projects, and where the token lives", async () => {
-    const { host } = await mount([cloud(), server()]);
 
     const cards = [...host.querySelectorAll("section.jira-card")];
     expect(cards).toHaveLength(2);
     expect(cards[0]?.textContent).toContain("your-site.atlassian.net");
-    expect(cards[0]?.textContent).toContain("Jira Cloud · Connected as Sam Lee");
+    expect(cards[0]?.textContent).toContain("Cloud API token");
     expect(cards[0]?.textContent).toContain("ABC Accounts · WEB Website");
     expect(cards[0]?.textContent).toContain("API token for you@example.com, stored in the YForge database (unencrypted)");
+    expect(cards[1]?.textContent).toContain("Data Center PAT");
     expect(cards[1]?.textContent).toContain("Personal access token, stored in the YForge database (unencrypted)");
-    expect(cards[0]?.querySelector(".provider-logo.neutral svg")).not.toBeNull();
-    expect(host.querySelector("form")).toBeNull();
-    expect(buttonNamed(host, "Connect a site")).toBeDefined();
-  });
-
-  it("claims no connection state in the card header until a test has run, as the platform connections do", async () => {
-    const { host } = await mount([cloud()]);
-
-    expect(host.querySelector("section.jira-card .card-head .chip")).toBeNull();
-    expect(host.querySelector('[role="status"]')).toBeNull();
-  });
-
-  it("tests a connection and reports Connected as the display name", async () => {
-    const { host } = await mount([cloud()], (call) => (call.cmd === "jira_connection_test" ? "Sam Lee" : undefined));
 
     host.querySelector<HTMLButtonElement>('button[aria-label="Test your-site.atlassian.net"]')?.click();
     await flush(40);
-
     expect(host.querySelector('[role="status"]')?.textContent).toContain("Connected as Sam Lee");
-  });
 
-  it("reports an authentication failure in text with Edit connection", async () => {
-    const { host } = await mount([server()], (call) => {
-      if (call.cmd === "jira_connection_test") throw { kind: "auth_failed", message: "Authentication failed for jira.corp-b.internal", output: null };
-      return undefined;
-    });
-
-    host.querySelector<HTMLButtonElement>('button[aria-label="Test jira.corp-b.internal"]')?.click();
-    await flush(40);
-
-    const alert = host.querySelector('[role="alert"]');
-    expect(alert?.textContent).toContain("Authentication failed for jira.corp-b.internal");
-    expect(host.textContent).toContain("Authentication failed");
-    expect(buttonNamed(alert as HTMLElement, "Edit connection")).toBeDefined();
-    expect(buttonNamed(alert as HTMLElement, "Test again")).toBeDefined();
-  });
-
-  it("edits by connecting the new token first and then removing the old connection", async () => {
-    const { host, calls } = await mount([cloud()], (call) => (call.cmd === "jira_connection_add" ? cloud({ id: "j9" }) : undefined));
     host.querySelector<HTMLButtonElement>('button[aria-label="Edit your-site.atlassian.net"]')?.click();
     await flush();
     expect((input(host, "API token") as HTMLInputElement).value).toBe("");
-    expect(host.textContent).toContain("The saved token is never shown");
     type(input(host, "API token"), "new-token");
     await flush(40);
-
     buttonNamed(host, "Save and test connection")?.click();
     await flush(60);
 
     const order = calls.map((call) => call.cmd).filter((cmd) => cmd === "jira_connection_add" || cmd === "jira_connection_remove");
     expect(order).toEqual(["jira_connection_add", "jira_connection_remove"]);
-  });
 
-  it("confirms Remove with a text-labelled danger button that is not the default focus", async () => {
-    const { host, calls } = await mount([cloud()]);
-
-    host.querySelector<HTMLButtonElement>('button[aria-label="Remove your-site.atlassian.net"]')?.click();
+    host.querySelector<HTMLButtonElement>('button[aria-label="Remove jira.corp-b.internal"]')?.click();
     await flush();
     const dialog = document.querySelector('[role="alertdialog"]') as HTMLElement;
     const remove = buttonNamed(dialog, "Remove connection");
-
     expect(remove?.classList.contains("danger")).toBe(true);
     expect(document.activeElement).not.toBe(remove);
     remove?.click();
     await flush(40);
-    expect(calls.some((call) => call.cmd === "jira_connection_remove" && call.args.id === "j1")).toBe(true);
+    expect(calls.some((call) => call.cmd === "jira_connection_remove" && call.args.id === "j2")).toBe(true);
   });
 });

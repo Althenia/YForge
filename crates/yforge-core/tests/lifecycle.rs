@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use common::Fixture;
 use yforge_core::{
     clone_repository, init_repository, publish, repo_snapshot, CancelToken, CloneOptions,
-    ErrorKind, Head, Progress,
+    ErrorKind, Head, ObjectFormat, Progress,
 };
 
 fn source() -> (Fixture, String) {
@@ -223,7 +223,7 @@ fn init_creates_an_unborn_repository_on_the_default_branch() {
     let (repo, _) = source();
     let path = repo.sibling("fresh/project");
 
-    let root = init_repository(&path, "trunk").unwrap();
+    let root = init_repository(&path, "trunk", None).unwrap();
 
     assert_eq!(
         fs::canonicalize(&root).unwrap(),
@@ -236,8 +236,8 @@ fn init_creates_an_unborn_repository_on_the_default_branch() {
 #[test]
 fn init_refuses_an_existing_repository_and_an_invalid_branch_name() {
     let (repo, _) = source();
-    let existing = init_repository(&repo.path, "main").unwrap_err();
-    let invalid = init_repository(&repo.sibling("other"), "bad name").unwrap_err();
+    let existing = init_repository(&repo.path, "main", None).unwrap_err();
+    let invalid = init_repository(&repo.sibling("other"), "bad name", None).unwrap_err();
 
     assert_eq!(existing.kind(), ErrorKind::AlreadyARepository);
     assert_eq!(invalid.kind(), ErrorKind::InvalidRequest);
@@ -247,7 +247,7 @@ fn init_refuses_an_existing_repository_and_an_invalid_branch_name() {
 fn publish_pushes_the_first_commit_to_the_chosen_remote_with_an_upstream() {
     let (repo, _) = source();
     let path = repo.sibling("first");
-    init_repository(&path, "main").unwrap();
+    init_repository(&path, "main", Some(ObjectFormat::Sha1)).unwrap();
     let remote = repo.sibling("chosen.git");
     repo.run_in(
         &repo.sibling(""),

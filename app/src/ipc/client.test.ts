@@ -2,7 +2,7 @@ import { emit } from "@tauri-apps/api/event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { GraphPage } from "./bindings/GraphPage";
-import { client, IpcError } from "./client";
+import { ATLASSIAN_OAUTH_STAGE_EVENT, client, IpcError } from "./client";
 
 afterEach(() => {
   clearMocks();
@@ -366,6 +366,11 @@ describe("typed IPC client", () => {
     await client.searchCommits("/r", "fix");
     await client.cloneRepo("op-3", "https://example.test/a.git", "/d/a", { shallow: true, sparse: false });
     await client.initRepo("/d/new");
+    await client.initRepo("/d/new-sha256", "sha256");
+    await client.objectFormatRead(null);
+    await client.objectFormatRead("/r");
+    await client.objectFormatWrite(null, "sha256");
+    await client.objectFormatWrite("/r", "sha1");
     await client.settingsLoad();
     await client.settingsSave(settings);
     await client.repoSettingsLoad("/r");
@@ -400,6 +405,11 @@ describe("typed IPC client", () => {
       { cmd: "search_commits", args: { path: "/r", query: "fix" } },
       { cmd: "clone_repo", args: { id: "op-3", url: "https://example.test/a.git", destination: "/d/a", options: { shallow: true, sparse: false } } },
       { cmd: "init_repo", args: { path: "/d/new" } },
+      { cmd: "init_repo", args: { path: "/d/new-sha256", objectFormat: "sha256" } },
+      { cmd: "object_format_read", args: { path: null } },
+      { cmd: "object_format_read", args: { path: "/r" } },
+      { cmd: "object_format_write", args: { path: null, format: "sha256" } },
+      { cmd: "object_format_write", args: { path: "/r", format: "sha1" } },
       { cmd: "settings_load", args: {} },
       { cmd: "settings_save", args: { settings } },
       { cmd: "repo_settings_load", args: { path: "/r" } },
@@ -881,5 +891,120 @@ describe("external tool, profile, LFS, and signing commands", () => {
       { cmd: "signing_write", args: { scope: "repository", path: "/r", config } },
       { cmd: "signing_keys", args: { program: "" } },
     ]);
+  });
+});
+
+describe("Atlassian OAuth and Jira Board/Sync commands", () => {
+  it("invokes all Atlassian OAuth and Jira Board/Sync commands with exact camelCase arguments", async () => {
+    const calls: Array<{ cmd: string; args: unknown }> = [];
+    mockIPC((cmd, args) => {
+      calls.push({ cmd, args });
+      return null;
+    });
+
+    await client.atlassianOAuthOptions();
+    await client.atlassianAccountsList();
+    await client.atlassianOAuthStart({ runId: "run-1" });
+    await client.atlassianOAuthStart({
+      runId: "run-2",
+      clientId: "cid-1",
+      clientSecret: "csec-1",
+      callbackPort: 45123,
+    });
+    await client.atlassianOAuthCancel("run-1");
+    await client.atlassianAccountRemove("acc-1");
+    await client.jiraConnectionSetEnabled("j1", false);
+    await client.jiraRepoBindingGet("/repo");
+    await client.jiraRepoBindingSet("/repo", "j1", ["ABC", "DEF"], 42, "{type}/{key}-{slug}", "In Progress");
+    await client.jiraRepoBindingRemove("/repo");
+    await client.jiraBoardsList("j1", "ABC", true);
+    await client.jiraBoardSnapshot("j1", 42, 7);
+    await client.jiraBoardSync("j1", 42, 7, true);
+    await client.jiraIssueGet("j1", "ABC-10", true);
+    await client.jiraIssueTransitions("j1", "ABC-10");
+    await client.jiraIssueTransition("j1", "ABC-10", "31", "3", "In Progress", "in_progress");
+    await client.jiraCommentAdd("j1", "ABC-10", "Looks good");
+    await client.jiraCommentEdit("j1", "ABC-10", "c1", "Updated text");
+    await client.jiraCommentDelete("j1", "ABC-10", "c1");
+    await client.jiraIssueAssign("j1", "ABC-10", "u1", "Sam Lee");
+    await client.jiraAssignableUsers("j1", "ABC");
+    await client.jiraOutboxList("j1", "ABC-10");
+    await client.jiraOutboxFlush("j1");
+    await client.jiraOutboxRetry("j1", "ob-1");
+    await client.jiraOutboxDiscard("ob-1");
+
+    expect(calls).toEqual([
+      { cmd: "atlassian_oauth_options", args: {} },
+      { cmd: "atlassian_accounts_list", args: {} },
+      {
+        cmd: "atlassian_oauth_start",
+        args: { runId: "run-1", clientId: null, clientSecret: null, callbackPort: null },
+      },
+      {
+        cmd: "atlassian_oauth_start",
+        args: { runId: "run-2", clientId: "cid-1", clientSecret: "csec-1", callbackPort: 45123 },
+      },
+      { cmd: "atlassian_oauth_cancel", args: { runId: "run-1" } },
+      { cmd: "atlassian_account_remove", args: { accountId: "acc-1" } },
+      { cmd: "jira_connection_set_enabled", args: { id: "j1", enabled: false } },
+      { cmd: "jira_repo_binding_get", args: { repoPath: "/repo" } },
+      {
+        cmd: "jira_repo_binding_set",
+        args: {
+          repoPath: "/repo",
+          connectionId: "j1",
+          projectKeys: ["ABC", "DEF"],
+          defaultBoardId: 42,
+          branchTemplate: "{type}/{key}-{slug}",
+          autoTransitionOnBranch: "In Progress",
+        },
+      },
+      { cmd: "jira_repo_binding_remove", args: { repoPath: "/repo" } },
+      { cmd: "jira_boards_list", args: { connectionId: "j1", projectKey: "ABC", refresh: true } },
+      { cmd: "jira_board_snapshot", args: { connectionId: "j1", boardId: 42, sprintId: 7 } },
+      { cmd: "jira_board_sync", args: { connectionId: "j1", boardId: 42, sprintId: 7, forceFull: true } },
+      { cmd: "jira_issue_get", args: { connectionId: "j1", issueKey: "ABC-10", refresh: true } },
+      { cmd: "jira_issue_transitions", args: { connectionId: "j1", issueKey: "ABC-10" } },
+      {
+        cmd: "jira_issue_transition",
+        args: {
+          connectionId: "j1",
+          issueKey: "ABC-10",
+          transitionId: "31",
+          toStatusId: "3",
+          toStatusName: "In Progress",
+          toStatusCategory: "in_progress",
+        },
+      },
+      { cmd: "jira_comment_add", args: { connectionId: "j1", issueKey: "ABC-10", bodyText: "Looks good" } },
+      {
+        cmd: "jira_comment_edit",
+        args: { connectionId: "j1", issueKey: "ABC-10", commentId: "c1", bodyText: "Updated text" },
+      },
+      { cmd: "jira_comment_delete", args: { connectionId: "j1", issueKey: "ABC-10", commentId: "c1" } },
+      {
+        cmd: "jira_issue_assign",
+        args: { connectionId: "j1", issueKey: "ABC-10", accountId: "u1", displayName: "Sam Lee" },
+      },
+      { cmd: "jira_assignable_users", args: { connectionId: "j1", projectKey: "ABC" } },
+      { cmd: "jira_outbox_list", args: { connectionId: "j1", issueKey: "ABC-10" } },
+      { cmd: "jira_outbox_flush", args: { connectionId: "j1" } },
+      { cmd: "jira_outbox_retry", args: { connectionId: "j1", outboxId: "ob-1" } },
+      { cmd: "jira_outbox_discard", args: { outboxId: "ob-1" } },
+    ]);
+  });
+
+  it("delivers atlassian-oauth-stage events until unlistened", async () => {
+    mockIPC(() => null, { shouldMockEvents: true });
+    const received: Array<{ operation: string; stage: string }> = [];
+    const unlisten = await client.onAtlassianOAuthStage((event) => {
+      received.push({ operation: event.operation, stage: event.stage.stage });
+    });
+
+    await emit(ATLASSIAN_OAUTH_STAGE_EVENT, { operation: "run-1", stage: { stage: "exchanging" } });
+    unlisten();
+    await emit(ATLASSIAN_OAUTH_STAGE_EVENT, { operation: "run-1", stage: { stage: "completed" } });
+
+    expect(received).toEqual([{ operation: "run-1", stage: "exchanging" }]);
   });
 });

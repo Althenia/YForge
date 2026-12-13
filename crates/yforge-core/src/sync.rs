@@ -6,6 +6,7 @@ use std::time::SystemTime;
 use crate::activity::redact;
 use crate::branch;
 use crate::commit::validate_sha;
+use crate::config::{self, ObjectFormat};
 use crate::error::CoreError;
 use crate::git::{self, CancelToken, Completed};
 use crate::hooks::{self, HookOperation};
@@ -84,12 +85,44 @@ fn require_tracking(root: &Path, branch: &str) -> Result<Tracking, CoreError> {
         .ok_or_else(|| CoreError::invalid_request(format!("{branch} has no upstream branch")))
 }
 
+fn parse_mismatched_algorithms(stderr: &str) -> Option<(ObjectFormat, ObjectFormat)> {
+    let lower = stderr.to_ascii_lowercase();
+    let rest = lower.split_once("mismatched algorithms:")?.1;
+    let line = rest.lines().next()?.split('\r').next()?.trim();
+    let (client_part, server_part) = line.split_once(';')?;
+    let client = ObjectFormat::parse(client_part.trim().strip_prefix("client")?.trim())?;
+    let server = ObjectFormat::parse(server_part.trim().strip_prefix("server")?.trim())?;
+    Some((client, server))
+}
+
+fn is_unsupported_remote_algorithm(stderr: &str) -> bool {
+    let lower = stderr.to_ascii_lowercase();
+    lower.contains("does not support this repository's hash algorithm")
+        || lower.contains("does not support this repository's object format")
+}
+
 fn classify(remote: &str, mut completed: Completed, command: String) -> CoreError {
     completed.stderr = redact(&completed.stderr);
     let lowered = completed.stderr.to_lowercase();
     if AUTH_MARKERS.iter().any(|marker| lowered.contains(marker)) {
         return CoreError::AuthFailed {
             remote: remote.to_owned(),
+            detail: completed.stderr,
+        };
+    }
+    if let Some((local, server)) = parse_mismatched_algorithms(&completed.stderr) {
+        return CoreError::AlgorithmMismatch {
+            remote: remote.to_owned(),
+            local: Some(local.label().to_owned()),
+            server: Some(server.label().to_owned()),
+            detail: completed.stderr,
+        };
+    }
+    if is_unsupported_remote_algorithm(&completed.stderr) {
+        return CoreError::AlgorithmMismatch {
+            remote: remote.to_owned(),
+            local: None,
+            server: None,
             detail: completed.stderr,
         };
     }
@@ -185,11 +218,69 @@ fn run_routed_output(
     if completed.succeeded() {
         Ok(completed)
     } else {
-        Err(classify(
+        let mut error = classify(
             remote,
             completed,
             redact(&format!("git {}", args.join(" "))),
-        ))
+        );
+        if let CoreError::AlgorithmMismatch { local, .. } = &mut error {
+            if local.is_none() {
+                if let Ok(format) = config::repo_object_format(root) {
+                    *local = Some(format.label().to_owned());
+                }
+            }
+        }
+        Err(error)
+    }
+}
+
+fn fetch_remote(
+    root: &Path,
+    remote: &str,
+    prune: bool,
+    cancel: &CancelToken,
+    on_progress: &mut dyn FnMut(Progress),
+) -> Result<(), CoreError> {
+    let mut args = vec!["fetch", "--progress"];
+    if prune {
+        args.push("--prune");
+    }
+    args.push(remote);
+    let Err(error) = run_network(root, &args, remote, cancel, on_progress) else {
+        return Ok(());
+    };
+    let CoreError::AlgorithmMismatch {
+        local: Some(ref local_label),
+        ref server,
+        ..
+    } = error
+    else {
+        return Err(error);
+    };
+    let Some(local) = ObjectFormat::parse(local_label) else {
+        return Err(error);
+    };
+    let Some(target) = (match server.as_deref() {
+        Some(server_label) => ObjectFormat::parse(server_label),
+        None => Some(match local {
+            ObjectFormat::Sha1 => ObjectFormat::Sha256,
+            ObjectFormat::Sha256 => ObjectFormat::Sha1,
+        }),
+    }) else {
+        return Err(error);
+    };
+    if local == target || !config::is_empty_object_store(root)? {
+        return Err(error);
+    }
+    let saved = config::set_empty_repo_object_format(root, target)?;
+    match run_network(root, &args, remote, cancel, on_progress) {
+        Ok(()) => Ok(()),
+        Err(retry_error) => {
+            if config::is_empty_object_store(root).unwrap_or(false) {
+                let _ = config::restore_object_format(root, &saved);
+            }
+            Err(retry_error)
+        }
     }
 }
 
@@ -219,12 +310,7 @@ fn fetch_inner(
                 phase: format!("Fetching {remote}"),
                 percent: None,
             });
-            let mut args = vec!["fetch", "--progress"];
-            if prune {
-                args.push("--prune");
-            }
-            args.push(remote);
-            run_network(&root, &args, remote, cancel, on_progress)?;
+            fetch_remote(&root, remote, prune, cancel, on_progress)?;
         }
         Ok(())
     })
@@ -292,13 +378,7 @@ fn fetch_upstream(
 ) -> Result<(), CoreError> {
     if upstream.remote != "." {
         keeping_fetch_head(root, || {
-            run_network(
-                root,
-                &["fetch", "--progress", &upstream.remote],
-                &upstream.remote,
-                cancel,
-                on_progress,
-            )
+            fetch_remote(root, &upstream.remote, false, cancel, on_progress)
         })?;
     }
     if cancel.is_cancelled() {
@@ -763,5 +843,36 @@ mod tests {
             "git fetch".into(),
         );
         assert!(matches!(other, CoreError::GitFailed { .. }));
+    }
+
+    #[test]
+    fn classifies_v0_and_v2_algorithm_mismatch_stderr() {
+        let v2 = classify(
+            "origin",
+            failed("fatal: mismatched algorithms: client sha1; server sha256\r"),
+            "git fetch".into(),
+        );
+        assert!(matches!(
+            v2,
+            CoreError::AlgorithmMismatch {
+                local: Some(ref local),
+                server: Some(ref server),
+                ..
+            } if local == "SHA-1" && server == "SHA-256"
+        ));
+
+        let v0 = classify(
+            "origin",
+            failed("fatal: Server does not support this repository's object format\nfatal: the remote end hung up unexpectedly"),
+            "git fetch".into(),
+        );
+        assert!(matches!(
+            v0,
+            CoreError::AlgorithmMismatch {
+                local: None,
+                server: None,
+                ..
+            }
+        ));
     }
 }

@@ -1,21 +1,31 @@
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, describe, expect, it } from "vitest";
+import type { JiraBoardSnapshot } from "../ipc/bindings/JiraBoardSnapshot";
 import type { JiraConnection } from "../ipc/bindings/JiraConnection";
 import type { JiraIssue } from "../ipc/bindings/JiraIssue";
+import type { JiraIssueDetail } from "../ipc/bindings/JiraIssueDetail";
+import type { PullRequest } from "../ipc/bindings/PullRequest";
 import {
+  adfBlocks,
+  authMethodLabel,
   chipTitle,
   connectionSubtitle,
+  expandBranchTemplate,
   filterIssues,
+  groupBoardIssues,
   issueFacts,
-  jiraEpochSeconds,
   issueRowLabel,
   JIRA_KINDS,
+  jiraEpochSeconds,
   jiraFields,
   jiraProblems,
+  linkedBranchesForIssue,
+  linkedPullsForIssue,
   loadingIssuesText,
   projectsText,
   siteHost,
   statusTone,
+  syncAgeText,
   tokenNote,
   uniqueKeys,
 } from "./jiraModel";
@@ -25,6 +35,9 @@ afterEach(() => clearMocks());
 const connection = (overrides: Partial<JiraConnection> = {}): JiraConnection => ({
   id: "j1",
   kind: "cloud",
+  auth_method: "api_token",
+  account_id: "acc-sam",
+  cloud_id: "cloud-1",
   site: "https://your-site.atlassian.net",
   host: "your-site.atlassian.net",
   email: "you@example.com",
@@ -33,6 +46,9 @@ const connection = (overrides: Partial<JiraConnection> = {}): JiraConnection => 
     { key: "ABC", name: "Accounts" },
     { key: "WEB", name: "Website" },
   ],
+  enabled: true,
+  last_synced_at: null,
+  sync_error: null,
   created_at: 1,
   ...overrides,
 });
@@ -48,6 +64,47 @@ const issue = (overrides: Partial<JiraIssue> = {}): JiraIssue => ({
   updated_at: "2026-10-01T09:30:00.000+0000",
   web_url: "https://your-site.atlassian.net/browse/ABC-155",
   connection_id: "j1",
+  ...overrides,
+});
+
+const issueDetail = (overrides: Partial<JiraIssueDetail> = {}): JiraIssueDetail => ({
+  connection_id: "j1",
+  key: "ABC-155",
+  issue_id: "1001",
+  summary: "Show the account switcher on the login screen",
+  description_adf: null,
+  description_text: "",
+  status_id: "3",
+  status: "In Progress",
+  status_category: "in_progress",
+  issue_type: "Story",
+  priority: "High",
+  project: "ABC",
+  assignee_id: "acc-sam",
+  assignee: "Sam Lee",
+  sprint_id: 12,
+  board_id: 7,
+  labels: ["auth"],
+  parent_key: null,
+  updated_at: "2026-10-01T09:30:00.000+0000",
+  web_url: "https://your-site.atlassian.net/browse/ABC-155",
+  synced_at: 1700000000,
+  ...overrides,
+});
+
+const pullRequest = (overrides: Partial<PullRequest> = {}): PullRequest => ({
+  draft: false,
+  number: 42,
+  title: "ABC-155 add account switcher",
+  body: "",
+  state: "open",
+  source_ref: "feature/ABC-155-account-switcher",
+  target_ref: "main",
+  author: "sam",
+  created_at: "2026-10-01T09:00:00Z",
+  updated_at: "2026-10-01T09:30:00Z",
+  mergeable: true,
+  web_url: "https://github.com/org/repo/pull/42",
   ...overrides,
 });
 
@@ -105,11 +162,26 @@ describe("issue words", () => {
 describe("connection words", () => {
   it("says who the connection is signed in as and where the token lives", () => {
     expect(connectionSubtitle(connection())).toBe("Jira Cloud · Connected as Sam Lee");
-    expect(connectionSubtitle(connection({ kind: "data_center", email: null, display_name: "you" }))).toBe("Jira Data Center · Connected as you");
+    expect(connectionSubtitle(connection({ kind: "data_center", auth_method: "pat", email: null, display_name: "you" }))).toBe("Jira Data Center · Connected as you");
     expect(tokenNote(connection())).toBe("API token for you@example.com, stored in the YForge database (unencrypted)");
-    expect(tokenNote(connection({ kind: "data_center", email: null }))).toBe("Personal access token, stored in the YForge database (unencrypted)");
+    expect(tokenNote(connection({ kind: "data_center", auth_method: "pat", email: null }))).toBe("Personal access token, stored in the YForge database (unencrypted)");
+    expect(tokenNote(connection({ auth_method: "oauth_cloud" }))).toContain("Atlassian OAuth");
+    expect(tokenNote(connection({ auth_method: "oauth_cloud" }))).toContain("secure platform storage");
+    expect(tokenNote(connection({ kind: "data_center", auth_method: "oauth_dc", email: null }))).toContain("secure platform storage");
     expect(projectsText(connection())).toBe("ABC Accounts · WEB Website");
     expect(projectsText(connection({ projects: [] }))).toBe("No projects visible to this account");
+  });
+
+  it("labels every auth method and formats sync age", () => {
+    expect(authMethodLabel("oauth_cloud")).toBe("Atlassian OAuth");
+    expect(authMethodLabel("oauth_dc")).toBe("Data Center OAuth");
+    expect(authMethodLabel("api_token")).toBe("API token");
+    expect(authMethodLabel("pat")).toBe("Personal access token");
+
+    expect(syncAgeText(null, 1000)).toBe("Never synced");
+    expect(syncAgeText(undefined, 1000)).toBe("Never synced");
+    expect(syncAgeText(998, 1000)).toBe("Synced just now");
+    expect(syncAgeText(880, 1000)).toBe("Synced 2m ago");
   });
 
   it("names at most the first three projects and counts the rest, however many the account sees", () => {
@@ -142,14 +214,187 @@ describe("issue inspector facts", () => {
   });
 
   it("states the site, project, assignee, and update time in text", () => {
-    const connection = { id: "j1", kind: "cloud", site: "https://your-site.atlassian.net", host: "your-site.atlassian.net", email: "a@b.c", display_name: "Sam Lee", projects: [{ key: "ABC", name: "Accounts" }], created_at: 1 } as JiraConnection;
+    const conn = connection({ email: "a@b.c", projects: [{ key: "ABC", name: "Accounts" }] });
     const now = Date.UTC(2026, 9, 1, 12, 30) / 1000;
 
-    expect(issueFacts(issue(), connection, now)).toEqual({
+    expect(issueFacts(issue(), conn, now)).toEqual({
       origin: "your-site.atlassian.net · Accounts",
       assignee: "Assigned to you",
       updated: "Updated 3h ago",
     });
     expect(issueFacts(issue({ assignee: null, updated_at: "" }), undefined, now)).toEqual({ origin: "ABC", assignee: "Unassigned", updated: "Update time unknown" });
+  });
+});
+
+describe("Git branch and PR linking", () => {
+  it("matches branches containing the exact issue key without prefix or suffix collisions", () => {
+    const branches = [
+      "main",
+      "feature/ABC-155-account-switcher",
+      "abc-155/fix",
+      "feature/ABC-1550-different",
+      "feature/XABC-155-different",
+      "ABC-155",
+    ];
+    expect(linkedBranchesForIssue("ABC-155", branches)).toEqual([
+      "feature/ABC-155-account-switcher",
+      "abc-155/fix",
+      "ABC-155",
+    ]);
+  });
+
+  it("matches pull requests by title or source branch with key boundaries", () => {
+    const pulls = [
+      pullRequest({ number: 42, title: "Fix account switcher", source_ref: "feature/ABC-155-login" }),
+      pullRequest({ number: 43, title: "ABC-1550 unrelated", source_ref: "feature/ABC-1550" }),
+      pullRequest({ number: 44, title: "Handle ABC-155 edge case", source_ref: "fix/login" }),
+    ];
+    expect(linkedPullsForIssue("ABC-155", pulls).map((pr) => pr.number)).toEqual([42, 44]);
+  });
+
+  it("expands branch templates cleanly and trims dangling separators", () => {
+    expect(expandBranchTemplate("{key}-{slug}", { key: "ABC-155", summary: "Show the account switcher!" })).toBe(
+      "ABC-155-show-the-account-switcher",
+    );
+    expect(expandBranchTemplate("feat/{project_lower}/{key_lower}-{slug}", { key: "ABC-155", summary: "Fix OAuth 2.0" })).toBe(
+      "feat/abc/abc-155-fix-oauth-2-0",
+    );
+    expect(expandBranchTemplate("", { key: "ABC-155", summary: "" })).toBe("ABC-155");
+  });
+});
+
+describe("board grouping and filtering", () => {
+  const snapshot = (): JiraBoardSnapshot => ({
+    connection: connection(),
+    boards: [
+      {
+        connection_id: "j1",
+        board_id: 7,
+        name: "Accounts Scrum",
+        board_type: "scrum",
+        project_key: "ABC",
+        columns: [
+          { name: "To Do", status_ids: ["1"] },
+          { name: "In Progress", status_ids: ["3"] },
+          { name: "Done", status_ids: ["5"] },
+        ],
+        synced_at: 1700000000,
+      },
+    ],
+    selected_board: {
+      connection_id: "j1",
+      board_id: 7,
+      name: "Accounts Scrum",
+      board_type: "scrum",
+      project_key: "ABC",
+      columns: [
+        { name: "To Do", status_ids: ["1"] },
+        { name: "In Progress", status_ids: ["3"] },
+        { name: "Done", status_ids: ["5"] },
+      ],
+      synced_at: 1700000000,
+    },
+    sprints: [],
+    selected_sprint_id: 12,
+    issues: [
+      issueDetail({ key: "ABC-101", status_id: "1", status: "To Do", status_category: "todo", assignee_id: "acc-other", assignee: "Alex Rivera", sprint_id: null }),
+      issueDetail({ key: "ABC-155", status_id: "3", status: "In Progress", status_category: "in_progress", assignee_id: "acc-sam", assignee: "Sam Lee", sprint_id: 12 }),
+      issueDetail({ key: "ABC-200", status_id: "5", status: "Done", status_category: "done", assignee_id: "acc-sam", assignee: "Sam Lee", sprint_id: 12, summary: "Ship OAuth" }),
+    ],
+    sync_state: null,
+    pending_outbox: [],
+  });
+
+  it("groups issues into board columns and filters by assignee, Git links, backlog, and query", () => {
+    const all = groupBoardIssues(snapshot(), {});
+    expect(all.map((col) => [col.name, col.issues.map((item) => item.key)])).toEqual([
+      ["To Do", ["ABC-101"]],
+      ["In Progress", ["ABC-155"]],
+      ["Done", ["ABC-200"]],
+    ]);
+
+    const mine = groupBoardIssues(snapshot(), { assignedToMe: true });
+    expect(mine.map((col) => col.issues.map((item) => item.key))).toEqual([[], ["ABC-155"], ["ABC-200"]]);
+
+    const linked = groupBoardIssues(snapshot(), {
+      linkedToRepo: true,
+      branches: ["feature/ABC-155-account-switcher"],
+      pulls: [pullRequest({ number: 50, title: "ABC-200 OAuth", source_ref: "oauth" })],
+    });
+    expect(linked.map((col) => col.issues.map((item) => item.key))).toEqual([[], ["ABC-155"], ["ABC-200"]]);
+
+    const backlog = groupBoardIssues(snapshot(), { backlogOnly: true });
+    expect(backlog.map((col) => col.issues.map((item) => item.key))).toEqual([["ABC-101"], [], []]);
+
+    const searched = groupBoardIssues(snapshot(), { query: "oauth" });
+    expect(searched.map((col) => col.issues.map((item) => item.key))).toEqual([[], [], ["ABC-200"]]);
+  });
+});
+
+describe("ADF parsing", () => {
+  it("parses headings, formatted text, lists, code blocks, blockquotes, mentions, and safe links while stripping unsafe URLs", () => {
+    const adf = JSON.stringify({
+      type: "doc",
+      version: 1,
+      content: [
+        { type: "heading", attrs: { level: 2 }, content: [{ type: "text", text: "Overview" }] },
+        {
+          type: "paragraph",
+          content: [
+            { type: "text", text: "See ", marks: [{ type: "strong" }] },
+            { type: "text", text: "docs", marks: [{ type: "link", attrs: { href: "https://example.com/spec" } }] },
+            { type: "text", text: " and " },
+            { type: "text", text: "bad", marks: [{ type: "link", attrs: { href: "javascript:alert(1)" } }] },
+            { type: "text", text: " " },
+            { type: "mention", attrs: { text: "@Sam Lee" } },
+          ],
+        },
+        {
+          type: "bulletList",
+          content: [
+            { type: "listItem", content: [{ type: "paragraph", content: [{ type: "text", text: "First item", marks: [{ type: "code" }] }] }] },
+          ],
+        },
+        { type: "codeBlock", attrs: { language: "ts" }, content: [{ type: "text", text: "const x = 1;" }] },
+        { type: "blockquote", content: [{ type: "paragraph", content: [{ type: "text", text: "Quoted", marks: [{ type: "em" }] }] }] },
+      ],
+    });
+
+    const blocks = adfBlocks(adf, "fallback");
+    expect(blocks).toEqual([
+      { type: "heading", level: 2, inlines: [{ type: "text", text: "Overview" }] },
+      {
+        type: "paragraph",
+        inlines: [
+          { type: "text", text: "See ", strong: true },
+          { type: "text", text: "docs", href: "https://example.com/spec" },
+          { type: "text", text: " and " },
+          { type: "text", text: "bad" },
+          { type: "text", text: " " },
+          { type: "mention", text: "@Sam Lee" },
+        ],
+      },
+      {
+        type: "bulletList",
+        items: [[{ type: "paragraph", inlines: [{ type: "text", text: "First item", code: true }] }]],
+      },
+      { type: "codeBlock", language: "ts", text: "const x = 1;" },
+      { type: "blockquote", blocks: [{ type: "paragraph", inlines: [{ type: "text", text: "Quoted", em: true }] }] },
+    ]);
+  });
+
+  it("falls back to plain text when ADF is missing or malformed", () => {
+    expect(adfBlocks("{not-json", "Line one\nLine two\n\nSecond para")).toEqual([
+      {
+        type: "paragraph",
+        inlines: [
+          { type: "text", text: "Line one" },
+          { type: "hardBreak" },
+          { type: "text", text: "Line two" },
+        ],
+      },
+      { type: "paragraph", inlines: [{ type: "text", text: "Second para" }] },
+    ]);
+    expect(adfBlocks(null, "")).toEqual([]);
   });
 });

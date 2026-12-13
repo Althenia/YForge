@@ -6,6 +6,8 @@ import type { AppSettings } from "../ipc/bindings/AppSettings";
 import type { CliInstall } from "../ipc/bindings/CliInstall";
 import type { ConfigValue } from "../ipc/bindings/ConfigValue";
 import type { IdentityField } from "../ipc/bindings/IdentityField";
+import type { ObjectFormat } from "../ipc/bindings/ObjectFormat";
+import type { ObjectFormatConfig } from "../ipc/bindings/ObjectFormatConfig";
 import type { PullMode } from "../ipc/bindings/PullMode";
 import type { RemoteInfo } from "../ipc/bindings/RemoteInfo";
 import { client } from "../ipc/client";
@@ -14,7 +16,7 @@ import { useApp } from "../state/app";
 import { removeRemoteCopy, type ConfirmCopy } from "../state/confirmCopy";
 import { appKeys, repoKeys } from "../state/queryKeys";
 import { SETTINGS_SECTIONS } from "../state/palette";
-import { AUTO_FETCH_OPTIONS, effectivePullMode, pullModeLabel, remoteProblem, SSH_AGENT_LABEL, sourceLabel, sshKeyLabel, THEME_OPTIONS } from "../state/settingsModel";
+import { AUTO_FETCH_OPTIONS, effectivePullMode, OBJECT_FORMAT_OPTIONS, pullModeLabel, remoteProblem, SSH_AGENT_LABEL, sourceLabel, sshKeyLabel, THEME_OPTIONS } from "../state/settingsModel";
 import { pullModes } from "../state/syncModel";
 import { crumb, matchCounts, searchSettings, settingAnchor, type SettingEntry } from "../state/settingsSearch";
 import { AiSettings } from "./AiSettings";
@@ -29,6 +31,7 @@ import { FolderGitSettings } from "./FolderGitSettings";
 import { PlatformSettings } from "./PlatformSettings";
 import { PrivacyDiagnostics } from "./PrivacyDiagnostics";
 import { ProfilesSettings } from "./ProfilesSettings";
+import { RepoJiraSettings } from "./RepoJiraSettings";
 import { RepositoriesSettings } from "./RepositoriesSettings";
 import { SettingRow } from "./SettingRow";
 import { Select } from "./Select";
@@ -145,36 +148,139 @@ function Identity(props: { path: string | null }) {
       setFailure(message(error));
     }
   };
-  const field = (label: string, key: IdentityField, pick: () => ConfigValue | undefined) => (
-    <SettingRow id={props.path === null ? `identity-${key}` : undefined} title={label} note={props.path === null ? "Written on commits in every repository." : "Written on commits in this repository."}>
-      <TextSetting
-        label={label}
-        value={pick()?.value ?? ""}
-        placeholder="Not set"
-        suffix={pick() === undefined ? undefined : sourceLabel(pick() as ConfigValue)}
-        onCommit={(next) => void write(key, next.trim() === "" ? null : next)}
-      />
-      <Show when={props.path !== null && pick()?.source === "repository"}>
-        <button type="button" class="btn sm" onClick={() => void write(key, null)}>
-          Remove override
-        </button>
-      </Show>
-    </SettingRow>
-  );
-  return (
-    <>
-      <h3>Identity</h3>
-      {field("Name", "name", () => identity.data?.name)}
-      {field("Email", "email", () => identity.data?.email)}
-      <Show when={failure()}>{(text) => <p class="field-note error" role="alert">{text()}</p>}</Show>
-      <Show when={props.path === null}>
+  const hasOverride = () =>
+    identity.data?.name.source === "repository" || identity.data?.email.source === "repository";
+
+  const field = (label: string, key: IdentityField, pick: () => ConfigValue | undefined) => {
+    if (props.path === null) {
+      return (
+        <SettingRow id={`identity-${key}`} title={label} note="Written on commits in every repository.">
+          <TextSetting
+            label={label}
+            value={pick()?.value ?? ""}
+            placeholder="Not set"
+            suffix={pick() === undefined ? undefined : sourceLabel(pick() as ConfigValue)}
+            onCommit={(next) => void write(key, next.trim() === "" ? null : next)}
+          />
+        </SettingRow>
+      );
+    }
+    return (
+      <div class="setting">
+        <div class="setting-text">
+          <span class="setting-title-row">
+            <span class="setting-title">{label}</span>
+            <Show when={pick()}>
+              {(value) => (
+                <span class="source-badge" classList={{ override: value().source === "repository" }}>
+                  {sourceLabel(value())}
+                </span>
+              )}
+            </Show>
+          </span>
+          <span class="setting-note">Written on commits in this repository.</span>
+        </div>
+        <div class="setting-control">
+          <TextSetting
+            label={label}
+            value={pick()?.value ?? ""}
+            placeholder="Not set"
+            onCommit={(next) => void write(key, next.trim() === "" ? null : next)}
+          />
+          <Show when={pick()?.source === "repository"}>
+            <button type="button" class="btn sm" onClick={() => void write(key, null)}>
+              Reset override
+            </button>
+          </Show>
+        </div>
+      </div>
+    );
+  };
+
+  if (props.path === null) {
+    return (
+      <>
+        <h3>Identity</h3>
+        {field("Name", "name", () => identity.data?.name)}
+        {field("Email", "email", () => identity.data?.email)}
+        <Show when={failure()}>{(text) => <p class="field-note error" role="alert">{text()}</p>}</Show>
         <p class="field-note">Saved with <code>git config --global</code>.</p>
-      </Show>
-      <Show when={props.path !== null}>
+      </>
+    );
+  }
+
+  return (
+    <section class="settings-card" aria-label="Identity">
+      <div class="settings-card-head">
+        <div class="settings-card-head-title">
+          <h3>Identity</h3>
+        </div>
+        <div class="settings-card-head-meta">
+          <Show when={identity.data}>
+            <span class="status-chip" classList={{ info: hasOverride() }}>
+              {hasOverride() ? "Overridden locally" : "Inherited"}
+            </span>
+          </Show>
+        </div>
+      </div>
+      <div class="settings-card-body">
+        {field("Name", "name", () => identity.data?.name)}
+        {field("Email", "email", () => identity.data?.email)}
+        <Show when={failure()}>{(text) => <p class="field-note error" role="alert">{text()}</p>}</Show>
         <p class="field-note">
           <Icon name="check" /> Changes are saved automatically to <code>.git/config</code>
         </p>
+      </div>
+    </section>
+  );
+}
+
+function ObjectFormatSetting(props: { path: string | null; inline?: boolean }) {
+  const queryClient = useQueryClient();
+  const key = () => (props.path === null ? appKeys.objectFormat : repoKeys.objectFormat(props.path));
+  const query = useQuery(() => ({ queryKey: key(), queryFn: () => client.objectFormatRead(props.path) }));
+  const [failure, setFailure] = createSignal<string | undefined>();
+  const save = useMutation(() => ({
+    mutationFn: (format: ObjectFormat) => client.objectFormatWrite(props.path, format),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: key() }),
+  }));
+  const write = async (format: ObjectFormat) => {
+    setFailure(undefined);
+    try {
+      await save.mutateAsync(format);
+    } catch (error) {
+      setFailure(message(error));
+    }
+  };
+  const current = (): ObjectFormatConfig =>
+    query.data ?? { format: "sha1", source: "unset", can_change: props.path === null };
+  const format = () => current().format;
+  const canChange = () => current().can_change;
+  const note = () => {
+    if (props.path === null) {
+      return "Object hash format for new repositories (init.defaultObjectFormat). Existing repositories keep their own format.";
+    }
+    return canChange()
+      ? "Object hash format for this repository. Can be changed before the first commit or staged change."
+      : "Object hash format for this repository. Git fixes this once a repository has commits or staged changes.";
+  };
+
+  return (
+    <>
+      <Show when={props.path !== null && props.inline !== true}>
+        <h3>Hash algorithm</h3>
       </Show>
+      <SettingRow id={props.path === null ? "object-format" : undefined} title="Hash algorithm" note={note()}>
+        <Select
+          label="Hash algorithm"
+          value={format()}
+          options={OBJECT_FORMAT_OPTIONS}
+          disabled={save.isPending || (props.path !== null && !canChange())}
+          disabledReason={props.path !== null && !canChange() ? "Hash algorithm cannot be changed after commits or staged changes exist" : undefined}
+          onChange={(value) => void write(value as ObjectFormat)}
+        />
+      </SettingRow>
+      <Show when={failure()}>{(text) => <p class="field-note error" role="alert">{text()}</p>}</Show>
     </>
   );
 }
@@ -264,45 +370,58 @@ function Remotes(props: { path: string }) {
     }
   };
 
+  const count = () => (remotes.data ?? []).length;
+
   return (
-    <>
-      <h3>Remotes</h3>
-      <p class="setting-note">Where this repository fetches from and pushes to.</p>
-      <ul class="remotes">
-        <For each={remotes.data ?? []} fallback={<li class="setting-note">No remotes configured.</li>}>
-          {(remote) => (
-            <li>
-              <span class="ref">{remote.name}</span>
-              <span class="remote-url path-line" title={remote.fetch_url}>
-                <bdi dir="ltr">{remote.fetch_url}</bdi>
-              </span>
-              <span class="setting-note">{remote.push_url === null ? "fetch and push" : `push to ${remote.push_url}`}</span>
-              <span class="recent-acts">
-                <button type="button" class="btn sm" onClick={() => setEditing({ original: remote.name, name: remote.name, url: remote.fetch_url })}>
-                  Edit
-                </button>
-                <button type="button" class="btn sm text-danger" onClick={() => setPendingRemoval(remote)}>
-                  Remove
-                </button>
-              </span>
-            </li>
-          )}
-        </For>
-      </ul>
-      <Show
-        when={editing()}
-        keyed
-        fallback={
-          <button type="button" class="btn" onClick={() => setEditing({ original: undefined, name: "", url: "" })}>
-            Add remote…
-          </button>
-        }
-      >
-        {(draft) => <RemoteForm initial={draft} onSubmit={save} onCancel={() => setEditing(undefined)} />}
-      </Show>
-      <Show when={failure()}>{(text) => <p class="field-note error" role="alert">{text()}</p>}</Show>
-      <Show when={copy()}>{(value) => <ConfirmDialog copy={value()} onConfirm={() => void confirmRemoval()} onCancel={() => setPendingRemoval(undefined)} />}</Show>
-    </>
+    <section class="settings-card" aria-label="Remotes">
+      <div class="settings-card-head">
+        <div class="settings-card-head-title">
+          <h3>Remotes</h3>
+        </div>
+        <div class="settings-card-head-meta">
+          <span class="status-chip">
+            {count() === 0 ? "No remotes" : `${count()} ${count() === 1 ? "remote" : "remotes"}`}
+          </span>
+        </div>
+      </div>
+      <div class="settings-card-body">
+        <p class="setting-note">Where this repository fetches from and pushes to.</p>
+        <ul class="remotes">
+          <For each={remotes.data ?? []} fallback={<li class="setting-note">No remotes configured.</li>}>
+            {(remote) => (
+              <li>
+                <span class="ref">{remote.name}</span>
+                <span class="remote-url path-line" title={remote.fetch_url}>
+                  <bdi dir="ltr">{remote.fetch_url}</bdi>
+                </span>
+                <span class="remote-role">{remote.push_url === null ? "fetch and push" : `push to ${remote.push_url}`}</span>
+                <span class="recent-acts">
+                  <button type="button" class="btn sm" onClick={() => setEditing({ original: remote.name, name: remote.name, url: remote.fetch_url })}>
+                    Edit
+                  </button>
+                  <button type="button" class="btn sm text-danger" onClick={() => setPendingRemoval(remote)}>
+                    Remove
+                  </button>
+                </span>
+              </li>
+            )}
+          </For>
+        </ul>
+        <Show
+          when={editing()}
+          keyed
+          fallback={
+            <button type="button" class="btn remotes-add" onClick={() => setEditing({ original: undefined, name: "", url: "" })}>
+              Add remote…
+            </button>
+          }
+        >
+          {(draft) => <RemoteForm initial={draft} onSubmit={save} onCancel={() => setEditing(undefined)} />}
+        </Show>
+        <Show when={failure()}>{(text) => <p class="field-note error" role="alert">{text()}</p>}</Show>
+        <Show when={copy()}>{(value) => <ConfirmDialog copy={value()} onConfirm={() => void confirmRemoval()} onCancel={() => setPendingRemoval(undefined)} />}</Show>
+      </div>
+    </section>
   );
 }
 
@@ -314,10 +433,39 @@ const pullOptions = pullModes.map((entry) => ({ value: entry.mode, label: pullMo
 export function SettingsView(props: { section: string }) {
   const app = useApp();
   const [failure, setFailure] = createSignal<string | undefined>();
+  const [jiraRepoScope, setJiraRepoScope] = createSignal(false);
+  createEffect(() => {
+    if (props.section !== "jira") setJiraRepoScope(false);
+  });
+
   const repository = () => app.activePath();
-  const scope = () => (props.section === "repository" && repository() !== undefined ? "repository" : "all");
   const section = () => (props.section === "repository" ? "git" : props.section);
+  const scope = (): "all" | "repository" => {
+    if (repository() === undefined) return "all";
+    if (props.section === "repository") return "repository";
+    if (props.section === "jira" && jiraRepoScope()) return "repository";
+    return "all";
+  };
   const settings = () => app.settings();
+
+  const openAllScope = () => {
+    setJiraRepoScope(false);
+    app.openSettings(section());
+  };
+
+  const openRepositoryScope = () => {
+    if (section() === "jira") {
+      setJiraRepoScope(true);
+      return;
+    }
+    setJiraRepoScope(false);
+    app.openSettings("repository");
+  };
+
+  const openJiraAll = () => {
+    setJiraRepoScope(false);
+    app.openSettings("jira");
+  };
 
   const change = async (patch: Partial<AppSettings>) => {
     setFailure(await app.saveSettings({ ...settings(), ...patch }));
@@ -337,6 +485,26 @@ export function SettingsView(props: { section: string }) {
     const next = { pull_mode: current?.pull_mode ?? null, ssh_key_path: key, ...(current?.submodule_update_on_fetch === true ? { submodule_update_on_fetch: true as const } : {}) };
     setFailure(await app.saveRepoSettings(path, next));
   };
+  const setSubmoduleUpdateOnFetch = async (enabled: boolean) => {
+    const path = repository();
+    const current = overrideMode();
+    if (path === undefined) return;
+    const next = {
+      pull_mode: current?.pull_mode ?? null,
+      ...(current?.ssh_key_path !== undefined ? { ssh_key_path: current.ssh_key_path } : {}),
+      ...(enabled ? { submodule_update_on_fetch: true as const } : {}),
+    };
+    setFailure(await app.saveRepoSettings(path, next));
+  };
+  const hasSyncOverrides = () => {
+    const current = overrideMode();
+    return (
+      (current?.pull_mode !== null && current?.pull_mode !== undefined) ||
+      (current?.ssh_key_path !== null && current?.ssh_key_path !== undefined) ||
+      current?.submodule_update_on_fetch === true
+    );
+  };
+
   const sshKeys = useSshKeys();
   const navigation = SETTINGS_SECTIONS.filter((entry) => entry.id !== "repository");
   const [query, setQuery] = createSignal("");
@@ -346,6 +514,7 @@ export function SettingsView(props: { section: string }) {
   const [pending, setPending] = createSignal<SettingEntry | undefined>();
   const choose = (entry: SettingEntry) => {
     setQuery("");
+    setJiraRepoScope(false);
     setPending(entry);
     app.openSettings(entry.section);
   };
@@ -393,6 +562,7 @@ export function SettingsView(props: { section: string }) {
                 classList={{ on: !searching() && section() === entry.id, dim: searching() && (counts()[entry.id] ?? 0) === 0 }}
                 onClick={() => {
                   setQuery("");
+                  setJiraRepoScope(false);
                   app.openSettings(entry.id);
                 }}
               >
@@ -427,12 +597,12 @@ export function SettingsView(props: { section: string }) {
         </Show>
         <Show when={!searching()}>
           <div class="settings-scope" role="tablist" aria-label="Settings scope">
-            <button type="button" role="tab" aria-selected={scope() === "all"} classList={{ on: scope() === "all" }} onClick={() => app.openSettings(section())}>
+            <button type="button" role="tab" aria-selected={scope() === "all"} classList={{ on: scope() === "all" }} onClick={openAllScope}>
               All repositories
             </button>
             <Show when={repository()}>
               {(path) => (
-                <button type="button" role="tab" aria-selected={scope() === "repository"} classList={{ on: scope() === "repository" }} onClick={() => app.openSettings("repository")}>
+                <button type="button" role="tab" aria-selected={scope() === "repository"} classList={{ on: scope() === "repository" }} onClick={openRepositoryScope}>
                   This repository: {basename(path())}
                 </button>
               )}
@@ -441,36 +611,74 @@ export function SettingsView(props: { section: string }) {
         </Show>
         <Switch>
           <Match when={searching()}>{null}</Match>
+          <Match when={scope() === "repository" && section() === "jira" && repository()}>
+            {(path) => (
+              <div class="settings-cards">
+                <div class="settings-scope-banner">
+                  <h2>Jira · {basename(path())}</h2>
+                  <button type="button" class="btn sm" onClick={openJiraAll}>
+                    All repositories → Jira
+                  </button>
+                </div>
+                <p class="setting-note">Repository-specific Jira site, project keys, default board, and branch template.</p>
+                <RepoJiraSettings path={path()} onOpenConnections={openJiraAll} />
+              </div>
+            )}
+          </Match>
           <Match when={scope() === "repository" && repository()}>
             {(path) => (
-              <>
+              <div class="settings-cards">
                 <h2>Repository settings</h2>
                 <Identity path={path()} />
                 <Remotes path={path()} />
-                <h3>Pull mode override</h3>
-                <SettingRow title="Pull mode" note="Strategy used when pulling into branches of this repository.">
-                  <Select
-                    label="Pull mode override"
-                    value={overrideMode()?.pull_mode ?? ""}
-                    options={[
-                      { value: "", label: `Inherit · ${pullModeLabel(effectivePullMode(settings(), undefined).mode)}` },
-                      ...pullOptions,
-                    ]}
-                    onChange={(value) => void setOverride(value === "" ? null : (value as PullMode))}
-                  />
-                </SettingRow>
-                <h3>SSH</h3>
-                <SettingRow title="SSH key" note="Key used to reach this repository's remotes over SSH. It overrides the app-wide key.">
-                  <SshKeyPicker
-                    label="SSH key override"
-                    value={overrideMode()?.ssh_key_path}
-                    blankLabel={`Inherit · ${settings().ssh_key_path === null || settings().ssh_key_path === undefined ? SSH_AGENT_LABEL : sshKeyLabel(settings().ssh_key_path, sshKeys.data ?? [])}`}
-                    onChange={(key) => void setRepoKey(key)}
-                  />
-                </SettingRow>
+                <section class="settings-card" aria-label="Sync & SSH">
+                  <div class="settings-card-head">
+                    <div class="settings-card-head-title">
+                      <h3>Sync &amp; SSH</h3>
+                    </div>
+                    <div class="settings-card-head-meta">
+                      <span class="status-chip" classList={{ info: hasSyncOverrides() }}>
+                        {hasSyncOverrides() ? "Custom overrides" : "Inheriting defaults"}
+                      </span>
+                    </div>
+                  </div>
+                  <div class="settings-card-body">
+                    <SettingRow title="Pull mode" note="Strategy used when pulling into branches of this repository.">
+                      <Select
+                        label="Pull mode override"
+                        value={overrideMode()?.pull_mode ?? ""}
+                        options={[
+                          { value: "", label: `Inherit · ${pullModeLabel(effectivePullMode(settings(), undefined).mode)}` },
+                          ...pullOptions,
+                        ]}
+                        onChange={(value) => void setOverride(value === "" ? null : (value as PullMode))}
+                      />
+                    </SettingRow>
+                    <SettingRow title="SSH key" note="Key used to reach this repository's remotes over SSH. It overrides the app-wide key.">
+                      <SshKeyPicker
+                        label="SSH key override"
+                        value={overrideMode()?.ssh_key_path}
+                        blankLabel={`Inherit · ${settings().ssh_key_path === null || settings().ssh_key_path === undefined ? SSH_AGENT_LABEL : sshKeyLabel(settings().ssh_key_path, sshKeys.data ?? [])}`}
+                        onChange={(key) => void setRepoKey(key)}
+                      />
+                    </SettingRow>
+                    <SettingRow title="Submodules" note="Update initialized submodules automatically when fetching.">
+                      <button
+                        type="button"
+                        role="switch"
+                        class="switch"
+                        aria-label="Update submodules on fetch"
+                        aria-checked={overrideMode()?.submodule_update_on_fetch === true}
+                        onClick={() => void setSubmoduleUpdateOnFetch(overrideMode()?.submodule_update_on_fetch !== true)}
+                      />
+                    </SettingRow>
+                    <ObjectFormatSetting path={path()} inline />
+                  </div>
+                </section>
                 <LfsSettings path={path()} />
                 <GitFlowSettings path={path()} />
-              </>
+                <RepoJiraSettings path={path()} onOpenConnections={openJiraAll} />
+              </div>
             )}
           </Match>
           <Match when={section() === "general"}>
@@ -486,6 +694,7 @@ export function SettingsView(props: { section: string }) {
             <SettingRow id="default-branch" title="Default branch" note="Name of the first branch in repositories you create.">
               <TextSetting label="Default branch" value={settings().default_branch} onCommit={(value) => void change({ default_branch: value })} />
             </SettingRow>
+            <ObjectFormatSetting path={null} />
             <SettingRow id="pull-mode" title="Pull mode" note="Strategy used by Pull unless a repository overrides it.">
               <Select
                 label="Pull mode"

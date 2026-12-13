@@ -1,0 +1,152 @@
+import type { JiraBoard as JiraBoardModel } from "../ipc/bindings/JiraBoard";
+import type { JiraBoardSnapshot } from "../ipc/bindings/JiraBoardSnapshot";
+import type { JiraConnection } from "../ipc/bindings/JiraConnection";
+import type { PullRequest } from "../ipc/bindings/PullRequest";
+
+export const jiraBoardConnectionFixture: JiraConnection = {
+  id: "j1",
+  kind: "cloud",
+  auth_method: "oauth_cloud",
+  account_id: "acc-sam",
+  cloud_id: "cloud-1",
+  site: "https://your-site.atlassian.net",
+  host: "your-site.atlassian.net",
+  email: "sam@example.com",
+  display_name: "Sam Lee",
+  projects: [{ key: "ABC", name: "Accounts" }],
+  enabled: true,
+  last_synced_at: 1700000000,
+  sync_error: null,
+  created_at: 1,
+};
+
+export const jiraBoard1Fixture: JiraBoardModel = {
+  connection_id: "j1",
+  board_id: 7,
+  name: "Accounts Scrum",
+  board_type: "scrum",
+  project_key: "ABC",
+  columns: [
+    { name: "To Do", status_ids: ["1"] },
+    { name: "In Progress", status_ids: ["3"] },
+    { name: "Done", status_ids: ["5"] },
+  ],
+  synced_at: 1700000000,
+};
+
+export const jiraBoard2Fixture: JiraBoardModel = {
+  connection_id: "j1",
+  board_id: 9,
+  name: "Platform Kanban",
+  board_type: "kanban",
+  project_key: "ABC",
+  columns: [
+    { name: "To Do", status_ids: ["1"] },
+    { name: "Done", status_ids: ["5"] },
+  ],
+  synced_at: 1700000000,
+};
+
+export const jiraBoardSnapshotFixture = (overrides: Partial<JiraBoardSnapshot> = {}): JiraBoardSnapshot => ({
+  connection: jiraBoardConnectionFixture,
+  boards: [jiraBoard1Fixture, jiraBoard2Fixture],
+  selected_board: jiraBoard1Fixture,
+  sprints: [
+    {
+      connection_id: "j1",
+      sprint_id: 12,
+      board_id: 7,
+      name: "Sprint 12",
+      state: "active",
+      start_date: null,
+      end_date: null,
+      synced_at: 1700000000,
+    },
+    {
+      connection_id: "j1",
+      sprint_id: 13,
+      board_id: 7,
+      name: "Sprint 13",
+      state: "future",
+      start_date: null,
+      end_date: null,
+      synced_at: 1700000000,
+    },
+  ],
+  selected_sprint_id: 12,
+  issues: [
+    {
+      connection_id: "j1",
+      key: "ABC-101",
+      issue_id: "101",
+      summary: "Backlog cleanup task",
+      description_adf: null,
+      description_text: "",
+      status_id: "1",
+      status: "To Do",
+      status_category: "todo",
+      issue_type: "Task",
+      priority: "Medium",
+      project: "ABC",
+      assignee_id: "acc-alex",
+      assignee: "Alex Rivera",
+      sprint_id: null,
+      board_id: 7,
+      labels: [],
+      parent_key: null,
+      updated_at: "2026-10-01T09:00:00.000+0000",
+      web_url: "https://your-site.atlassian.net/browse/ABC-101",
+      synced_at: 1700000000,
+    },
+    {
+      connection_id: "j1",
+      key: "ABC-155",
+      issue_id: "155",
+      summary: "Show the account switcher",
+      description_adf: null,
+      description_text: "",
+      status_id: "3",
+      status: "In Progress",
+      status_category: "in_progress",
+      issue_type: "Story",
+      priority: "High",
+      project: "ABC",
+      assignee_id: "acc-sam",
+      assignee: "Sam Lee",
+      sprint_id: 12,
+      board_id: 7,
+      labels: ["auth"],
+      parent_key: null,
+      updated_at: "2026-10-01T09:30:00.000+0000",
+      web_url: "https://your-site.atlassian.net/browse/ABC-155",
+      synced_at: 1700000000,
+    },
+  ],
+  sync_state: {
+    connection_id: "j1",
+    scope_key: "board:7",
+    cursor: null,
+    etag: null,
+    last_synced_at: 1700000000,
+    last_error: null,
+  },
+  pending_outbox: [],
+  ...overrides,
+});
+
+export const jiraBoardPullsFixture: PullRequest[] = [
+  {
+    draft: false,
+    number: 42,
+    title: "ABC-155 account switcher",
+    body: "",
+    state: "open",
+    source_ref: "feature/ABC-155-switcher",
+    target_ref: "main",
+    author: "sam",
+    created_at: "2026-10-01T09:00:00Z",
+    updated_at: "2026-10-01T09:30:00Z",
+    mergeable: true,
+    web_url: "https://github.com/org/repo/pull/42",
+  },
+];

@@ -30,7 +30,22 @@ afterEach(async () => {
 
 const gitlab: PlatformConnection = { id: "c1", kind: "gitlab", host: "gitlab.corp-a.com", name: "GitLab", insecure_tls: false, created_at: 1, auth_method: "token", oauth_client_id: null, login: null };
 const bitbucket: PlatformConnection = { id: "c2", kind: "bitbucket", host: "bitbucket.corp-b.com", name: "Bitbucket", insecure_tls: false, created_at: 2, auth_method: "token", oauth_client_id: null, login: null };
-const site: JiraConnection = { id: "j1", kind: "cloud", site: "https://your-site.atlassian.net", host: "your-site.atlassian.net", email: "a@b.c", display_name: "V", projects: [{ key: "ABC", name: "Accounts" }], created_at: 1 };
+const site: JiraConnection = {
+  id: "j1",
+  kind: "cloud",
+  auth_method: "api_token",
+  account_id: null,
+  cloud_id: null,
+  site: "https://your-site.atlassian.net",
+  host: "your-site.atlassian.net",
+  email: "a@b.c",
+  display_name: "V",
+  projects: [{ key: "ABC", name: "Accounts" }],
+  enabled: true,
+  last_synced_at: null,
+  sync_error: null,
+  created_at: 1,
+};
 
 const pull = (connection: string, number: number, title: string, overrides: Partial<LaunchpadPull> = {}): LaunchpadPull => ({
   connection_id: connection,

@@ -8,10 +8,10 @@ use yforge_core::{
     ActivityEntry, AmendInfo, AppInfo, AppSettings, AppUiPrefs, AuthPromptEvent, AuthReply,
     CheckoutOutcome, CheckoutTarget, CloneOptions, CommitBrief, CommitDetails, ConflictFile,
     ConflictSide, CrashRecord, CrashReport, ErrorPayload, FileDiff, ForceLease, ForcePushPlan,
-    GraphPage, Identity, IdentityField, IntegrationPreview, MergeMode, OperationKind,
-    OperationOutcome, OperationProgress, PullMode, PullOutcome, RecentRepo, RecentStatus,
-    RemoteInfo, RepoChanged, RepoSettings, RepoSnapshot, ResetMode, SearchResult, StashRestore,
-    TabSession, UsageRecord,
+    GraphPage, Identity, IdentityField, IntegrationPreview, MergeMode, ObjectFormat,
+    ObjectFormatConfig, OperationKind, OperationOutcome, OperationProgress, PullMode, PullOutcome,
+    RecentRepo, RecentStatus, RemoteInfo, RepoChanged, RepoSettings, RepoSnapshot, ResetMode,
+    SearchResult, StashRestore, TabSession, UsageRecord,
 };
 use yforge_core::{
     AiFeature, AiFeatureConfig, AiFeatureSummary, AiSignInEvent, AiSignInMethod, ApiKeyChange,
@@ -111,6 +111,8 @@ fn export_all(dir: &Path) {
     TabSession::export_all(&config).expect("export TabSession");
     Identity::export_all(&config).expect("export Identity");
     IdentityField::export_all(&config).expect("export IdentityField");
+    ObjectFormat::export_all(&config).expect("export ObjectFormat");
+    ObjectFormatConfig::export_all(&config).expect("export ObjectFormatConfig");
     RemoteInfo::export_all(&config).expect("export RemoteInfo");
     SearchResult::export_all(&config).expect("export SearchResult");
     CrashRecord::export_all(&config).expect("export CrashRecord");
@@ -205,11 +207,34 @@ fn export_all(dir: &Path) {
     CreatePull::export_all(&config).expect("export CreatePull");
     MatchedRepo::export_all(&config).expect("export MatchedRepo");
     JiraKind::export_all(&config).expect("export JiraKind");
+    yforge_core::JiraAuthMethod::export_all(&config).expect("export JiraAuthMethod");
+    yforge_core::AtlassianAuthKind::export_all(&config).expect("export AtlassianAuthKind");
+    yforge_core::AtlassianAccount::export_all(&config).expect("export AtlassianAccount");
+    yforge_core::AtlassianOAuthOptions::export_all(&config).expect("export AtlassianOAuthOptions");
+    yforge_core::AtlassianOAuthStage::export_all(&config).expect("export AtlassianOAuthStage");
+    yforge_core::AtlassianOAuthEvent::export_all(&config).expect("export AtlassianOAuthEvent");
+    yforge_core::AtlassianDiscoveredSite::export_all(&config)
+        .expect("export AtlassianDiscoveredSite");
+    yforge_core::AtlassianSignInResult::export_all(&config).expect("export AtlassianSignInResult");
     JiraProject::export_all(&config).expect("export JiraProject");
     JiraConnection::export_all(&config).expect("export JiraConnection");
     JiraStatusCategory::export_all(&config).expect("export JiraStatusCategory");
     JiraIssue::export_all(&config).expect("export JiraIssue");
     JiraIssueLookup::export_all(&config).expect("export JiraIssueLookup");
+    yforge_core::RepoJiraBinding::export_all(&config).expect("export RepoJiraBinding");
+    yforge_core::JiraBoardColumn::export_all(&config).expect("export JiraBoardColumn");
+    yforge_core::JiraBoard::export_all(&config).expect("export JiraBoard");
+    yforge_core::JiraSprint::export_all(&config).expect("export JiraSprint");
+    yforge_core::JiraIssueDetail::export_all(&config).expect("export JiraIssueDetail");
+    yforge_core::JiraTransition::export_all(&config).expect("export JiraTransition");
+    yforge_core::JiraComment::export_all(&config).expect("export JiraComment");
+    yforge_core::JiraOutboxOp::export_all(&config).expect("export JiraOutboxOp");
+    yforge_core::JiraOutboxStatus::export_all(&config).expect("export JiraOutboxStatus");
+    yforge_core::JiraOutboxItem::export_all(&config).expect("export JiraOutboxItem");
+    yforge_core::JiraSyncState::export_all(&config).expect("export JiraSyncState");
+    yforge_core::JiraBoardSnapshot::export_all(&config).expect("export JiraBoardSnapshot");
+    yforge_core::JiraIssueFull::export_all(&config).expect("export JiraIssueFull");
+    yforge_core::JiraAssignableUser::export_all(&config).expect("export JiraAssignableUser");
     PullRole::export_all(&config).expect("export PullRole");
     LaunchpadPull::export_all(&config).expect("export LaunchpadPull");
     LaunchpadPulls::export_all(&config).expect("export LaunchpadPulls");

@@ -18,6 +18,14 @@ describe("failure notice formatter", () => {
     expect(failureNotice(error)).toBe("Push failed: the remote rejected the push");
   });
 
+  it("formats algorithm_mismatch concisely without leaking raw Git output", () => {
+    const error = new IpcError({ kind: "algorithm_mismatch", message: "raw", output: "fatal: the remote end hung up unexpectedly" }, "push");
+    const notice = failureNotice(error);
+    expect(notice).toBe("Push failed: the remote uses a different hash algorithm");
+    expect(notice.length).toBeLessThanOrEqual(80);
+    expect(notice).not.toContain("fatal:");
+  });
+
   it("words an uninitialized folder as not a Git repository", () => {
     const error = new IpcError({ kind: "uninitialized_folder", message: "raw", output: "fatal: not a git repository: '/Users/viadz/Workspace/new'" }, "repo_open");
     expect(failureNotice(error)).toBe("Open repository failed: not a Git repository");

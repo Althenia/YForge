@@ -1,5 +1,6 @@
 import type { AppSettings } from "../ipc/bindings/AppSettings";
 import type { ConfigValue } from "../ipc/bindings/ConfigValue";
+import type { ObjectFormat } from "../ipc/bindings/ObjectFormat";
 import type { PullMode } from "../ipc/bindings/PullMode";
 import type { RepoSettings } from "../ipc/bindings/RepoSettings";
 import type { SigningFormat } from "../ipc/bindings/SigningFormat";
@@ -34,6 +35,14 @@ export const TERMINAL_APP_OPTIONS: ReadonlyArray<{ value: AppSettings["terminal_
   { value: "integrated", label: "YForge terminal" },
   { value: "external", label: "External terminal" },
 ];
+
+export const OBJECT_FORMAT_OPTIONS: ReadonlyArray<{ value: ObjectFormat; label: string }> = [
+  { value: "sha1", label: "SHA-1" },
+  { value: "sha256", label: "SHA-256" },
+];
+
+export const objectFormatLabel = (format: ObjectFormat): string =>
+  OBJECT_FORMAT_OPTIONS.find((entry) => entry.value === format)?.label ?? format;
 
 export const defaultSettings: AppSettings = {
   theme: "system",

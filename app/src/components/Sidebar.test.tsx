@@ -625,11 +625,17 @@ describe("sidebar multi-select", () => {
 const site = (overrides: Partial<JiraConnection> = {}): JiraConnection => ({
   id: "j1",
   kind: "cloud",
+  auth_method: "api_token",
+  account_id: null,
+  cloud_id: null,
   site: "https://your-site.atlassian.net",
   host: "your-site.atlassian.net",
   email: "you@example.com",
   display_name: "Sam Lee",
   projects: [{ key: "ABC", name: "Accounts" }],
+  enabled: true,
+  last_synced_at: null,
+  sync_error: null,
   created_at: 1,
   ...overrides,
 });
@@ -668,7 +674,8 @@ function mountJira(connections: JiraConnection[], issues: Record<string, JiraIss
     state: createJiraIssues(),
     chips: createIssueChips(() => shape.branches),
     openSettings: () => calls.push(["jira-settings"]),
-    select: (key) => calls.push(["jira-select", key]),
+    openBoard: () => calls.push(["jira-board"]),
+    select: (key, connectionId) => calls.push(["jira-select", key, connectionId]),
     openInBrowser: (target) => calls.push(["jira-open", target.web_url]),
   }));
 }
@@ -717,10 +724,27 @@ describe("sidebar Jira issues", () => {
     await flush();
 
     const items = [...document.querySelectorAll('[role="menuitem"]')].map((item) => item.textContent);
-    expect(items).toEqual(["Create branch from ABC-155…", "Open in browser"]);
+    expect(items).toEqual(["Create branch from ABC-155…", "Open in browser", "Open board"]);
     (document.querySelectorAll('[role="menuitem"]')[0] as HTMLElement).click();
     await flush();
     expect(calls.some((call) => call[0] === "branch-from-issue")).toBe(true);
+  });
+
+  it("opens the Jira board from the section header and issue context menu", async () => {
+    const { host, calls } = mountJira([site()], { j1: [issue()] });
+    await flush(60);
+
+    const section = issuesSection(host) as HTMLElement;
+    section.querySelector<HTMLButtonElement>('button[aria-label="Open Jira board"]')?.click();
+    expect(calls).toContainEqual(["jira-board"]);
+
+    const row = section.querySelector('[data-nav="issue:ABC-155"]') as HTMLElement;
+    row.dispatchEvent(new KeyboardEvent("keydown", { key: "F10", shiftKey: true, bubbles: true }));
+    await flush();
+    const boardItem = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) => item.textContent === "Open board");
+    boardItem?.click();
+    await flush();
+    expect(calls.filter((call) => call[0] === "jira-board")).toHaveLength(2);
   });
 
   it("opens the issue inspector when a row is clicked or activated with Enter, and marks the open one", async () => {
@@ -731,7 +755,7 @@ describe("sidebar Jira issues", () => {
     row.click();
     row.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
 
-    expect(calls.filter((call) => call[0] === "jira-select")).toEqual([["jira-select", "ABC-155"], ["jira-select", "ABC-155"]]);
+    expect(calls.filter((call) => call[0] === "jira-select")).toEqual([["jira-select", "ABC-155", "j1"], ["jira-select", "ABC-155", "j1"]]);
     expect(row.getAttribute("aria-current")).toBe("true");
     expect(document.querySelector('[role="menuitem"]')).toBeNull();
   });
@@ -744,7 +768,7 @@ describe("sidebar Jira issues", () => {
   });
 
   it("states a failing site in text, keeps the issues of the other sites, and offers Retry and Edit connection for a refused token", async () => {
-    const { host, calls } = mountJira([site(), site({ id: "j2", host: "jira.corp-b.internal", kind: "data_center", email: null })], {
+    const { host, calls } = mountJira([site(), site({ id: "j2", host: "jira.corp-b.internal", kind: "data_center", auth_method: "pat", email: null })], {
       j1: [issue()],
       j2: { kind: "auth_failed", message: "Authentication failed for jira.corp-b.internal" },
     });

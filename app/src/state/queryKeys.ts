@@ -9,6 +9,7 @@ export const appKeys = {
   uiPrefs: ["app-ui-prefs"] as const,
   sshKeys: ["ssh-keys"] as const,
   folderConfigs: ["folder-git-configs"] as const,
+  objectFormat: ["object-format"] as const,
 };
 
 export const gitHostKeys = {
@@ -43,6 +44,16 @@ export const jiraKeys = {
   issues: (id: string) => ["jira", "issues", id] as const,
   keys: (texts: readonly string[]) => ["jira", "keys", texts] as const,
   lookup: (keys: readonly string[]) => ["jira", "lookup", keys] as const,
+  atlassianAccounts: ["jira", "atlassian-accounts"] as const,
+  oauthOptions: ["jira", "oauth-options"] as const,
+  repoBinding: (path: string) => ["jira", "repo-binding", path] as const,
+  boards: (connectionId: string, projectKey?: string | null) => ["jira", "boards", connectionId, projectKey ?? ""] as const,
+  boardSnapshot: (connectionId: string, boardId: number | null, sprintId?: number | null) =>
+    ["jira", "board-snapshot", connectionId, boardId ?? "", sprintId ?? ""] as const,
+  issueDetail: (connectionId: string, issueKey: string) => ["jira", "issue-detail", connectionId, issueKey] as const,
+  transitions: (connectionId: string, issueKey: string) => ["jira", "transitions", connectionId, issueKey] as const,
+  assignableUsers: (connectionId: string, projectKey: string) => ["jira", "assignable-users", connectionId, projectKey] as const,
+  outbox: (connectionId: string, issueKey?: string | null) => ["jira", "outbox", connectionId, issueKey ?? ""] as const,
 };
 
 export const launchpadKeys = {
@@ -81,6 +92,7 @@ export const repoKeys = {
   snapshots: (path: string) => ["repo", path, "snapshots"] as const,
   snapshotFiles: (path: string, reference: string) => ["repo", path, "snapshot-files", reference] as const,
   identity: (path: string) => ["repo", path, "identity"] as const,
+  objectFormat: (path: string) => ["repo", path, "object-format"] as const,
 };
 
 export const historyKeys = {

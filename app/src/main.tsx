@@ -12,5 +12,7 @@ import "./styles/hooks.css";
 import "./styles/settings-tools.css";
 import "./styles/shell-extras.css";
 import "./styles/markdown.css";
+import "./styles/settings-redesign.css";
+import "./styles/jira-board.css";
 
 render(() => <App />, document.getElementById("root")!);

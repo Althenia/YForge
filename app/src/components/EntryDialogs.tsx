@@ -1,6 +1,7 @@
 import { createForm } from "@tanstack/solid-form";
 import { createDebouncer } from "@tanstack/solid-pacer";
 import { createEffect, createSignal, onCleanup, onMount, Show } from "solid-js";
+import type { ObjectFormat } from "../ipc/bindings/ObjectFormat";
 import type { UrlIdentity } from "../ipc/bindings/UrlIdentity";
 import { client, IpcError } from "../ipc/client";
 import { useApp, type AppState } from "../state/app";
@@ -10,8 +11,10 @@ import { cloneDestination, cloneUrlProblem, createDestination, createNameProblem
 import { announceOperation } from "../state/operationLabels";
 import { appKeys, gitHostKeys } from "../state/queryKeys";
 import { useQuery } from "../state/query";
+import { OBJECT_FORMAT_OPTIONS, objectFormatLabel } from "../state/settingsModel";
 import { DialogFrame } from "./DialogFrame";
 import { Icon } from "./Icon";
+import { Select } from "./Select";
 
 const parentProblem = (parent: string): string | undefined => (parent.trim() === "" ? "Choose a destination" : undefined);
 
@@ -306,8 +309,13 @@ export function CloneDialog(props: { onClose: () => void }) {
 
 export function CreateDialog(props: { onClose: () => void }) {
   const app = useApp();
+  const objectFormatQuery = useQuery(() => ({
+    queryKey: appKeys.objectFormat,
+    queryFn: () => client.objectFormatRead(null),
+  }));
+  const defaultFormat = (): ObjectFormat => objectFormatQuery.data?.format ?? "sha1";
   const form = createForm(() => ({
-    defaultValues: { name: "", parent: "" },
+    defaultValues: { name: "", parent: "", objectFormat: "" as "" | ObjectFormat },
     onSubmit: ({ value }) => create(value),
   }));
   const name = form.useSelector((state) => state.values.name);
@@ -327,17 +335,21 @@ export function CreateDialog(props: { onClose: () => void }) {
   const canSubmit = form.useSelector((state) => state.canSubmit);
   const ready = () => canSubmit() && !busy();
 
-  async function create(values: { name: string; parent: string }): Promise<void> {
+  async function create(values: { name: string; parent: string; objectFormat: "" | ObjectFormat }): Promise<void> {
     setBusy(true);
     setFailure(undefined);
     app.uiPrefs.update((prefs) => withParentFolder(prefs, values.parent));
+    const destination = createDestination(values.parent, values.name);
     try {
-      const root = await client.initRepo(createDestination(values.parent, values.name));
+      const root =
+        values.objectFormat === ""
+          ? await client.initRepo(destination)
+          : await client.initRepo(destination, values.objectFormat);
       props.onClose();
       await app.openRepository(root);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      setFailure({ message, existing: error instanceof IpcError && error.kind === "already_a_repository" ? createDestination(values.parent, values.name) : undefined });
+      setFailure({ message, existing: error instanceof IpcError && error.kind === "already_a_repository" ? destination : undefined });
     } finally {
       setBusy(false);
     }
@@ -373,6 +385,19 @@ export function CreateDialog(props: { onClose: () => void }) {
         <form.Field name="parent" validators={{ onMount: ({ value }) => parentProblem(value), onChange: ({ value }) => parentProblem(value) }}>
           {(field) => <ParentField label="Location" value={field().state.value} onChange={field().handleChange} browse="Choose where to create the repository" />}
         </form.Field>
+        <div class="field">
+          <span class="field-label">Hash algorithm</span>
+          <form.Field name="objectFormat">
+            {(field) => (
+              <Select
+                label="Hash algorithm"
+                value={field().state.value}
+                options={[{ value: "", label: `Default · ${objectFormatLabel(defaultFormat())}` }, ...OBJECT_FORMAT_OPTIONS]}
+                onChange={(value) => field().handleChange(value as "" | ObjectFormat)}
+              />
+            )}
+          </form.Field>
+        </div>
         <p class="field-note">
           Creates <span class="ref">{path()}</span> with <code>git init</code> on the default branch from Settings.
         </p>

@@ -176,7 +176,7 @@ fn random_bytes<const N: usize>() -> std::io::Result<[u8; N]> {
     Ok(bytes)
 }
 
-fn random_text() -> Result<String> {
+pub(crate) fn random_text() -> Result<String> {
     random_bytes::<32>()
         .map(|bytes| base64url_encode(&bytes))
         .map_err(|error| PlatformError::Network {
@@ -185,13 +185,13 @@ fn random_text() -> Result<String> {
         })
 }
 
-fn pkce_pair() -> Result<(String, String)> {
+pub(crate) fn pkce_pair() -> Result<(String, String)> {
     let verifier = random_text()?;
     let challenge = base64url_encode(&sha256(verifier.as_bytes()));
     Ok((verifier, challenge))
 }
 
-fn now_ms() -> i64 {
+pub(crate) fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |elapsed| {
@@ -203,7 +203,7 @@ fn cancelled() -> PlatformError {
     PlatformError::Core(yforge_core::CoreError::Cancelled)
 }
 
-fn check_cancel(cancel: &CancelToken) -> Result<()> {
+pub(crate) fn check_cancel(cancel: &CancelToken) -> Result<()> {
     if cancel.is_cancelled() {
         Err(cancelled())
     } else {
@@ -244,7 +244,7 @@ async fn pause(duration: Duration, cancel: &CancelToken) -> Result<()> {
     }
 }
 
-fn client(insecure_tls: bool, host: &str) -> Result<Client> {
+pub(crate) fn client(insecure_tls: bool, host: &str) -> Result<Client> {
     Client::builder()
         .timeout(REQUEST_TIMEOUT)
         .danger_accept_invalid_certs(insecure_tls)
@@ -270,7 +270,7 @@ fn transport(host: &str, error: &reqwest::Error) -> PlatformError {
     }
 }
 
-async fn post_form(
+pub(crate) async fn post_form(
     client: &Client,
     url: &str,
     host: &str,
@@ -320,7 +320,7 @@ async fn post_form(
     Ok((status, text))
 }
 
-fn redacted(error: PlatformError, secrets: &[&str]) -> PlatformError {
+pub(crate) fn redacted(error: PlatformError, secrets: &[&str]) -> PlatformError {
     let clean = |text: String| {
         secrets
             .iter()
@@ -604,7 +604,7 @@ fn handle_connection(mut stream: TcpStream, state: &str) -> Callback {
     Callback::Code(code)
 }
 
-async fn wait_for_code(
+pub(crate) async fn wait_for_code(
     listener: &TcpListener,
     state: &str,
     host: &str,

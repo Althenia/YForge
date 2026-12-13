@@ -60,6 +60,9 @@ describe("Git Flow settings (S57)", () => {
 
     expect(["Production branch", "Development branch", "Feature prefix", "Release prefix", "Hotfix prefix", "Version tag prefix"].map((label) => input(host, label)?.value)).toEqual(["main", "develop", "feature/", "release/", "hotfix/", ""]);
     expect(host.textContent).toContain("saves these names as gitflow.* in this repository's Git config");
+    expect(host.querySelector(".settings-card-head .status-chip")?.textContent?.trim()).toBe("Not initialized");
+    expect(host.querySelector(".gitflow-grid")?.querySelectorAll("input")).toHaveLength(6);
+    expect(host.querySelector(".gitflow-footer button[type='submit']")?.textContent?.trim()).toBe("Initialize Git Flow");
   });
 
   it("initializes Git Flow with the edited names and then shows the saved configuration", async () => {
@@ -81,6 +84,7 @@ describe("Git Flow settings (S57)", () => {
     expect(buttonNamed(host, "Initialize Git Flow")).toBeUndefined();
     expect(input(host, "Production branch")).toBeNull();
     expect([...host.querySelectorAll('[aria-label="Git Flow configuration"] dd')].map((value) => value.textContent)).toEqual(["main", "dev", "f/", "r/", "h/", "none"]);
+    expect(host.querySelector(".settings-card-head .status-chip.ok")?.textContent?.trim()).toBe("Initialized");
   });
 
   it("shows the refusal of the core and keeps the form", async () => {

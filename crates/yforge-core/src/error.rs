@@ -24,6 +24,7 @@ pub enum ErrorKind {
     LocalChanges,
     PushRejected,
     NotFastForward,
+    AlgorithmMismatch,
     ConflictMarkers,
     UnmergedBranch,
     WhitespaceIgnored,
@@ -133,6 +134,12 @@ pub enum CoreError {
     NotFastForward {
         detail: String,
     },
+    AlgorithmMismatch {
+        remote: String,
+        local: Option<String>,
+        server: Option<String>,
+        detail: String,
+    },
     ConflictMarkers {
         file: String,
     },
@@ -220,6 +227,7 @@ impl CoreError {
             Self::LocalChanges { .. } => ErrorKind::LocalChanges,
             Self::PushRejected { .. } => ErrorKind::PushRejected,
             Self::NotFastForward { .. } => ErrorKind::NotFastForward,
+            Self::AlgorithmMismatch { .. } => ErrorKind::AlgorithmMismatch,
             Self::ConflictMarkers { .. } => ErrorKind::ConflictMarkers,
             Self::UnmergedBranch { .. } => ErrorKind::UnmergedBranch,
             Self::WhitespaceIgnored => ErrorKind::WhitespaceIgnored,
@@ -313,6 +321,25 @@ impl fmt::Display for CoreError {
                 f,
                 "The branch cannot be fast-forwarded because it has diverged from its upstream"
             ),
+            Self::AlgorithmMismatch {
+                remote,
+                local,
+                server,
+                ..
+            } => match (local.as_deref(), server.as_deref()) {
+                (Some(local), Some(server)) => write!(
+                    f,
+                    "{remote} uses {server}, while this repository uses {local}"
+                ),
+                (Some(local), None) => write!(
+                    f,
+                    "{remote} does not support this repository's {local} hash algorithm"
+                ),
+                _ => write!(
+                    f,
+                    "{remote} uses a different hash algorithm than this repository"
+                ),
+            },
             Self::ConflictMarkers { file } => {
                 write!(f, "{file} still contains conflict markers")
             }
@@ -388,7 +415,8 @@ impl From<CoreError> for ErrorPayload {
             CoreError::AuthFailed { detail, .. }
             | CoreError::LocalChanges { detail }
             | CoreError::PushRejected { detail }
-            | CoreError::NotFastForward { detail } => Some(detail.clone()),
+            | CoreError::NotFastForward { detail }
+            | CoreError::AlgorithmMismatch { detail, .. } => Some(detail.clone()),
             CoreError::FileTooLarge { size, .. } => Some(size.to_string()),
             CoreError::AiAuthRequired { detail, .. } => {
                 Some(detail.clone()).filter(|text| !text.is_empty())

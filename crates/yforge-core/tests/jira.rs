@@ -71,13 +71,20 @@ fn connections_round_trip_with_their_projects_in_creation_order_and_no_token_col
             "seq",
             "id",
             "kind",
+            "auth_method",
+            "account_id",
+            "cloud_id",
             "site",
             "email",
             "display_name",
             "projects",
+            "enabled",
+            "last_synced_at",
+            "sync_error",
             "created_at"
         ]
     );
+    assert!(!columns.iter().any(|col| col.contains("token")));
 }
 
 #[test]
@@ -304,4 +311,196 @@ fn wips_list_recent_repositories_with_uncommitted_or_unpushed_work_only() {
         ]
     );
     assert!(wips.iter().all(|wip| wip.branch.is_some()));
+}
+
+#[test]
+fn oauth_accounts_sites_bindings_cache_and_outbox_round_trip_and_cascade_on_account_remove() {
+    use yforge_core::{
+        atlassian_account_remove, atlassian_account_upsert, atlassian_accounts_list,
+        jira_boards_list, jira_boards_replace, jira_branch_name_with_template, jira_comments_list,
+        jira_connection_upsert_oauth, jira_issue_get, jira_issues_upsert, jira_outbox_delete,
+        jira_outbox_enqueue_add_comment, jira_outbox_enqueue_transition, jira_outbox_list,
+        jira_sprints_list, jira_sprints_replace, repo_jira_binding_get, repo_jira_binding_set,
+        AtlassianAuthKind, JiraAuthMethod, JiraBoard, JiraBoardColumn, JiraIssueDetail,
+        JiraOutboxOp, JiraOutboxStatus, JiraSprint, JiraStatusCategory,
+    };
+
+    let dir = data();
+    let account = atlassian_account_upsert(
+        dir.path(),
+        "acct-42",
+        "Alex Rivera",
+        Some("alex@synthetic.example"),
+        None,
+        AtlassianAuthKind::Hosted,
+        "client-abc",
+        Some("https://exchange.synthetic.example/token"),
+        0,
+        "offline_access read:jira-work write:jira-work",
+    )
+    .unwrap();
+    assert_eq!(
+        atlassian_accounts_list(dir.path()).unwrap(),
+        std::slice::from_ref(&account)
+    );
+
+    let conn = jira_connection_upsert_oauth(
+        dir.path(),
+        JiraKind::Cloud,
+        JiraAuthMethod::OauthCloud,
+        &account.id,
+        Some("cloud-uuid-1"),
+        "https://acme.atlassian.net",
+        None,
+        "Alex Rivera",
+        &[project("ENG", "Engineering")],
+        true,
+    )
+    .unwrap();
+    assert_eq!(conn.auth_method, JiraAuthMethod::OauthCloud);
+    assert_eq!(conn.cloud_id.as_deref(), Some("cloud-uuid-1"));
+    assert_eq!(conn.email, None);
+
+    let board = JiraBoard {
+        connection_id: conn.id.clone(),
+        board_id: 101,
+        name: "ENG Sprint Board".to_owned(),
+        board_type: "scrum".to_owned(),
+        project_key: Some("ENG".to_owned()),
+        columns: vec![
+            JiraBoardColumn {
+                name: "To Do".to_owned(),
+                status_ids: vec!["10000".to_owned()],
+            },
+            JiraBoardColumn {
+                name: "In Progress".to_owned(),
+                status_ids: vec!["10001".to_owned()],
+            },
+        ],
+        synced_at: 10,
+    };
+    jira_boards_replace(dir.path(), &conn.id, std::slice::from_ref(&board)).unwrap();
+    assert_eq!(jira_boards_list(dir.path(), &conn.id).unwrap(), [board]);
+
+    let sprint = JiraSprint {
+        connection_id: conn.id.clone(),
+        sprint_id: 7,
+        board_id: 101,
+        name: "Sprint 7".to_owned(),
+        state: "active".to_owned(),
+        start_date: None,
+        end_date: None,
+        synced_at: 10,
+    };
+    jira_sprints_replace(dir.path(), &conn.id, 101, std::slice::from_ref(&sprint)).unwrap();
+    assert_eq!(
+        jira_sprints_list(dir.path(), &conn.id, 101).unwrap(),
+        [sprint]
+    );
+
+    let detail = JiraIssueDetail {
+        connection_id: conn.id.clone(),
+        key: "ENG-12".to_owned(),
+        issue_id: "10012".to_owned(),
+        summary: "Wire OAuth PKCE callback".to_owned(),
+        description_adf: Some(r#"{"type":"doc","version":1,"content":[]}"#.to_owned()),
+        description_text: "Details".to_owned(),
+        status_id: "10000".to_owned(),
+        status: "To Do".to_owned(),
+        status_category: JiraStatusCategory::ToDo,
+        issue_type: "Story".to_owned(),
+        priority: Some("High".to_owned()),
+        project: "ENG".to_owned(),
+        assignee_id: Some("acct-42".to_owned()),
+        assignee: Some("Alex Rivera".to_owned()),
+        sprint_id: Some(7),
+        board_id: Some(101),
+        labels: vec!["oauth".to_owned()],
+        parent_key: None,
+        updated_at: "2026-12-13T00:00:00.000+0000".to_owned(),
+        web_url: "https://acme.atlassian.net/browse/ENG-12".to_owned(),
+        synced_at: 10,
+    };
+    jira_issues_upsert(dir.path(), &[detail]).unwrap();
+
+    let binding = repo_jira_binding_set(
+        dir.path(),
+        "/tmp/repo-a",
+        &conn.id,
+        &["ENG".to_owned()],
+        Some(101),
+        "{type}/{key}-{slug}",
+        Some("In Progress"),
+    )
+    .unwrap();
+    assert_eq!(
+        repo_jira_binding_get(dir.path(), "/tmp/repo-a").unwrap(),
+        Some(binding)
+    );
+    assert_eq!(
+        jira_branch_name_with_template(
+            "{type}/{key}-{slug}",
+            "ENG-12",
+            "Bug",
+            "Fix token rotation race"
+        ),
+        "fix/ENG-12-fix-token-rotation-race"
+    );
+
+    // Transactional optimistic transition + outbox
+    let tr = jira_outbox_enqueue_transition(
+        dir.path(),
+        &conn.id,
+        "ENG-12",
+        "21",
+        "10001",
+        "In Progress",
+        JiraStatusCategory::InProgress,
+    )
+    .unwrap();
+    assert_eq!(tr.op, JiraOutboxOp::Transition);
+    assert_eq!(tr.status, JiraOutboxStatus::Pending);
+    let updated = jira_issue_get(dir.path(), &conn.id, "ENG-12")
+        .unwrap()
+        .unwrap();
+    assert_eq!(updated.status, "In Progress");
+    assert_eq!(updated.status_category, JiraStatusCategory::InProgress);
+
+    // Transactional optimistic comment + outbox
+    let (cm_outbox, cm) = jira_outbox_enqueue_add_comment(
+        dir.path(),
+        &conn.id,
+        "ENG-12",
+        "Alex Rivera",
+        "Started work on branch.",
+        "2026-12-13T00:05:00Z",
+    )
+    .unwrap();
+    assert_eq!(cm.pending_outbox_id.as_deref(), Some(cm_outbox.id.as_str()));
+    assert_eq!(
+        jira_comments_list(dir.path(), &conn.id, "ENG-12")
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        jira_outbox_list(dir.path(), &conn.id, Some("ENG-12"))
+            .unwrap()
+            .len(),
+        2
+    );
+
+    // Deleting outbox cleans up local pending comment
+    jira_outbox_delete(dir.path(), &cm_outbox.id).unwrap();
+    assert!(jira_comments_list(dir.path(), &conn.id, "ENG-12")
+        .unwrap()
+        .is_empty());
+
+    // Removing Atlassian account cascades to connections, bindings, boards, issues, outbox
+    atlassian_account_remove(dir.path(), &account.id).unwrap();
+    assert!(jira_connections_list(dir.path()).unwrap().is_empty());
+    assert!(repo_jira_binding_get(dir.path(), "/tmp/repo-a")
+        .unwrap()
+        .is_none());
+    assert!(jira_boards_list(dir.path(), &conn.id).unwrap().is_empty());
 }

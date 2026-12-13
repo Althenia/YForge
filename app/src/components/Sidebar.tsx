@@ -318,7 +318,7 @@ export function Sidebar(props: {
     total?: number;
     shown?: number;
     countText?: string;
-    open?: { label: string; run: () => void };
+    open?: { label: string; tip?: string; run: () => void };
     add?: { label: string; run: () => void };
     children?: JSX.Element;
   }) {
@@ -338,7 +338,7 @@ export function Sidebar(props: {
           </Show>
           <Show when={section.open}>
             {(open) => (
-              <button type="button" class="icon-btn dense" {...tip(open().label)} onClick={open().run}>
+              <button type="button" class="icon-btn dense" {...tip(open().tip ?? open().label, undefined, open().label)} onClick={open().run}>
                 <Icon name="open" />
               </button>
             )}
@@ -528,10 +528,12 @@ export function Sidebar(props: {
       entries: [
         { kind: "item", id: "branch", label: [`Create branch from ${issue.key}…`], icon: "branch" },
         { kind: "item", id: "open", label: ["Open in browser"], icon: "open" },
+        ...(jira.openBoard === undefined ? [] : [{ kind: "item" as const, id: "board", label: ["Open board"], icon: "issue" as const }]),
       ],
       run: (id) => {
         if (id === "branch") void props.actions.openCreateBranchFromIssue(issue, anchor);
         else if (id === "open") jira.openInBrowser(issue);
+        else if (id === "board") jira.openBoard?.();
       },
     });
   }
@@ -910,6 +912,7 @@ export function Sidebar(props: {
               total={jira.state.total()}
               shown={visibleIssues().length}
               countText={jira.state.loading() && jira.state.total() === 0 ? "…" : undefined}
+              open={jira.openBoard === undefined ? undefined : { label: "Open Jira board", tip: "Open board", run: jira.openBoard }}
             >
               <For each={visibleIssues()}>
                 {(issue) => (
@@ -921,8 +924,8 @@ export function Sidebar(props: {
                     pull
                     depth={1}
                     tree
-                    onClick={() => jira.select(issue.key)}
-                    onActivate={() => jira.select(issue.key)}
+                    onClick={() => jira.select(issue.key, issue.connection_id)}
+                    onActivate={() => jira.select(issue.key, issue.connection_id)}
                     onOpen={(anchor) => openIssueMenu(issue, anchor)}
                     onMenu={(anchor) => openIssueMenu(issue, anchor)}
                   >

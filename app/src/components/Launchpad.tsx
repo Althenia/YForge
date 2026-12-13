@@ -1,5 +1,6 @@
 import { createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import { relativeAge } from "../format";
+import type { JiraConnection } from "../ipc/bindings/JiraConnection";
 import type { LaunchpadPull } from "../ipc/bindings/LaunchpadPull";
 import type { Wip } from "../ipc/bindings/Wip";
 import { client } from "../ipc/client";
@@ -40,6 +41,19 @@ import { ScanFolderDialog } from "./ScanFolderDialog";
 import { tip } from "./Tooltip";
 import { createRepositories } from "../state/repositories";
 
+function jiraAuthLabel(method: JiraConnection["auth_method"]): string {
+  switch (method) {
+    case "oauth_cloud":
+      return "Atlassian OAuth";
+    case "oauth_dc":
+      return "OAuth 2.0";
+    case "pat":
+      return "PAT";
+    case "api_token":
+      return "API token";
+  }
+}
+
 function SourceLines(props: { lines: readonly SourceLine[] }) {
   return (
     <div class="lp-sources" role="status" aria-busy={props.lines.some((line) => line.state === "loading")}>
@@ -66,7 +80,10 @@ export function Launchpad() {
   const now = useNow();
 
   const pulls = createMemo(() => visiblePulls(launchpad.pullSources(), query(), source()));
-  const issues = createMemo(() => visibleIssues(launchpad.jira.sources(), query(), source()));
+  const enabledJiraConnections = () => launchpad.jira.connections().filter((connection) => connection.enabled !== false);
+  const disabledJiraConnections = () => launchpad.jira.connections().filter((connection) => connection.enabled === false);
+  const enabledIssueSources = () => launchpad.jira.sources().filter((entry) => entry.connection.enabled !== false);
+  const issues = createMemo(() => visibleIssues(enabledIssueSources(), query(), source()));
   const wips = createMemo(() => visibleWips(launchpad.wips(), query()));
   const chips = createIssueChips(() => pulls().map((row) => pullText(row.pull)));
   const allPulls = createMemo(() => launchpad.pullSources().flatMap((entry) => entry.pulls));
@@ -77,9 +94,16 @@ export function Launchpad() {
     issues: countText(launchpad.jira.total(), launchpad.jira.loading()),
     wips: countText(launchpad.wips().length, launchpad.wipsLoading()),
   });
-  const choices = () => sourceChoices(tab(), launchpad.platformConnections(), launchpad.jira.connections());
+  const choices = () => sourceChoices(tab(), launchpad.platformConnections(), enabledJiraConnections());
   const failedPullSources = () => launchpad.pullSources().filter((entry) => entry.failure !== undefined);
-  const failedIssueSources = () => launchpad.jira.sources().filter((entry) => entry.failure !== undefined);
+  const failedIssueSources = () => enabledIssueSources().filter((entry) => entry.failure !== undefined);
+  const syncErrorSites = () =>
+    enabledJiraConnections().filter(
+      (connection) =>
+        connection.sync_error != null &&
+        connection.sync_error !== "" &&
+        !failedIssueSources().some((entry) => entry.connection.id === connection.id),
+    );
 
   const choose = (next: LaunchpadTab) => {
     setTab(next);
@@ -295,7 +319,7 @@ export function Launchpad() {
 
         <Show when={tab() === "issues"}>
           <Show
-            when={launchpad.jira.connected() || launchpad.jira.loading()}
+            when={launchpad.jira.connections().length > 0 || launchpad.jira.loading()}
             fallback={
               <div class="lp-connect">
                 <h2>No Jira site is connected</h2>
@@ -309,13 +333,56 @@ export function Launchpad() {
               </div>
             }
           >
-            <SourceLines lines={issueSourceLines(launchpad.jira.sources(), now())} />
+            <SourceLines lines={issueSourceLines(enabledIssueSources(), now())} />
+            <Show when={enabledJiraConnections().length > 0}>
+              <p class="field-note">
+                {enabledJiraConnections()
+                  .map((connection) => {
+                    const synced = connection.last_synced_at != null && connection.last_synced_at > 0 ? ` · synced ${relativeAge(connection.last_synced_at, now())} ago` : "";
+                    return `${connection.host} (${jiraAuthLabel(connection.auth_method)}${synced})`;
+                  })
+                  .join(" · ")}
+              </p>
+            </Show>
+            <Show when={disabledJiraConnections().length > 0}>
+              <div class="hrow">
+                <p class="field-note" role="status">
+                  {disabledJiraConnections().length === 1
+                    ? `${disabledJiraConnections()[0]!.host} is disabled in Settings → Jira.`
+                    : `${disabledJiraConnections().length} Jira sites are disabled in Settings → Jira.`}
+                </p>
+                <Show when={enabledJiraConnections().length === 0}>
+                  <button type="button" class="btn sm" onClick={() => app.openSettings("jira")}>
+                    Open Jira settings
+                  </button>
+                </Show>
+              </div>
+            </Show>
             <Show when={failedIssueSources().length > 0}>
               <div class="alert" role="alert">
                 <For each={failedIssueSources()}>
                   {(entry) => (
                     <p>
                       <strong>{entry.connection.host} could not be read</strong> {entry.failure?.message}
+                    </p>
+                  )}
+                </For>
+                <div class="acts">
+                  <button type="button" class="btn sm" onClick={launchpad.jira.refresh}>
+                    Retry
+                  </button>
+                  <button type="button" class="btn sm" onClick={() => app.openSettings("jira")}>
+                    Edit connection
+                  </button>
+                </div>
+              </div>
+            </Show>
+            <Show when={syncErrorSites().length > 0}>
+              <div class="alert" role="alert">
+                <For each={syncErrorSites()}>
+                  {(connection) => (
+                    <p>
+                      <strong>{connection.host} sync error</strong> {connection.sync_error}
                     </p>
                   )}
                 </For>
@@ -355,7 +422,7 @@ export function Launchpad() {
                 )}
               </For>
             </div>
-            <Show when={!launchpad.jira.loading() && issues().length === 0 && failedIssueSources().length === 0}>
+            <Show when={!launchpad.jira.loading() && issues().length === 0 && failedIssueSources().length === 0 && enabledJiraConnections().length > 0}>
               <p class="lp-empty" role="status">
                 {launchpad.jira.issues().length === 0 ? "No open issues assigned to you" : "No issue matches the search."}
               </p>

@@ -8,12 +8,13 @@ use yforge_ai::SecretStore;
 use yforge_core::{
     list_remotes, load_recents, platform_connection_add, platform_connection_remove,
     platform_connection_save_meta, platform_connection_update, platform_connections_list,
-    CancelToken, CreatePull, HttpsCredential, LaunchpadPulls, MatchedRepo, PlatformAuthMethod,
-    PlatformConnection, PlatformKind, PlatformOAuthMethod, PlatformOAuthStage, PrDetail, PullList,
-    PullRequest, RepoRef,
+    CancelToken, CreatePull, HostCredentials, HttpsCredential, LaunchpadPulls, MatchedRepo,
+    PlatformAuthMethod, PlatformConnection, PlatformKind, PlatformOAuthMethod, PlatformOAuthStage,
+    PlatformSecureCredentials, PrDetail, PullList, PullRequest, RepoRef,
 };
 
 use crate::adapter::PrFilter;
+use crate::atlassian_oauth::AtlassianOAuthConfig;
 use crate::client::Client;
 use crate::error::{PlatformError, Result};
 use crate::oauth::{self, OAuthEndpoints, OAuthRecord};
@@ -74,6 +75,10 @@ impl std::fmt::Debug for NewOAuthConnection {
 
 pub struct PlatformService {
     pub(crate) secrets: Arc<dyn SecretStore>,
+    pub(crate) atlassian_secrets: Arc<dyn HostCredentials>,
+    pub(crate) atlassian_oauth: AtlassianOAuthConfig,
+    pub(crate) atlassian_refresh_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    pub(crate) jira_sync_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     checks: Mutex<HashMap<ChecksKey, ChecksEntry>>,
     endpoints: OAuthEndpoints,
 }
@@ -199,9 +204,45 @@ impl PlatformService {
     pub fn with_endpoints(secrets: Arc<dyn SecretStore>, endpoints: OAuthEndpoints) -> Self {
         Self {
             secrets,
+            atlassian_secrets: Arc::new(PlatformSecureCredentials::for_atlassian()),
+            atlassian_oauth: AtlassianOAuthConfig::from_env_or_build(),
+            atlassian_refresh_locks: Mutex::default(),
+            jira_sync_locks: Mutex::default(),
             checks: Mutex::default(),
             endpoints,
         }
+    }
+
+    pub fn with_atlassian(
+        mut self,
+        config: AtlassianOAuthConfig,
+        atlassian_secrets: Arc<dyn HostCredentials>,
+    ) -> Self {
+        self.atlassian_oauth = config;
+        self.atlassian_secrets = atlassian_secrets;
+        self
+    }
+
+    pub(crate) fn refresh_lock_for(&self, account_id: &str) -> Arc<tokio::sync::Mutex<()>> {
+        let mut guard = self
+            .atlassian_refresh_locks
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard
+            .entry(account_id.to_owned())
+            .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
+            .clone()
+    }
+
+    pub(crate) fn sync_lock_for(&self, scope_key: &str) -> Arc<tokio::sync::Mutex<()>> {
+        let mut guard = self
+            .jira_sync_locks
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard
+            .entry(scope_key.to_owned())
+            .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
+            .clone()
     }
 
     pub fn list(&self, dir: &Path) -> Result<Vec<PlatformConnection>> {

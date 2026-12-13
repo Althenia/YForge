@@ -73,6 +73,19 @@ function install(extra: (call: Call) => unknown = () => undefined) {
     if (cmd === "profiles_list") return { active: "default", profiles: [{ id: "default", name: "Default", author_name: "", author_email: "" }] };
     if (cmd === "lfs_status") return { installed: true, version: "3.5.1", initialized: false, patterns: [] };
     if (cmd === "git_flow_config") return null;
+    if (cmd === "object_format_read") {
+      return call.args.path === null
+        ? { format: "sha1", source: "unset", can_change: true }
+        : { format: "sha1", source: "repository", can_change: false };
+    }
+    if (cmd === "object_format_write") return null;
+    if (cmd === "jira_connections_list") return [];
+    if (cmd === "jira_repo_binding_get") return null;
+    if (cmd === "jira_boards_list") return [];
+    if (cmd === "atlassian_oauth_options") {
+      return { hosted_available: true, hosted_unavailable_reason: null, storage_label: "macOS Keychain", default_callback_port: 17492 };
+    }
+    if (cmd === "atlassian_accounts_list") return [];
     return null;
   });
   return calls;
@@ -212,8 +225,8 @@ describe("settings view", () => {
     expect(host.querySelector<HTMLInputElement>('input[aria-label="Email"]')?.value).toBe("yui@example.test");
     expect(host.textContent).toContain("from repository config");
     expect(host.textContent).toContain("from global config");
-    expect(buttonNamed(host, "Remove override")).toBeDefined();
-    buttonNamed(host, "Remove override")?.click();
+    expect(buttonNamed(host, "Reset override")).toBeDefined();
+    buttonNamed(host, "Reset override")?.click();
     await flush();
 
     expect(calls.find((call) => call.cmd === "identity_write")?.args).toEqual({ path: "/r", field: "name", value: null });
@@ -955,5 +968,213 @@ describe("AI routing in Settings", () => {
     expect(window.placeholder).toBe("12000");
     expect(modelSettings.get("two/b")?.reasoning_effort).toBe("low");
     expect(calls.filter((call) => call.cmd === "ai_default_model_set")).toHaveLength(1);
+  });
+});
+
+describe("hash algorithm", () => {
+  it("renders the global Hash algorithm setting and writes SHA-256 on change", async () => {
+    let stored: { format: "sha1" | "sha256"; source: string; can_change: boolean } = {
+      format: "sha1",
+      source: "unset",
+      can_change: true,
+    };
+    const { host, calls } = await openRouted("git", (call) => {
+      if (call.cmd === "object_format_read" && call.args.path === null) return stored;
+      if (call.cmd === "object_format_write" && call.args.path === null) {
+        stored = { format: call.args.format as "sha1" | "sha256", source: "global", can_change: true };
+        return null;
+      }
+      return undefined;
+    });
+
+    const trigger = host.querySelector<HTMLButtonElement>('button[aria-label="Hash algorithm"]');
+    expect(trigger?.querySelector(".select-value")?.textContent).toBe("SHA-1");
+    await choose(host, "Hash algorithm", "SHA-256");
+
+    expect(calls.filter((call) => call.cmd === "object_format_write").map((call) => call.args)).toEqual([
+      { path: null, format: "sha256" },
+    ]);
+    expect(trigger?.querySelector(".select-value")?.textContent).toBe("SHA-256");
+  });
+
+  it("allows changing per-repository Hash algorithm when can_change is true", async () => {
+    let stored: { format: "sha1" | "sha256"; source: string; can_change: boolean } = {
+      format: "sha1",
+      source: "repository",
+      can_change: true,
+    };
+    const calls = install((call) => {
+      if (call.cmd === "object_format_read" && call.args.path === "/r") return stored;
+      if (call.cmd === "object_format_write" && call.args.path === "/r") {
+        stored = { format: call.args.format as "sha1" | "sha256", source: "repository", can_change: true };
+        return null;
+      }
+      return undefined;
+    });
+    const mounted = mountWithApp(() => <SettingsView section="repository" />);
+    dispose = mounted.dispose;
+    await mounted.app.boot();
+    await flush();
+
+    const trigger = mounted.host.querySelector<HTMLButtonElement>('button[aria-label="Hash algorithm"]');
+    expect(trigger?.disabled).toBe(false);
+    await choose(mounted.host, "Hash algorithm", "SHA-256");
+
+    expect(calls.filter((call) => call.cmd === "object_format_write").map((call) => call.args)).toEqual([
+      { path: "/r", format: "sha256" },
+    ]);
+    expect(trigger?.querySelector(".select-value")?.textContent).toBe("SHA-256");
+  });
+
+  it("disables per-repository Hash algorithm with a reason when can_change is false", async () => {
+    const calls = install((call) => {
+      if (call.cmd === "object_format_read" && call.args.path === "/r") {
+        return { format: "sha1", source: "repository", can_change: false };
+      }
+      return undefined;
+    });
+    const mounted = mountWithApp(() => <SettingsView section="repository" />);
+    dispose = mounted.dispose;
+    await mounted.app.boot();
+    await flush();
+
+    const trigger = mounted.host.querySelector<HTMLButtonElement>('button[aria-label="Hash algorithm"]');
+    expect(trigger?.disabled).toBe(true);
+    expect(trigger?.getAttribute("title")).toBe("Hash algorithm cannot be changed after commits or staged changes exist");
+    expect(mounted.host.textContent).toContain("Git fixes this once a repository has commits or staged changes.");
+    expect(calls.some((call) => call.cmd === "object_format_write")).toBe(false);
+  });
+});
+
+describe("carded repository settings & scope-aware Jira navigation (S86)", () => {
+  it("groups repository settings into bordered cards with source badges, 4-column remotes, Sync & SSH, LFS, Git Flow, and Jira", async () => {
+    const calls = install();
+    const mounted = mountWithApp(() => <SettingsView section="repository" />);
+    dispose = mounted.dispose;
+    await mounted.app.boot();
+    await flush(40);
+    const { host } = mounted;
+
+    const cardLabels = [...host.querySelectorAll<HTMLElement>("section.settings-card")].map((card) => card.getAttribute("aria-label"));
+    expect(cardLabels).toEqual(["Identity", "Remotes", "Sync & SSH", "Git LFS", "Git Flow", "Jira & Issue Tracking"]);
+
+    const identity = host.querySelector('section.settings-card[aria-label="Identity"]');
+    expect(identity?.querySelector(".source-badge.override")?.textContent).toBe("from repository config");
+    expect(buttonNamed(identity as HTMLElement, "Reset override")).toBeDefined();
+
+    const remotes = host.querySelector('section.settings-card[aria-label="Remotes"]');
+    expect(remotes?.querySelector(".remotes .remote-role")?.textContent).toBe("fetch and push");
+    expect(remotes?.querySelector("button.remotes-add")?.textContent?.trim()).toBe("Add remote…");
+
+    const syncCard = host.querySelector('section.settings-card[aria-label="Sync & SSH"]');
+    expect(syncCard?.querySelector('button[aria-label="Pull mode override"]')).not.toBeNull();
+    expect(syncCard?.querySelector('button[aria-label="SSH key override"]')).not.toBeNull();
+    expect(syncCard?.querySelector('button[role="switch"][aria-label="Update submodules on fetch"]')).not.toBeNull();
+    expect(syncCard?.querySelector('button[aria-label="Hash algorithm"]')).not.toBeNull();
+
+    const gitFlow = host.querySelector('section.settings-card[aria-label="Git Flow"]');
+    expect(gitFlow?.querySelector(".gitflow-grid")?.querySelectorAll("input")).toHaveLength(6);
+    expect(gitFlow?.querySelector(".gitflow-footer button[type='submit']")?.textContent?.trim()).toBe("Initialize Git Flow");
+
+    expect(calls.some((call) => call.cmd === "jira_repo_binding_get" && call.args.repoPath === "/r")).toBe(true);
+  });
+
+  it("preserves the Jira section when switching between All repositories and This repository scope", async () => {
+    const { host, app } = await openRouted("jira");
+    await app.boot();
+    await flush(40);
+
+    const activeSectionTab = () => tabs(host).find((tab) => tab.getAttribute("aria-selected") === "true")?.textContent?.trim();
+    expect(activeSectionTab()).toBe("Jira");
+    expect(host.textContent).toContain("Atlassian Cloud");
+
+    buttonNamed(host, "This repository: r")?.click();
+    await flush(40);
+
+    expect(activeSectionTab()).toBe("Jira");
+    expect(host.querySelector('section.settings-card[aria-label="Jira & Issue Tracking"]')).not.toBeNull();
+    expect(host.querySelector('section.settings-card[aria-label="Remotes"]')).toBeNull();
+
+    buttonNamed(host, "All repositories")?.click();
+    await flush(40);
+    expect(activeSectionTab()).toBe("Jira");
+    expect(host.textContent).toContain("Atlassian Cloud");
+  });
+
+  it("binds and unbinds a repository to a connected Jira site, project keys, default board, template, and auto-transition", async () => {
+    const connection = {
+      id: "j-1",
+      kind: "cloud",
+      auth_method: "oauth_cloud",
+      account_id: "acc-1",
+      cloud_id: "cloud-1",
+      site: "https://acme.atlassian.net",
+      host: "acme.atlassian.net",
+      email: "sam@example.com",
+      display_name: "Sam Lee",
+      projects: [
+        { key: "ABC", name: "Accounts" },
+        { key: "WEB", name: "Website" },
+      ],
+      enabled: true,
+      last_synced_at: 100,
+      sync_error: null,
+      created_at: 1,
+    };
+    let storedBinding: Record<string, unknown> | null = null;
+    const calls = install((call) => {
+      if (call.cmd === "jira_connections_list") return [connection];
+      if (call.cmd === "jira_repo_binding_get") return storedBinding;
+      if (call.cmd === "jira_boards_list") {
+        return [{ connection_id: "j-1", board_id: 42, name: "Platform Sprint Board", board_type: "scrum", project_key: "ABC", columns: [], synced_at: 100 }];
+      }
+      if (call.cmd === "jira_repo_binding_set") {
+        storedBinding = {
+          repo_path: call.args.repoPath,
+          connection_id: call.args.connectionId,
+          project_keys: call.args.projectKeys,
+          default_board_id: call.args.defaultBoardId,
+          branch_template: call.args.branchTemplate,
+          auto_transition_on_branch: call.args.autoTransitionOnBranch,
+          updated_at: 200,
+        };
+        return storedBinding;
+      }
+      if (call.cmd === "jira_repo_binding_remove") {
+        storedBinding = null;
+        return null;
+      }
+      return undefined;
+    });
+
+    const mounted = mountWithApp(() => <SettingsView section="repository" />);
+    dispose = mounted.dispose;
+    await mounted.app.boot();
+    await flush(40);
+    const { host } = mounted;
+
+    await choose(host, "Jira site", "acme.atlassian.net");
+    await flush(40);
+    buttonNamed(host, "ABC")?.click();
+    await flush(40);
+    await choose(host, "Default board", "Platform Sprint Board");
+    type(host.querySelector<HTMLInputElement>('input[aria-label="Branch template"]'), "feat/{key}-{slug}");
+    host.querySelector<HTMLButtonElement>('button[role="switch"][aria-label="Auto-transition on branch creation"]')?.click();
+    await flush();
+    buttonNamed(host, "Save binding")?.click();
+    await flush(40);
+
+    expect(calls.find((call) => call.cmd === "jira_repo_binding_set")?.args).toEqual({
+      repoPath: "/r",
+      connectionId: "j-1",
+      projectKeys: ["ABC"],
+      defaultBoardId: 42,
+      branchTemplate: "feat/{key}-{slug}",
+      autoTransitionOnBranch: "In Progress",
+    });
+
+    buttonNamed(host, "Remove binding")?.click();
+    await flush(40);
+    expect(calls.some((call) => call.cmd === "jira_repo_binding_remove" && call.args.repoPath === "/r")).toBe(true);
   });
 });

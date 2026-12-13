@@ -1,4 +1,5 @@
 mod adapter;
+pub mod atlassian_oauth;
 mod bitbucket_cloud;
 mod bitbucket_data_center;
 mod checks;
@@ -20,12 +21,16 @@ mod timestamp;
 mod url;
 
 pub use adapter::PrFilter;
+pub use atlassian_oauth::{
+    AtlassianHostedConfig, AtlassianOAuthConfig, AtlassianTokenBundle, CustomAtlassianOAuth,
+};
 pub use client::Client;
 pub use error::{PlatformError, Result};
 pub use git_hosts::{
     sign_in_options, GitHostAuth, GitHostCredential, GitHostEndpoints, GitHostRegistration,
     GitHostRegistrations,
 };
+pub use jira::{adf_to_plain_text, text_to_adf};
 pub use jira_service::{jira_field_problem, NewJiraConnection};
 pub use oauth::{OAuthEndpoints, OAuthRecord};
 pub use service::{
@@ -33,4 +38,7 @@ pub use service::{
     PlatformService,
 };
 pub use url::parse_remote;
-pub use yforge_core::{PlatformOAuthMethod, PlatformOAuthStage, PlatformSignInEvent};
+pub use yforge_core::{
+    AtlassianOAuthEvent, AtlassianOAuthOptions, AtlassianOAuthStage, PlatformOAuthMethod,
+    PlatformOAuthStage, PlatformSignInEvent,
+};

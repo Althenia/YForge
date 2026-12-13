@@ -75,6 +75,7 @@ describe("Git LFS settings (S58)", () => {
     const { host } = await open({ installed: false, version: null, initialized: false, patterns: [] });
 
     expect(host.textContent).toContain("Git LFS is not installed");
+    expect(host.querySelector(".settings-card-head .status-chip.warn")?.textContent?.trim()).toBe("Not installed");
     expect(host.querySelectorAll("button")).toHaveLength(0);
   });
 
@@ -82,6 +83,7 @@ describe("Git LFS settings (S58)", () => {
     const { host } = await open(installed);
 
     expect(host.textContent).toContain("Git LFS 3.5.1");
+    expect(host.querySelector(".settings-card-head .status-chip.info")?.textContent?.trim()).toBe("Installed");
     expect(buttonNamed(host, "Initialize LFS")).toBeDefined();
     expect([...host.querySelectorAll('[aria-label="Tracked patterns"] li')].map((row) => row.textContent?.replace(/\s+/g, " ").trim())).toEqual(["*.psdUntrack"]);
     expect(host.textContent).toContain("left unstaged for you to commit");
@@ -96,6 +98,7 @@ describe("Git LFS settings (S58)", () => {
     expect(lfsCalls(calls)).toEqual([["lfs_initialize", { path: "/repo" }]]);
     expect(buttonNamed(host, "Initialize LFS")).toBeUndefined();
     expect(host.textContent).toContain("Initialized for this repository");
+    expect(host.querySelector(".settings-card-head .status-chip.ok")?.textContent?.trim()).toBe("Initialized");
   });
 
   it("tracks a pattern from the form and lists it", async () => {

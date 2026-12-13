@@ -430,18 +430,20 @@ describe("worktree and recovery commands", () => {
       ["recovery.reflog", "reflog"],
       ["recovery.lost", "lost"],
       ["recovery.snapshots", "snapshots"],
+      ["jira.board", "jira_board"],
     ] as const) {
       find(commands, id).run([]);
       expect(openPanel).toHaveBeenLastCalledWith(panel);
     }
     expect(find(commands, "worktrees.create").title).toBe("Create worktree…");
     expect(find(commands, "recovery.lost").title).toBe("Recovery: find lost commits");
+    expect(find(commands, "jira.board").title).toBe("Jira: Open board");
   });
 
   it("disables them without a repository, with the reason, and gives each an icon", () => {
     const commands = buildCommands(context({}, null));
 
-    for (const id of ["worktrees.show", "worktrees.create", "recovery.reflog", "recovery.lost", "recovery.snapshots"]) {
+    for (const id of ["worktrees.show", "worktrees.create", "recovery.reflog", "recovery.lost", "recovery.snapshots", "jira.board"]) {
       expect(find(commands, id).disabledReason).toBe("Open a repository first");
       expect(commandIcon(id)).toBeDefined();
     }

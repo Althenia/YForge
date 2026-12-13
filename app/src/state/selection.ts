@@ -4,7 +4,7 @@ export type Selection =
   | { kind: "changes" }
   | { kind: "stash"; sha: string }
   | { kind: "pull"; number: number }
-  | { kind: "issue"; key: string }
+  | { kind: "issue"; key: string; connectionId?: string }
   | { kind: "commit"; sha: string; anchor?: string; shas?: readonly string[] };
 
 export function selectionOfRow(row: GraphRow): Selection | undefined {

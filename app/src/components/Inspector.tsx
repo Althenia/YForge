@@ -60,8 +60,38 @@ export function Inspector(props: {
       <Match when={props.jira !== undefined ? issueKey() : undefined}>
         {(key) => {
           const issue = () => props.jira?.state.issues().find((entry) => entry.key === key());
-          const connection = () => props.jira?.state.connections().find((entry) => entry.id === issue()?.connection_id);
-          return <JiraIssueInspector issueKey={key()} issue={issue()} connection={connection()} onOpen={(found) => props.jira?.openInBrowser(found)} />;
+          const connection = () => {
+            const connections = props.jira?.state.connections() ?? [];
+            const selectedId = props.selection?.kind === "issue" ? props.selection.connectionId : undefined;
+            const bySelected = selectedId === undefined ? undefined : connections.find((entry) => entry.id === selectedId);
+            if (bySelected !== undefined) return bySelected;
+            const issueConnectionId = issue()?.connection_id;
+            const byIssue = issueConnectionId === undefined ? undefined : connections.find((entry) => entry.id === issueConnectionId);
+            if (byIssue !== undefined) return byIssue;
+            const prefix = key().split("-")[0];
+            const byProject = prefix ? connections.find((entry) => entry.projects.some((project) => project.key === prefix)) : undefined;
+            if (byProject !== undefined) return byProject;
+            return connections.find((entry) => entry.enabled);
+          };
+          const currentBranch = () => {
+            const head = props.session.snapshot().head;
+            return head.kind === "branch" ? head.name : undefined;
+          };
+          return (
+            <JiraIssueInspector
+              issueKey={key()}
+              issue={issue()}
+              connection={connection()}
+              onOpen={(found) => props.jira?.openInBrowser(found)}
+              repoPath={props.session.path}
+              branches={props.session.snapshot().branches}
+              currentBranch={currentBranch()}
+              pulls={props.platform.pulls()}
+              onCreateBranch={(found) => void props.actions.openCreateBranchFromIssue(found, { left: 240, top: 120 })}
+              onCheckoutBranch={(branch) => props.actions.checkout({ kind: "local_branch", name: branch })}
+              onSelectPull={props.onSelectPull}
+            />
+          );
         }}
       </Match>
       <Match when={pullNumber()}>{(number) => <PullRequestInspector session={props.session} platform={props.platform} number={number()} />}</Match>

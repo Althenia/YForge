@@ -49,9 +49,10 @@ export async function choose(host: ParentNode, label: string, optionLabel: strin
   trigger.click();
   await flush(flushMs);
   const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((entry) => {
+    const labelText = entry.querySelector(".select-option-label")?.textContent?.replace(/\s+/g, " ").trim().toLowerCase();
     const text = entry.textContent?.replace(/\s+/g, " ").trim().toLowerCase() ?? "";
     const wanted = optionLabel.toLowerCase();
-    return text === wanted || text.startsWith(`${wanted} `);
+    return labelText === wanted || text === wanted || text.startsWith(`${wanted} `);
   });
   if (option === undefined) throw new Error(`no option ${optionLabel} in ${label}`);
   option.click();

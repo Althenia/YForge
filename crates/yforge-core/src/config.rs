@@ -35,6 +35,49 @@ pub struct Identity {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
+pub enum ObjectFormat {
+    Sha1,
+    Sha256,
+}
+
+impl ObjectFormat {
+    pub(crate) fn as_git_str(self) -> &'static str {
+        match self {
+            Self::Sha1 => "sha1",
+            Self::Sha256 => "sha256",
+        }
+    }
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Sha1 => "SHA-1",
+            Self::Sha256 => "SHA-256",
+        }
+    }
+
+    pub(crate) fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "sha1" | "sha-1" => Some(Self::Sha1),
+            "sha256" | "sha-256" => Some(Self::Sha256),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct ObjectFormatConfig {
+    pub format: ObjectFormat,
+    pub source: ConfigSource,
+    pub can_change: bool,
+}
+
+pub(crate) struct SavedObjectFormat {
+    repository_format_version: Option<String>,
+    object_format: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
 pub enum IdentityField {
     Name,
     Email,
@@ -439,6 +482,269 @@ pub fn write_identity(
         ))),
         Some(value) => git::run(&dir, &["config", scope, field.key(), value]).map(drop),
         None => git::run_allowing(&dir, &["config", scope, "--unset", field.key()], &[5]).map(drop),
+    }
+}
+
+pub(crate) fn repo_object_format(root: &Path) -> Result<ObjectFormat, CoreError> {
+    let output = git::run(root, &["rev-parse", "--show-object-format"])?;
+    ObjectFormat::parse(output.trim()).ok_or_else(|| {
+        CoreError::invalid_output(
+            "git rev-parse --show-object-format",
+            format!("unknown object format {:?}", output.trim()),
+        )
+    })
+}
+
+fn local_config_get(root: &Path, key: &str) -> Result<Option<String>, CoreError> {
+    let completed = git::run_unchecked(root, &["config", "--local", "--get", key], None)?;
+    if completed.status == Some(1) {
+        return Ok(None);
+    }
+    if !completed.succeeded() {
+        return Err(CoreError::GitFailed {
+            command: format!("git config --local --get {key}"),
+            status: completed.status,
+            stderr: completed.stderr.trim().to_owned(),
+        });
+    }
+    Ok(Some(
+        completed.stdout.trim_end_matches(['\n', '\r']).to_owned(),
+    ))
+}
+
+fn dir_has_entries(path: &Path) -> Result<bool, CoreError> {
+    if !path.is_dir() {
+        return Ok(false);
+    }
+    let mut entries = std::fs::read_dir(path).map_err(|error| CoreError::GitFailed {
+        command: format!("read {}", path.display()),
+        status: None,
+        stderr: error.to_string(),
+    })?;
+    Ok(entries.next().is_some())
+}
+
+fn alternates_non_empty(path: &Path) -> Result<bool, CoreError> {
+    if !path.is_file() {
+        return Ok(false);
+    }
+    let text = std::fs::read_to_string(path).map_err(|error| CoreError::GitFailed {
+        command: format!("read {}", path.display()),
+        status: None,
+        stderr: error.to_string(),
+    })?;
+    Ok(text
+        .lines()
+        .map(str::trim)
+        .any(|line| !line.is_empty() && !line.starts_with('#')))
+}
+
+fn uses_non_files_ref_storage(root: &Path) -> Result<bool, CoreError> {
+    Ok(local_config_get(root, "extensions.refstorage")?
+        .as_deref()
+        .is_some_and(|storage| !storage.eq_ignore_ascii_case("files")))
+}
+
+pub(crate) fn is_empty_object_store(root: &Path) -> Result<bool, CoreError> {
+    if uses_non_files_ref_storage(root)? {
+        return Ok(false);
+    }
+    if git::run_unchecked(root, &["rev-parse", "--verify", "--quiet", "HEAD"], None)?.succeeded() {
+        return Ok(false);
+    }
+    if !git::run(root, &["for-each-ref", "--count=1"])?
+        .trim()
+        .is_empty()
+    {
+        return Ok(false);
+    }
+    if crate::recovery::git_path(root, "index")?.exists() {
+        return Ok(false);
+    }
+    if repo::read_worktrees(root)?.len() > 1 {
+        return Ok(false);
+    }
+    let common_raw = git::run(
+        root,
+        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+    )?;
+    let objects = Path::new(common_raw.trim()).join("objects");
+    if !objects.is_dir() {
+        return Ok(true);
+    }
+    let entries = std::fs::read_dir(&objects).map_err(|error| CoreError::GitFailed {
+        command: format!("read {}", objects.display()),
+        status: None,
+        stderr: error.to_string(),
+    })?;
+    for entry in entries {
+        let entry = entry.map_err(|error| CoreError::GitFailed {
+            command: format!("read {}", objects.display()),
+            status: None,
+            stderr: error.to_string(),
+        })?;
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            return Ok(false);
+        };
+        let entry_path = entry.path();
+        match name {
+            "pack" => {
+                if dir_has_entries(&entry_path)? {
+                    return Ok(false);
+                }
+            }
+            "info" => {
+                if alternates_non_empty(&entry_path.join("alternates"))?
+                    || alternates_non_empty(&entry_path.join("http-alternates"))?
+                    || entry_path.join("commit-graph").exists()
+                    || dir_has_entries(&entry_path.join("commit-graphs"))?
+                {
+                    return Ok(false);
+                }
+            }
+            hex if hex.len() == 2
+                && hex.bytes().all(|byte| byte.is_ascii_hexdigit())
+                && dir_has_entries(&entry_path)? =>
+            {
+                return Ok(false);
+            }
+            _ => {}
+        }
+    }
+    Ok(true)
+}
+
+pub(crate) fn set_empty_repo_object_format(
+    root: &Path,
+    format: ObjectFormat,
+) -> Result<SavedObjectFormat, CoreError> {
+    let saved = SavedObjectFormat {
+        repository_format_version: local_config_get(root, "core.repositoryformatversion")?,
+        object_format: local_config_get(root, "extensions.objectformat")?,
+    };
+    if let Err(error) = git::run(
+        root,
+        &["config", "--local", "core.repositoryformatversion", "1"],
+    )
+    .and_then(|_| {
+        git::run(
+            root,
+            &[
+                "config",
+                "--local",
+                "extensions.objectformat",
+                format.as_git_str(),
+            ],
+        )
+    }) {
+        let _ = restore_object_format(root, &saved);
+        return Err(error);
+    }
+    Ok(saved)
+}
+
+pub(crate) fn restore_object_format(
+    root: &Path,
+    saved: &SavedObjectFormat,
+) -> Result<(), CoreError> {
+    match &saved.object_format {
+        Some(value) => {
+            git::run(
+                root,
+                &["config", "--local", "extensions.objectformat", value],
+            )?;
+        }
+        None => {
+            git::run_allowing(
+                root,
+                &["config", "--local", "--unset", "extensions.objectformat"],
+                &[5],
+            )?;
+        }
+    }
+    match &saved.repository_format_version {
+        Some(value) => {
+            git::run(
+                root,
+                &["config", "--local", "core.repositoryformatversion", value],
+            )?;
+        }
+        None => {
+            git::run_allowing(
+                root,
+                &[
+                    "config",
+                    "--local",
+                    "--unset",
+                    "core.repositoryformatversion",
+                ],
+                &[5],
+            )?;
+        }
+    }
+    Ok(())
+}
+
+pub fn read_object_format(path: Option<&Path>) -> Result<ObjectFormatConfig, CoreError> {
+    match path {
+        None => {
+            let dir = scope_dir(None)?;
+            let stored = read_value(&dir, true, "init.defaultObjectFormat")?;
+            let format = stored
+                .value
+                .as_deref()
+                .and_then(ObjectFormat::parse)
+                .unwrap_or(ObjectFormat::Sha1);
+            Ok(ObjectFormatConfig {
+                format,
+                source: stored.source,
+                can_change: true,
+            })
+        }
+        Some(path) => {
+            let root = repo::open(path)?;
+            Ok(ObjectFormatConfig {
+                format: repo_object_format(&root)?,
+                source: ConfigSource::Repository,
+                can_change: is_empty_object_store(&root)?,
+            })
+        }
+    }
+}
+
+pub fn write_object_format(path: Option<&Path>, format: ObjectFormat) -> Result<(), CoreError> {
+    match path {
+        None => {
+            let dir = scope_dir(None)?;
+            git::run(
+                &dir,
+                &[
+                    "config",
+                    "--global",
+                    "init.defaultObjectFormat",
+                    format.as_git_str(),
+                ],
+            )
+            .map(drop)
+        }
+        Some(path) => repo::with_repo_mutation_lock(path, || {
+            let root = repo::open(path)?;
+            if repo_object_format(&root)? == format {
+                return Ok(());
+            }
+            if uses_non_files_ref_storage(&root)? {
+                return Err(CoreError::invalid_request(
+                    "Changing the hash algorithm is only supported for repositories using the files reference backend.",
+                ));
+            }
+            if !is_empty_object_store(&root)? {
+                return Err(CoreError::invalid_request(
+                    "This repository already has commits, refs, or objects. Git only allows changing the hash algorithm on an empty repository.",
+                ));
+            }
+            set_empty_repo_object_format(&root, format).map(drop)
+        }),
     }
 }
 

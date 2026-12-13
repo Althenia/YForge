@@ -108,6 +108,7 @@ const commandIcons: Partial<Record<string, IconName>> = {
   "recovery.reflog": "history",
   "recovery.lost": "search",
   "recovery.snapshots": "stash",
+  "jira.board": "issue",
   undo: "undo",
   "changes.stage_all": "plus",
   "changes.unstage_all": "minus",
@@ -146,7 +147,7 @@ export function commandIcon(id: string): IconName | undefined {
   return commandIcons[id];
 }
 
-export type PanelRequest = "worktrees" | "create_worktree" | "reflog" | "lost" | "snapshots";
+export type PanelRequest = "worktrees" | "create_worktree" | "reflog" | "lost" | "snapshots" | "jira_board";
 
 export type CommitChoice = { sha: string; summary: string; merge: boolean; root: boolean };
 
@@ -469,6 +470,14 @@ export function buildCommands(context: PaletteContext): PaletteCommand[] {
     command({ id: "recovery.reflog", title: "Recovery: browse the reflog", group: "Repository", run: () => context.openPanel("reflog") }),
     command({ id: "recovery.lost", title: "Recovery: find lost commits", group: "Repository", run: () => context.openPanel("lost") }),
     command({ id: "recovery.snapshots", title: "Recovery: show safety snapshots", group: "Repository", run: () => context.openPanel("snapshots") }),
+    command({
+      id: "jira.board",
+      title: "Jira: Open board",
+      group: "Repository",
+      run: () => {
+        if (repo !== undefined) context.openPanel("jira_board");
+      },
+    }),
     command({
       id: "undo",
       title: "Undo last operation",

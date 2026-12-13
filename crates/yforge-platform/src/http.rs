@@ -190,54 +190,76 @@ impl Http {
         missing: &str,
         headers: &[&str],
     ) -> Result<(Value, Vec<Option<String>>)> {
-        let request = self.client.request(method, format!("{}{path}", self.base));
-        let mut request = match &self.basic_user {
-            Some(user) => request.basic_auth(user, Some(&self.token)),
-            None => request.bearer_auth(&self.token),
+        let max_attempts = if method == Method::GET { 3 } else { 2 };
+        for attempt in 0..max_attempts {
+            let request = self
+                .client
+                .request(method.clone(), format!("{}{path}", self.base));
+            let mut request = match &self.basic_user {
+                Some(user) => request.basic_auth(user, Some(&self.token)),
+                None => request.bearer_auth(&self.token),
+            }
+            .header("Accept", self.accept);
+            if let Some(body) = &body {
+                request = request
+                    .header("Content-Type", "application/json")
+                    .body(body.to_string());
+            }
+            let response = request
+                .send()
+                .await
+                .map_err(|error| self.transport(&error))?;
+            let status = response.status();
+            let retry_after = response
+                .headers()
+                .get("retry-after")
+                .and_then(|value| value.to_str().ok())
+                .and_then(|value| value.trim().parse::<u64>().ok());
+            let header: Vec<Option<String>> = headers
+                .iter()
+                .map(|name| {
+                    response
+                        .headers()
+                        .get(*name)
+                        .and_then(|value| value.to_str().ok())
+                        .map(str::to_owned)
+                })
+                .collect();
+            let text = response
+                .text()
+                .await
+                .map_err(|error| self.transport(&error))?;
+            let retryable = status == StatusCode::TOO_MANY_REQUESTS
+                || status == StatusCode::SERVICE_UNAVAILABLE;
+            if retryable && attempt + 1 < max_attempts {
+                let wait_ms = retry_after
+                    .map(|secs| secs.min(5).saturating_mul(1000))
+                    .unwrap_or_else(|| 150u64.saturating_mul(1u64 << attempt));
+                tokio::time::sleep(Duration::from_millis(wait_ms)).await;
+                continue;
+            }
+            return match status {
+                StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
+                    Err(PlatformError::AuthFailed {
+                        host: self.host.clone(),
+                        detail: self.message(&text),
+                    })
+                }
+                StatusCode::NOT_FOUND => Err(PlatformError::NotFound {
+                    detail: missing.to_owned(),
+                }),
+                status if !status.is_success() => Err(PlatformError::Api {
+                    host: self.host.clone(),
+                    status: status.as_u16(),
+                    detail: self.message(&text),
+                }),
+                _ if text.trim().is_empty() => Ok((Value::Null, header)),
+                _ => serde_json::from_str(&text)
+                    .map(|value| (value, header))
+                    .map_err(|error| self.unexpected(&error)),
+            };
         }
-        .header("Accept", self.accept);
-        if let Some(body) = body {
-            request = request
-                .header("Content-Type", "application/json")
-                .body(body.to_string());
-        }
-        let response = request
-            .send()
-            .await
-            .map_err(|error| self.transport(&error))?;
-        let status = response.status();
-        let header: Vec<Option<String>> = headers
-            .iter()
-            .map(|name| {
-                response
-                    .headers()
-                    .get(*name)
-                    .and_then(|value| value.to_str().ok())
-                    .map(str::to_owned)
-            })
-            .collect();
-        let text = response
-            .text()
-            .await
-            .map_err(|error| self.transport(&error))?;
-        match status {
-            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => Err(PlatformError::AuthFailed {
-                host: self.host.clone(),
-                detail: self.message(&text),
-            }),
-            StatusCode::NOT_FOUND => Err(PlatformError::NotFound {
-                detail: missing.to_owned(),
-            }),
-            status if !status.is_success() => Err(PlatformError::Api {
-                host: self.host.clone(),
-                status: status.as_u16(),
-                detail: self.message(&text),
-            }),
-            _ if text.trim().is_empty() => Ok((Value::Null, header)),
-            _ => serde_json::from_str(&text)
-                .map(|value| (value, header))
-                .map_err(|error| self.unexpected(&error)),
-        }
+        unreachable!("exchange loop always returns")
     }
 
     pub(crate) fn unexpected(&self, error: &serde_json::Error) -> PlatformError {

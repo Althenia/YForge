@@ -64,7 +64,7 @@ fn rejects_an_empty_summary_and_reports_nothing_to_commit_with_git_output() {
 fn an_unborn_branch_takes_an_empty_first_commit_and_the_snapshot_then_has_a_head() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("fresh");
-    init_repository(&path, "trunk").unwrap();
+    init_repository(&path, "trunk", None).unwrap();
     repo_git(&path, &["config", "user.name", "Yui Lin"]);
     repo_git(&path, &["config", "user.email", "yui@example.test"]);
     repo_git(&path, &["config", "commit.gpgsign", "false"]);

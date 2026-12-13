@@ -139,9 +139,21 @@ import type { PrDetail } from "./bindings/PrDetail";
 import type { PullList } from "./bindings/PullList";
 import type { PullRequest } from "./bindings/PullRequest";
 import type { JiraConnection } from "./bindings/JiraConnection";
+import type { AtlassianAccount } from "./bindings/AtlassianAccount";
+import type { AtlassianOAuthEvent } from "./bindings/AtlassianOAuthEvent";
+import type { AtlassianOAuthOptions } from "./bindings/AtlassianOAuthOptions";
+import type { AtlassianSignInResult } from "./bindings/AtlassianSignInResult";
+import type { JiraAssignableUser } from "./bindings/JiraAssignableUser";
+import type { JiraBoard } from "./bindings/JiraBoard";
+import type { JiraBoardSnapshot } from "./bindings/JiraBoardSnapshot";
+import type { JiraIssueFull } from "./bindings/JiraIssueFull";
 import type { JiraIssueList } from "./bindings/JiraIssueList";
 import type { JiraIssueLookup } from "./bindings/JiraIssueLookup";
 import type { JiraKind } from "./bindings/JiraKind";
+import type { JiraOutboxItem } from "./bindings/JiraOutboxItem";
+import type { JiraStatusCategory } from "./bindings/JiraStatusCategory";
+import type { JiraTransition } from "./bindings/JiraTransition";
+import type { RepoJiraBinding } from "./bindings/RepoJiraBinding";
 import type { LaunchpadPulls } from "./bindings/LaunchpadPulls";
 import type { Wip } from "./bindings/Wip";
 import type { FolderRemoved } from "./bindings/FolderRemoved";
@@ -155,6 +167,8 @@ import type { ScannedFolder } from "./bindings/ScannedFolder";
 import type { DiffToolSource } from "./bindings/DiffToolSource";
 import type { ExternalToolsStatus } from "./bindings/ExternalToolsStatus";
 import type { LfsStatus } from "./bindings/LfsStatus";
+import type { ObjectFormat } from "./bindings/ObjectFormat";
+import type { ObjectFormatConfig } from "./bindings/ObjectFormatConfig";
 import type { Profile } from "./bindings/Profile";
 import type { ProfileDraft } from "./bindings/ProfileDraft";
 import type { ProfileList } from "./bindings/ProfileList";
@@ -175,6 +189,7 @@ export const OPEN_PATH_REQUESTED_EVENT = "open-path-requested";
 export const AI_SIGN_IN_EVENT = "ai-sign-in";
 export const PLATFORM_SIGN_IN_EVENT = "platform-sign-in";
 export const GIT_HOST_SIGN_IN_EVENT = "git-host-sign-in";
+export const ATLASSIAN_OAUTH_STAGE_EVENT = "atlassian-oauth-stage";
 
 export type OpenWith = "editor" | "terminal" | "finder";
 
@@ -446,6 +461,78 @@ export const client = {
   jiraIssuesLookup: (keys: string[]) => call<JiraIssueLookup[]>("jira_issues_lookup", { keys }),
   jiraIssueKeys: (texts: string[]) => call<string[][]>("jira_issue_keys", { texts }),
   jiraBranchName: (key: string, summary: string) => call<string>("jira_branch_name", { key, summary }),
+  atlassianOAuthOptions: () => call<AtlassianOAuthOptions>("atlassian_oauth_options"),
+  atlassianAccountsList: () => call<AtlassianAccount[]>("atlassian_accounts_list"),
+  atlassianOAuthStart: (input: { runId: string; clientId?: string | null; clientSecret?: string | null; callbackPort?: number | null }) =>
+    call<AtlassianSignInResult>("atlassian_oauth_start", {
+      runId: input.runId,
+      clientId: input.clientId ?? null,
+      clientSecret: input.clientSecret ?? null,
+      callbackPort: input.callbackPort ?? null,
+    }),
+  atlassianOAuthCancel: (runId: string) => call<null>("atlassian_oauth_cancel", { runId }),
+  atlassianAccountRemove: (accountId: string) => call<null>("atlassian_account_remove", { accountId }),
+  jiraConnectionSetEnabled: (id: string, enabled: boolean) => call<null>("jira_connection_set_enabled", { id, enabled }),
+  jiraRepoBindingGet: (repoPath: string) => call<RepoJiraBinding | null>("jira_repo_binding_get", { repoPath }),
+  jiraRepoBindingSet: (
+    repoPath: string,
+    connectionId: string,
+    projectKeys: string[],
+    defaultBoardId: number | null,
+    branchTemplate: string,
+    autoTransitionOnBranch: string | null,
+  ) =>
+    call<RepoJiraBinding>("jira_repo_binding_set", {
+      repoPath,
+      connectionId,
+      projectKeys,
+      defaultBoardId,
+      branchTemplate,
+      autoTransitionOnBranch,
+    }),
+  jiraRepoBindingRemove: (repoPath: string) => call<null>("jira_repo_binding_remove", { repoPath }),
+  jiraBoardsList: (connectionId: string, projectKey: string | null = null, refresh = false) =>
+    call<JiraBoard[]>("jira_boards_list", { connectionId, projectKey, refresh }),
+  jiraBoardSnapshot: (connectionId: string, boardId: number | null = null, sprintId: number | null = null) =>
+    call<JiraBoardSnapshot>("jira_board_snapshot", { connectionId, boardId, sprintId }),
+  jiraBoardSync: (connectionId: string, boardId: number | null = null, sprintId: number | null = null, forceFull = false) =>
+    call<JiraBoardSnapshot>("jira_board_sync", { connectionId, boardId, sprintId, forceFull }),
+  jiraIssueGet: (connectionId: string, issueKey: string, refresh = false) =>
+    call<JiraIssueFull>("jira_issue_get", { connectionId, issueKey, refresh }),
+  jiraIssueTransitions: (connectionId: string, issueKey: string) =>
+    call<JiraTransition[]>("jira_issue_transitions", { connectionId, issueKey }),
+  jiraIssueTransition: (
+    connectionId: string,
+    issueKey: string,
+    transitionId: string,
+    toStatusId: string,
+    toStatusName: string,
+    toStatusCategory: JiraStatusCategory,
+  ) =>
+    call<JiraIssueFull>("jira_issue_transition", {
+      connectionId,
+      issueKey,
+      transitionId,
+      toStatusId,
+      toStatusName,
+      toStatusCategory,
+    }),
+  jiraCommentAdd: (connectionId: string, issueKey: string, bodyText: string) =>
+    call<JiraIssueFull>("jira_comment_add", { connectionId, issueKey, bodyText }),
+  jiraCommentEdit: (connectionId: string, issueKey: string, commentId: string, bodyText: string) =>
+    call<JiraIssueFull>("jira_comment_edit", { connectionId, issueKey, commentId, bodyText }),
+  jiraCommentDelete: (connectionId: string, issueKey: string, commentId: string) =>
+    call<JiraIssueFull>("jira_comment_delete", { connectionId, issueKey, commentId }),
+  jiraIssueAssign: (connectionId: string, issueKey: string, accountId: string | null, displayName: string | null = null) =>
+    call<JiraIssueFull>("jira_issue_assign", { connectionId, issueKey, accountId, displayName }),
+  jiraAssignableUsers: (connectionId: string, projectKey: string) =>
+    call<JiraAssignableUser[]>("jira_assignable_users", { connectionId, projectKey }),
+  jiraOutboxList: (connectionId: string, issueKey: string | null = null) =>
+    call<JiraOutboxItem[]>("jira_outbox_list", { connectionId, issueKey }),
+  jiraOutboxFlush: (connectionId: string) => call<JiraOutboxItem[]>("jira_outbox_flush", { connectionId }),
+  jiraOutboxRetry: (connectionId: string, outboxId: string) =>
+    call<JiraOutboxItem[]>("jira_outbox_retry", { connectionId, outboxId }),
+  jiraOutboxDiscard: (outboxId: string) => call<null>("jira_outbox_discard", { outboxId }),
   searchCommits: (path: string, query: string, visibility?: GraphVisibility) =>
     call<SearchResult>("search_commits", visibility === undefined ? { path, query } : { path, query, visibility }),
   fileAtRevision: (path: string, file: string, rev: string) => call<FileAtRevision>("file_at_revision", { path, file, rev }),
@@ -470,7 +557,10 @@ export const client = {
   appUiPrefsSave: (prefs: AppUiPrefs) => call<null>("app_ui_prefs_save", { prefs }),
   cloneRepo: (id: string, url: string, destination: string, options: CloneOptions) =>
     call<string>("clone_repo", { id, url, destination, options }),
-  initRepo: (path: string) => call<string>("init_repo", { path }),
+  initRepo: (path: string, objectFormat?: ObjectFormat) =>
+    call<string>("init_repo", objectFormat === undefined ? { path } : { path, objectFormat }),
+  objectFormatRead: (path: string | null) => call<ObjectFormatConfig>("object_format_read", { path }),
+  objectFormatWrite: (path: string | null, format: ObjectFormat) => call<null>("object_format_write", { path, format }),
   settingsLoad: () => call<AppSettings>("settings_load"),
   settingsSave: (settings: AppSettings) => call<AppSettings>("settings_save", { settings }),
   repoSettingsLoad: (path: string) => call<RepoSettings>("repo_settings_load", { path }),
@@ -575,6 +665,8 @@ export const client = {
     listen<RedoChange>(REDO_EVENT, (event) => handler(event.payload)),
   onAiSignIn: (handler: (event: AiSignInEvent) => void): Promise<UnlistenFn> =>
     listen<AiSignInEvent>(AI_SIGN_IN_EVENT, (event) => handler(event.payload)),
+  onAtlassianOAuthStage: (handler: (event: AtlassianOAuthEvent) => void): Promise<UnlistenFn> =>
+    listen<AtlassianOAuthEvent>(ATLASSIAN_OAUTH_STAGE_EVENT, (event) => handler(event.payload)),
   onOpenPathRequested: (handler: (request: OpenPathRequested) => void): Promise<UnlistenFn> =>
     listen<OpenPathRequested>(OPEN_PATH_REQUESTED_EVENT, (event) => handler(event.payload)),
   onMenuAction: (handler: (id: string) => void): Promise<UnlistenFn> => listen<string>(MENU_ACTION_EVENT, (event) => handler(event.payload)),

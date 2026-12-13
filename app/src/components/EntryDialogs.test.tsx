@@ -1,10 +1,11 @@
 import { emit } from "@tauri-apps/api/event";
 import { clearMocks, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RecentRepo } from "../ipc/bindings/RecentRepo";
 import type { RecentStatus } from "../ipc/bindings/RecentStatus";
+import { client } from "../ipc/client";
 import { CloneDialog, CreateDialog } from "./EntryDialogs";
-import { buttonNamed, flush, mountWithApp, type } from "./testkit";
+import { buttonNamed, choose, flush, mountWithApp, type } from "./testkit";
 
 let dispose: (() => void) | undefined;
 
@@ -18,6 +19,7 @@ afterEach(async () => {
   await flush();
   document.body.innerHTML = "";
   clearMocks();
+  vi.restoreAllMocks();
 });
 
 type Call = { cmd: string; args: Record<string, unknown> };
@@ -64,6 +66,8 @@ function install(handler: (call: Call) => unknown = () => undefined, list: Recen
         case "settings_load":
         case "repo_aliases_list":
           return [];
+        case "object_format_read":
+          return { format: "sha1", source: "unset", can_change: true };
         case "session_load":
           return null;
         default:
@@ -239,5 +243,54 @@ describe("create dialog", () => {
     await flush(40);
 
     expect(calls.find((call) => call.cmd === "repo_open")?.args).toEqual({ path: "/Users/yui/there" });
+  });
+
+  it("shows the global default hash algorithm and omits the override argument when unchanged", async () => {
+    const initRepoSpy = vi.spyOn(client, "initRepo");
+    const { host } = await mountCreate((call) => {
+      if (call.cmd === "object_format_read") return { format: "sha256", source: "global", can_change: true };
+      if (call.cmd === "init_repo") return "/Users/yui/brand-new";
+      return undefined;
+    });
+
+    const trigger = host.querySelector<HTMLButtonElement>('button[aria-label="Hash algorithm"]');
+    expect(trigger?.textContent?.replace(/\s+/g, " ").trim()).toBe("Default · SHA-256");
+
+    type(host.querySelector('input[aria-label="Name"]'), "brand-new");
+    await flush();
+    buttonNamed(host, "Create")?.click();
+    await flush(40);
+
+    expect(initRepoSpy).toHaveBeenCalledWith("/Users/yui/brand-new");
+  });
+
+  it("passes the chosen hash algorithm override to initRepo", async () => {
+    const initRepoSpy = vi.spyOn(client, "initRepo");
+    const { host } = await mountCreate((call) => (call.cmd === "init_repo" ? "/Users/yui/brand-new" : undefined));
+
+    type(host.querySelector('input[aria-label="Name"]'), "brand-new");
+    await flush();
+    await choose(host, "Hash algorithm", "SHA-256");
+    buttonNamed(host, "Create")?.click();
+    await flush(40);
+
+    expect(initRepoSpy).toHaveBeenCalledWith("/Users/yui/brand-new", "sha256");
+  });
+
+  it("passes SHA-1 when explicitly chosen over a SHA-256 global default", async () => {
+    const initRepoSpy = vi.spyOn(client, "initRepo");
+    const { host } = await mountCreate((call) => {
+      if (call.cmd === "object_format_read") return { format: "sha256", source: "global", can_change: true };
+      if (call.cmd === "init_repo") return "/Users/yui/legacy-repo";
+      return undefined;
+    });
+
+    type(host.querySelector('input[aria-label="Name"]'), "legacy-repo");
+    await flush();
+    await choose(host, "Hash algorithm", "SHA-1");
+    buttonNamed(host, "Create")?.click();
+    await flush(40);
+
+    expect(initRepoSpy).toHaveBeenCalledWith("/Users/yui/legacy-repo", "sha1");
   });
 });

@@ -20,6 +20,7 @@ const causes: Partial<Record<ErrorKind, string>> = {
   local_changes: "local changes would be overwritten",
   push_rejected: "the remote rejected the push",
   not_fast_forward: "the branches cannot be fast-forwarded",
+  algorithm_mismatch: "the remote uses a different hash algorithm",
   conflict_markers: "conflict markers remain",
   worktree_dirty: "the worktree has uncommitted changes",
   branch_in_worktree: "the branch is checked out in another worktree",

@@ -97,8 +97,9 @@ pub use commit::{
 pub use compose::compose_apply;
 pub use config::{
     add_remote, edit_remote, list_folder_git_configs, list_remotes, read_identity,
-    remove_folder_git_config, remove_remote, save_folder_git_config, write_identity, ConfigSource,
-    ConfigValue, FolderGitConfig, FolderGitConfigDraft, Identity, IdentityField, RemoteInfo,
+    read_object_format, remove_folder_git_config, remove_remote, save_folder_git_config,
+    write_identity, write_object_format, ConfigSource, ConfigValue, FolderGitConfig,
+    FolderGitConfigDraft, Identity, IdentityField, ObjectFormat, ObjectFormatConfig, RemoteInfo,
 };
 pub use conflict::{conflict_file, conflict_reset, conflict_resolve, conflict_take_side};
 pub use diagnostics::{
@@ -140,16 +141,20 @@ pub use hooks::{
     HookMode, HookOperation, HookOutcome, HookOutput, HookScript, HookStream, OptionalHook,
     HOOK_LIMIT,
 };
-#[cfg(target_os = "macos")]
 pub use host_credentials::{
-    HostCredentials, KeychainHostCredentials, MemoryHostCredentials, GIT_HOSTS_SERVICE,
+    secure_storage_label, HostCredentials, KeychainHostCredentials, MemoryHostCredentials,
+    PlatformSecureCredentials, ATLASSIAN_OAUTH_SERVICE, GIT_HOSTS_SERVICE,
 };
 pub use ignore::ignore_paths;
 pub use integrate::{cherry_pick, fast_forward, integration_preview, merge, rebase, reset, revert};
 pub use jira::{
-    jira_branch_name, jira_issue_keys, jira_issue_keys_in, jira_site_host, JiraConnection,
-    JiraIssue, JiraIssueList, JiraIssueLookup, JiraKind, JiraProject, JiraStatusCategory,
-    BRANCH_NAME_LIMIT,
+    jira_branch_name, jira_branch_name_with_template, jira_issue_keys, jira_issue_keys_in,
+    jira_site_host, AtlassianAccount, AtlassianAuthKind, AtlassianDiscoveredSite,
+    AtlassianOAuthEvent, AtlassianOAuthOptions, AtlassianOAuthStage, AtlassianSignInResult,
+    JiraAssignableUser, JiraAuthMethod, JiraBoard, JiraBoardColumn, JiraBoardSnapshot, JiraComment,
+    JiraConnection, JiraIssue, JiraIssueDetail, JiraIssueFull, JiraIssueList, JiraIssueLookup,
+    JiraKind, JiraOutboxItem, JiraOutboxOp, JiraOutboxStatus, JiraProject, JiraSprint,
+    JiraStatusCategory, JiraSyncState, JiraTransition, RepoJiraBinding, BRANCH_NAME_LIMIT,
 };
 pub use launchpad::{launchpad_wips, LaunchpadPull, LaunchpadPulls, PullRole, Wip};
 pub use lfs::{lfs_initialize, lfs_status, lfs_track, lfs_untrack, LfsStatus};
@@ -211,19 +216,30 @@ pub use store::{
     ai_feature_config_enable, ai_feature_config_reset, ai_feature_config_set, ai_feature_configs,
     ai_model_catalog, ai_model_catalog_set, ai_model_settings, ai_model_settings_set, ai_provider,
     ai_provider_add, ai_provider_delete, ai_provider_edit, ai_provider_key_flag, ai_providers,
-    app_ui_prefs_load, app_ui_prefs_save, append_activity, clear_activity, dismiss_switch_stash,
-    folder_scan, git_host_add, git_host_remove, git_host_update, git_hosts_list,
-    jira_connection_add, jira_connection_remove, jira_connection_update, jira_connections_list,
-    load_recents, load_repo_settings, load_session, load_settings, mark_activity_undone,
-    platform_connection_add, platform_connection_remove, platform_connection_save_meta,
-    platform_connection_update, platform_connections_list, recent_status, remove_recent,
-    repo_alias_problem, repo_aliases_list, repo_aliases_set, repo_ui_prefs_load,
-    repo_ui_prefs_save, repositories_list, repository_remove, repository_restore,
-    save_repo_settings, save_session, save_settings, scan_folder_remove, scan_folder_rescan,
-    scan_folder_save, ssh_plan, switch_stashes, AppSettings, AppUiPrefs, ColumnPref, Density,
-    FileListMode, FolderRemoved, FolderScan, FoundRepo, GraphColumn, ManagedRepo, RecentRepo,
-    RecentStatus, RepoAlias, RepoRemoved, RepoSettings, RepoUiPrefs, Repositories, Rescan,
-    ScannedFolder, TabGroup, TabGroupColor, TabSession, TerminalApp, Theme,
+    app_ui_prefs_load, app_ui_prefs_save, append_activity, atlassian_account_get,
+    atlassian_account_remove, atlassian_account_upsert, atlassian_accounts_list, clear_activity,
+    dismiss_switch_stash, folder_scan, git_host_add, git_host_remove, git_host_update,
+    git_hosts_list, jira_board_update_columns, jira_boards_list, jira_boards_replace,
+    jira_comment_delete_by_outbox, jira_comment_delete_local, jira_comments_list,
+    jira_comments_replace, jira_connection_add, jira_connection_remove,
+    jira_connection_set_enabled, jira_connection_set_sync_status, jira_connection_update,
+    jira_connection_upsert_oauth, jira_connections_list, jira_issue_find_any, jira_issue_get,
+    jira_issues_list_for_board, jira_issues_upsert, jira_outbox_delete,
+    jira_outbox_enqueue_add_comment, jira_outbox_enqueue_assign,
+    jira_outbox_enqueue_delete_comment, jira_outbox_enqueue_edit_comment,
+    jira_outbox_enqueue_transition, jira_outbox_list, jira_outbox_mark, jira_sprints_list,
+    jira_sprints_replace, jira_sync_state_get, jira_sync_state_set, load_recents,
+    load_repo_settings, load_session, load_settings, mark_activity_undone, platform_connection_add,
+    platform_connection_remove, platform_connection_save_meta, platform_connection_update,
+    platform_connections_list, recent_status, remove_recent, repo_alias_problem, repo_aliases_list,
+    repo_aliases_set, repo_jira_binding_get, repo_jira_binding_remove, repo_jira_binding_set,
+    repo_jira_bindings_list, repo_ui_prefs_load, repo_ui_prefs_save, repositories_list,
+    repository_remove, repository_restore, save_repo_settings, save_session, save_settings,
+    scan_folder_remove, scan_folder_rescan, scan_folder_save, ssh_plan, switch_stashes,
+    AppSettings, AppUiPrefs, ColumnPref, Density, FileListMode, FolderRemoved, FolderScan,
+    FoundRepo, GraphColumn, ManagedRepo, RecentRepo, RecentStatus, RepoAlias, RepoRemoved,
+    RepoSettings, RepoUiPrefs, Repositories, Rescan, ScannedFolder, TabGroup, TabGroupColor,
+    TabSession, TerminalApp, Theme,
 };
 pub use store::{
     profile_activate, profile_delete, profile_save, profile_switch, profiles_list,
