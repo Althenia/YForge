@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.4.2] - 2026-12-13
+
+### Added
+
+- Sidebar → Remotes now lets you view all remotes, inspect a remote's fetch and push addresses, add new remotes, edit remote names and addresses, copy remote URLs, and remove remotes from the section header or a remote row's context menu.
+
+### Fixed
+
+- Deleting a branch from the timeline, sidebar, or command palette is now clickable when the branch is checked out in a linked worktree: YForge confirms removing the holding worktree (with dirty-worktree and unmerged-commit warnings) before deleting the branch, closes any open tab for that worktree, and shows tooltips on disabled context-menu items.
+
+---
+
 ## [0.4.1] - 2026-12-13
 
 ### Fixed
