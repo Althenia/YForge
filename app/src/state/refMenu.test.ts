@@ -47,18 +47,28 @@ describe("menu icons", () => {
 });
 
 describe("branch context menu", () => {
-  it("disables delete and delete_both when another worktree holds the branch, leaving checkout and fast-forward enabled", () => {
-    const entries = refMenu(local, {
+  it("leaves delete and delete_both enabled when a linked worktree holds the branch, and disables them when the main worktree holds it", () => {
+    const linked = refMenu(local, {
       ...context("main", ["origin"]),
       worktrees: [
         { path: "/repo", branch: "main", current: true },
         { path: "/repo-feature", branch: "feature/greeting", current: false },
       ],
     });
-    expect(item(entries, "delete").disabledReason).toBe("Checked out in worktree /repo-feature");
-    expect(item(entries, "delete_both").disabledReason).toBe("Checked out in worktree /repo-feature");
-    expect(item(entries, "checkout").disabledReason).toBeUndefined();
-    expect(item(entries, "fast_forward").disabledReason).toBeUndefined();
+    expect(item(linked, "delete").disabledReason).toBeUndefined();
+    expect(item(linked, "delete_both").disabledReason).toBeUndefined();
+    expect(item(linked, "checkout").disabledReason).toBeUndefined();
+    expect(item(linked, "fast_forward").disabledReason).toBeUndefined();
+
+    const mainHeld = refMenu(local, {
+      ...context("other", ["origin"]),
+      worktrees: [
+        { path: "/repo", branch: "feature/greeting", current: false },
+        { path: "/repo-other", branch: "other", current: true },
+      ],
+    });
+    expect(item(mainHeld, "delete").disabledReason).toBe("Checked out in the main worktree /repo");
+    expect(item(mainHeld, "delete_both").disabledReason).toBe("Checked out in the main worktree /repo");
   });
 
   it("leaves delete enabled when only the current worktree holds the branch", () => {

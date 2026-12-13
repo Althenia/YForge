@@ -252,6 +252,7 @@ const menuContextOf = (snapshot: RepoSnapshot, visibility: GraphVisibility = { k
   operation: snapshot.operation,
   upstream: snapshot.upstream?.name ?? null,
   visibility,
+  worktrees: snapshot.worktrees,
 });
 
 const reasonOf = (entries: MenuEntry[], id: string): { present: boolean; reason: string | undefined } => {

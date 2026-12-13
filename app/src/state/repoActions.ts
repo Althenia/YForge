@@ -29,6 +29,7 @@ import {
   deleteBranchAndRemoteCopy,
   deleteBranchCopy,
   deleteBranchesCopy,
+  deleteWorktreeBranchCopy,
   deleteRemoteBranchCopy,
   deleteRemoteBranchesCopy,
   deleteRemoteTagCopy,
@@ -78,7 +79,7 @@ import {
 } from "./refMenu";
 import type { RepoSession } from "./repoSession";
 import { withHidden, withShown, type RepoUiPrefsStore } from "./repoUiPrefs";
-import { createPrefill, type CreatePrefill } from "./worktreeModel";
+import { createPrefill, removeBlock, type CreatePrefill } from "./worktreeModel";
 import { announceOperation } from "./operationLabels";
 import { createFileOps } from "./fileOps";
 import { failureNotice } from "./errorNotice";
@@ -188,6 +189,7 @@ export type RepoActionDeps = {
   submoduleUpdateOnFetch?: () => boolean;
   showFile?: (target: FileViewTarget) => void;
   openCreateWorktree?: (prefill: CreatePrefill) => void;
+  closeTabsAt?: (path: string) => void;
   editHeadMessage?: () => void;
   uiPrefs?: RepoUiPrefsStore;
 };
@@ -701,7 +703,52 @@ export function createRepoActions(session: RepoSession, deps: RepoActionDeps) {
     if (succeeded && branch !== currentBranch()) checkout({ kind: "local_branch", name: branch });
   }
 
+  async function deleteWorktreeHeldBranch(name: string, remoteTargetBranch?: { remote: string; name: string }): Promise<boolean> {
+    const listed = snapshot().worktrees.find((worktree) => !worktree.current && worktree.branch === name);
+    if (listed === undefined) return false;
+    let all;
+    try {
+      all = await session.read(["worktrees"], () => client.worktreeList(path));
+    } catch (failure) {
+      fail(failure);
+      return true;
+    }
+    const holder = all.find((worktree) => !worktree.current && worktree.branch === name);
+    if (holder === undefined) return false;
+    const block = removeBlock(holder, all);
+    if (block !== undefined) {
+      session.inform(block);
+      return true;
+    }
+    let lost;
+    try {
+      lost = await session.read(["delete-preview", name], () => client.branchDeletePreview(path, name));
+    } catch (failure) {
+      fail(failure);
+      return true;
+    }
+    const execute = async (forceWorktree: boolean): Promise<void> => {
+      try {
+        await client.worktreeRemove(path, holder.path, forceWorktree, false);
+        deps.closeTabsAt?.(holder.path);
+      } catch (failure) {
+        if (failure instanceof IpcError && failure.kind === "worktree_dirty" && !forceWorktree) {
+          confirm(deleteWorktreeBranchCopy(name, { path: holder.path, dirty: true }, lost, remoteTargetBranch?.remote), () => void execute(true));
+          return;
+        }
+        fail(failure);
+        await session.refresh();
+        return;
+      }
+      const deleted = await session.mutate(() => client.deleteBranch(path, name, true));
+      if (deleted && remoteTargetBranch !== undefined) await removeRemoteBranch(remoteTargetBranch.remote, remoteTargetBranch.name);
+    };
+    confirm(deleteWorktreeBranchCopy(name, holder, lost, remoteTargetBranch?.remote), () => void execute(holder.dirty));
+    return true;
+  }
+
   async function deleteBranch(name: string): Promise<void> {
+    if (await deleteWorktreeHeldBranch(name)) return;
     let lost;
     try {
       lost = await session.read(["delete-preview", name], () => client.branchDeletePreview(path, name));
@@ -814,6 +861,7 @@ export function createRepoActions(session: RepoSession, deps: RepoActionDeps) {
       session.inform(`${name} has no remote branch.`);
       return;
     }
+    if (await deleteWorktreeHeldBranch(name, found)) return;
     let lost;
     try {
       lost = await session.read(["delete-preview", name], () => client.branchDeletePreview(path, name));
@@ -1461,6 +1509,7 @@ export function createRepoActions(session: RepoSession, deps: RepoActionDeps) {
     applyPatch: (): void => void files.applyPatch(),
     maintain,
     maintainReason,
+    refresh: () => session.refresh(),
   };
 }
 

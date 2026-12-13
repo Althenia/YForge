@@ -223,6 +223,38 @@ export function deleteBranchAndRemoteCopy(name: string, remote: string, lost: Re
   };
 }
 
+export function deleteWorktreeBranchCopy(name: string, worktree: { path: string; dirty: boolean }, lost: RevisionRange, remote?: string): ConfirmCopy {
+  const count = lost.count;
+  const consequences = [
+    `${name} is checked out in worktree ${worktree.path}.`,
+    ...(worktree.dirty
+      ? [
+          "The worktree has uncommitted changes and untracked files that are deleted with the folder.",
+          "A safety snapshot of them is saved first; restore it from Recovery while it is kept (30 days).",
+        ]
+      : ["The worktree folder is deleted from disk before deleting the branch."]),
+    ...(count > 0
+      ? [
+          `${count === 1 ? "This commit is" : `These ${formatCount(count)} commits are`} on no other branch, remote branch, or tag, so deleting ${name} leaves ${count === 1 ? "it" : "them"} without a name. ${count === 1 ? "It" : "They"} can only be recovered through the reflog.`,
+        ]
+      : []),
+    ...(remote === undefined
+      ? []
+      : [
+          `Then ${remote}/${name} is removed from ${remote} for everyone who fetches from it.`,
+        ]),
+  ];
+  return {
+    title: remote === undefined ? `Remove worktree and delete ${name}?` : `Remove worktree and delete ${name} and ${remote}/${name}?`,
+    consequences,
+    namesHeading: count === 0 ? undefined : `${count === 1 ? "This commit is" : "These commits are"} only on ${name}`,
+    names: count === 0 ? [worktree.path] : lost.commits.map(commitLine),
+    total: count === 0 ? undefined : count,
+    confirmLabel: worktree.dirty ? "Remove and discard changes" : remote === undefined ? "Remove worktree and delete" : "Remove and delete both",
+    ...(worktree.dirty || count > 0 ? { warning: true } : {}),
+  };
+}
+
 export function pullStashKeptCopy(reason: "pull_conflicts" | "restore_conflicts" | "restore_failed"): string {
   switch (reason) {
     case "pull_conflicts":

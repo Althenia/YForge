@@ -116,6 +116,7 @@ export function ContextMenu(props: { menu: MenuState; onClose: () => void }) {
             classList={{ danger: item().danger === true }}
             aria-disabled={item().disabledReason === undefined ? undefined : "true"}
             title={item().disabledReason ?? (virtual() ? plainText(item().label) : undefined)}
+            data-tip={item().disabledReason}
             data-nav={row.ordinal}
             ref={(button) => mountItem(row.ordinal ?? -1, button, row.row?.measure)}
             style={row.row?.style}

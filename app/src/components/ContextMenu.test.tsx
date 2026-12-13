@@ -57,6 +57,7 @@ describe("context menu", () => {
 
     expect(merge?.getAttribute("aria-disabled")).toBe("true");
     expect(merge?.getAttribute("title")).toBe("Not available yet");
+    expect(merge?.getAttribute("data-tip")).toBe("Not available yet");
     expect(chosen).toEqual([]);
     expect(isOpen()).toBe(true);
   });

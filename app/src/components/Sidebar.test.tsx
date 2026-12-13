@@ -56,6 +56,7 @@ function mount(selection: Selection | undefined = undefined, shape: RepoSnapshot
     dropStashes: (...args: unknown[]) => calls.push(["drop-stashes", ...args]),
     fetchAll: (...args: unknown[]) => calls.push(["fetch-all", ...args]),
     openCreateBranchFromIssue: (...args: unknown[]) => calls.push(["branch-from-issue", ...args]),
+    refresh: async () => void calls.push(["refresh"]),
   } as unknown as RepoActions;
   const selected = vi.fn();
   const worktrees = {
@@ -894,6 +895,108 @@ describe("sidebar with thousands of refs", () => {
     expect(sent).toHaveLength(TOTAL);
     expect(sent[0]).toBe("b-0000");
     expect(sent[TOTAL - 1]).toBe(`b-${pad(TOTAL - 1)}`);
+  });
+});
+
+describe("sidebar remotes management", () => {
+  const setInput = (input: HTMLInputElement, value: string) => {
+    input.value = value;
+    input.dispatchEvent(new InputEvent("input", { bubbles: true }));
+  };
+
+  it("adds, views, edits, and removes remotes from the sidebar", async () => {
+    let remotes = [{ name: "origin", fetch_url: "https://example.test/repo.git", push_url: null as string | null }];
+    const ipcCalls: Array<{ cmd: string; args: Record<string, unknown> }> = [];
+    mockIPC((cmd, args) => {
+      const record = (args ?? {}) as Record<string, unknown>;
+      ipcCalls.push({ cmd, args: record });
+      if (cmd === "remotes_list") return remotes;
+      if (cmd === "remote_add") {
+        remotes = [...remotes, { name: String(record.name), fetch_url: String(record.url), push_url: null }];
+        return null;
+      }
+      if (cmd === "remote_edit") {
+        remotes = remotes.map((entry) =>
+          entry.name === String(record.name)
+            ? { name: String(record.newName), fetch_url: String(record.url), push_url: entry.push_url }
+            : entry,
+        );
+        return null;
+      }
+      if (cmd === "remote_remove") {
+        remotes = remotes.filter((entry) => entry.name !== String(record.name));
+        return null;
+      }
+      return [];
+    });
+
+    const { host, calls } = mount();
+    await flush(60);
+
+    expect(row(host, "folder:remote:origin").getAttribute("data-tip")).toBe("origin · https://example.test/repo.git");
+
+    // Add remote from the section header + button.
+    host.querySelector<HTMLButtonElement>('button[aria-label="Add remote"]')?.click();
+    await flush();
+    setInput(document.querySelector('input[aria-label="Remote name"]') as HTMLInputElement, "upstream");
+    setInput(document.querySelector('input[aria-label="Remote address"]') as HTMLInputElement, "https://example.test/upstream.git");
+    (document.querySelector('.entry-dialog button[type="submit"]') as HTMLButtonElement).click();
+    await flush(60);
+
+    expect(ipcCalls.find((call) => call.cmd === "remote_add")?.args).toEqual({
+      path: "/r",
+      name: "upstream",
+      url: "https://example.test/upstream.git",
+    });
+    expect(calls).toContainEqual(["refresh"]);
+
+    // View all remotes from the section header open button.
+    host.querySelector<HTMLButtonElement>('button[aria-label="View remotes"]')?.click();
+    await flush();
+    expect(document.querySelector(".entry-dialog")?.textContent).toContain("https://example.test/repo.git");
+    expect(document.querySelector(".entry-dialog")?.textContent).toContain("https://example.test/upstream.git");
+    [...document.querySelectorAll<HTMLButtonElement>(".entry-dialog button")].find((button) => button.textContent === "Close")?.click();
+    await flush();
+
+    // Right-click a remote row to view, edit, or remove it.
+    rightClick(row(host, "folder:remote:origin"));
+    await flush();
+    expect(menuItems().map((item) => item.querySelector(".label-text")?.textContent)).toEqual([
+      "View origin…",
+      "Edit origin…",
+      "Copy remote URL",
+      "Remove origin…",
+    ]);
+
+    menuItems()[0]?.click();
+    await flush();
+    expect(document.querySelector(".entry-dialog h3")?.textContent).toBe("Remote origin");
+    expect(document.querySelector(".entry-dialog")?.textContent).toContain("https://example.test/repo.git");
+    [...document.querySelectorAll<HTMLButtonElement>(".entry-dialog button")].find((button) => button.textContent === "Edit")?.click();
+    await flush();
+    setInput(document.querySelector('input[aria-label="Remote address"]') as HTMLInputElement, "https://example.test/updated.git");
+    (document.querySelector('.entry-dialog button[type="submit"]') as HTMLButtonElement).click();
+    await flush(60);
+
+    expect(ipcCalls.find((call) => call.cmd === "remote_edit")?.args).toEqual({
+      path: "/r",
+      name: "origin",
+      newName: "origin",
+      url: "https://example.test/updated.git",
+    });
+
+    // Remove remote from right-click menu.
+    rightClick(row(host, "folder:remote:origin"));
+    await flush();
+    menuItems()[3]?.click();
+    await flush();
+    [...document.querySelectorAll<HTMLButtonElement>('[role="alertdialog"] button')].find((button) => button.textContent === "Remove remote")?.click();
+    await flush(60);
+
+    expect(ipcCalls.find((call) => call.cmd === "remote_remove")?.args).toEqual({
+      path: "/r",
+      name: "origin",
+    });
   });
 });
 

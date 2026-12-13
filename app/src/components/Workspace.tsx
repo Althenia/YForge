@@ -146,6 +146,7 @@ export function Workspace(props: { view: Extract<WorkspaceView, { status: "ready
       openPanel({ kind: "worktrees" });
       worktrees.openCreate(prefill);
     },
+    closeTabsAt: app.closeTabsAt,
     editHeadMessage: () => editHeadMessage(),
     uiPrefs,
   });

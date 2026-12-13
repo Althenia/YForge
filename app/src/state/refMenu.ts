@@ -154,8 +154,13 @@ export function refMenu(target: RefTarget, context: MenuContext): MenuEntry[] {
     entries.push(item("set_upstream", ["Set upstream of ", ref, "…"], noRemote));
     if (isCurrent && context.upstream != null) entries.push(item("unset_upstream", ["Unset upstream of ", ref]));
     if (isCurrent) entries.push(item("push_to", ["Push ", ref, " to…"], noRemote));
+    const mainPath = context.worktrees?.[0]?.path;
     const holder = isCurrent ? undefined : context.worktrees?.find((worktree) => !worktree.current && worktree.branch === target.name);
-    const deleteReason = isCurrent ? "Checked out; switch to another branch first" : holder === undefined ? undefined : `Checked out in worktree ${holder.path}`;
+    const deleteReason = isCurrent
+      ? "Checked out; switch to another branch first"
+      : holder !== undefined && holder.path === mainPath
+        ? `Checked out in the main worktree ${holder.path}`
+        : undefined;
     entries.push(
       separator,
       item("rename", ["Rename ", ref, "…"]),

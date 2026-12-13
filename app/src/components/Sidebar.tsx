@@ -1,7 +1,13 @@
 import { createMemo, createSignal, For, Index, Show, type JSX } from "solid-js";
 import { basename } from "../format";
 import type { RefKind } from "../ipc/bindings/RefKind";
+import type { RemoteInfo } from "../ipc/bindings/RemoteInfo";
 import type { RepoSnapshot } from "../ipc/bindings/RepoSnapshot";
+import { client } from "../ipc/client";
+import { useApp } from "../state/app";
+import { failureNotice } from "../state/errorNotice";
+import { repoKeys } from "../state/queryKeys";
+import { useQuery } from "../state/query";
 import { localTarget, remoteOf, remoteTarget, tagTarget, type RefTarget } from "../state/refMenu";
 import { treeRows, type TreeRow } from "../state/refTree";
 import type { Anchor, RepoActions } from "../state/repoActions";
@@ -39,6 +45,7 @@ import { ContextMenu } from "./ContextMenu";
 import { Icon } from "./Icon";
 import { statusIcon, statusWord } from "../state/changes";
 import { PullBadge } from "./PullBadge";
+import { RemoteDialogs, type RemoteDialogState } from "./RemoteDialogs";
 import type { Conflict } from "../state/conflicts";
 import { tip } from "./Tooltip";
 import { listRowHeight, VirtualRows, type VirtualRow } from "./VirtualRows";
@@ -83,7 +90,10 @@ export function Sidebar(props: {
   onSelectPull?: (number: number) => void;
   commitMessage?: () => string;
 }) {
+  const app = useApp();
   const snapshot = () => props.snapshot;
+  const remotesQuery = useQuery(() => ({ queryKey: repoKeys.remotes(snapshot().root), queryFn: () => client.remotesList(snapshot().root) }));
+  const remoteByName = createMemo(() => new Map((remotesQuery.data ?? []).map((remote) => [remote.name, remote])));
   const docked = createMinWidth(1280);
   const [expanded, setExpanded] = createSignal(false);
   let railOpener: HTMLButtonElement | undefined;
@@ -101,6 +111,9 @@ export function Sidebar(props: {
   );
   const [activeRow, setActiveRow] = createSignal<string | undefined>();
   const [worktreeMenu, setWorktreeMenu] = createSignal<MenuState | undefined>();
+  const [remoteMenu, setRemoteMenu] = createSignal<MenuState | undefined>();
+  const [remoteDialog, setRemoteDialog] = createSignal<RemoteDialogState | undefined>();
+  const [pendingRemoteRemoval, setPendingRemoteRemoval] = createSignal<RemoteInfo | undefined>();
   const [pullMenu, setPullMenu] = createSignal<MenuState | undefined>();
   const [issueMenu, setIssueMenu] = createSignal<MenuState | undefined>();
   const [bulkMenuState, setBulkMenuState] = createSignal<MenuState | undefined>();
@@ -428,6 +441,7 @@ export function Sidebar(props: {
     scopeId: string;
     name: string;
     path: string;
+    tipText?: string;
     count: number;
     open: boolean;
     depth: number;
@@ -436,9 +450,17 @@ export function Sidebar(props: {
     tree?: boolean;
     list?: string;
     virtual?: VirtualRow;
+    onMenu?: (anchor: Anchor) => void;
   }) {
     const toggle = () => props.uiPrefs.update((current) => toggleFolder(current, row.scopeId));
-    const menu = (anchor: Anchor) => row.group !== undefined && openBulk(row.group, row.id, anchor);
+    const menu = (anchor: Anchor) => {
+      if (row.group !== undefined && openBulk(row.group, row.id, anchor)) return true;
+      if (row.onMenu !== undefined) {
+        row.onMenu(anchor);
+        return true;
+      }
+      return false;
+    };
     return (
       <div
         class="srow folder"
@@ -449,11 +471,12 @@ export function Sidebar(props: {
         data-pos={row.virtual?.index}
         role="button"
         aria-expanded={row.open}
+        aria-haspopup={row.onMenu !== undefined ? "menu" : undefined}
         aria-pressed={isChosen(row.id) ? "true" : undefined}
         aria-label={`${row.noun} ${row.path}, ${branchCount(row.count)}, ${row.open ? "expanded" : "collapsed"}`}
         data-nav={row.id}
         tabindex={tabStop(row.id) ? 0 : -1}
-        data-tip={row.path}
+        data-tip={row.tipText ?? row.path}
         onFocus={() => setActiveRow(row.id)}
         onClick={(event) => {
           if (row.group !== undefined) {
@@ -463,7 +486,11 @@ export function Sidebar(props: {
           toggle();
         }}
         onContextMenu={(event) => {
-          if (row.group !== undefined) selectFromContext(row.group, row.id, event);
+          if (row.group !== undefined && selectFromContext(row.group, row.id, event)) return;
+          if (row.onMenu !== undefined) {
+            event.preventDefault();
+            row.onMenu({ left: event.clientX, top: event.clientY });
+          }
         }}
         onKeyDown={(event) => {
           if (event.target !== event.currentTarget) return;
@@ -483,6 +510,45 @@ export function Sidebar(props: {
         <Show when={isChosen(row.id)}><span class="meta">{branchCount(row.count)}</span></Show>
       </div>
     );
+  }
+
+  const copyRemoteUrl = (url: string) => {
+    void navigator.clipboard
+      .writeText(url)
+      .then(() => app.setNotice(`Copied ${url}`))
+      .catch((failure) => app.setNotice(failureNotice(failure, "Copy remote URL")));
+  };
+
+  const refreshRemotes = async () => {
+    await app.queryClient.invalidateQueries({ queryKey: repoKeys.remotes(snapshot().root) });
+    await props.actions.refresh?.();
+  };
+
+  const remoteTip = (remote: string): string => {
+    const info = remoteByName().get(remote);
+    if (info === undefined) return remote;
+    return info.push_url === null ? `${remote} · ${info.fetch_url}` : `${remote} · fetch: ${info.fetch_url} · push: ${info.push_url}`;
+  };
+
+  function openRemoteMenu(remote: string, anchor: Anchor): void {
+    const info = remoteByName().get(remote);
+    const url = info?.fetch_url;
+    setRemoteMenu({
+      anchor,
+      entries: [
+        { kind: "item", id: "view", label: ["View ", { ref: remote }, "…"], icon: "open" },
+        { kind: "item", id: "edit", label: ["Edit ", { ref: remote }, "…"], icon: "edit" },
+        { kind: "item", id: "copy_url", label: ["Copy remote URL"], icon: "copy", ...(url === undefined ? { disabledReason: "Remote address is still loading" } : {}) },
+        { kind: "separator" },
+        { kind: "item", id: "remove", label: ["Remove ", { ref: remote }, "…"], icon: "trash", danger: true },
+      ],
+      run: (id) => {
+        if (id === "view") setRemoteDialog({ kind: "view", name: remote });
+        else if (id === "edit") setRemoteDialog({ kind: "edit", original: remote, name: remote, url: url ?? "" });
+        else if (id === "copy_url" && url !== undefined) copyRemoteUrl(url);
+        else if (id === "remove") setPendingRemoteRemoval(info ?? { name: remote, fetch_url: "", push_url: null });
+      },
+    });
   }
 
   function openWorktreeMenu(path: string, current: boolean, anchor: Anchor): void {
@@ -684,7 +750,18 @@ export function Sidebar(props: {
             {localRow}
           </VirtualRows>
         </Section>
-        <Section id="remotes" icon="remote" title="Remotes" total={snapshot().remotes.length} shown={visibleRemotes().length}>
+        <Section
+          id="remotes"
+          icon="remote"
+          title="Remotes"
+          total={snapshot().remotes.length}
+          shown={visibleRemotes().length}
+          open={{ label: "View remotes", tip: "View and manage remotes", run: () => setRemoteDialog({ kind: "list" }) }}
+          add={{ label: "Add remote", run: () => setRemoteDialog({ kind: "edit", original: undefined, name: "", url: "" }) }}
+        >
+          <Show when={snapshot().remotes.length === 0 && !filtering()}>
+            <p class="submod-note">No remotes</p>
+          </Show>
           <For each={visibleRemotes()}>
             {(remote) => {
               const open = () => remoteOpen(remote);
@@ -695,12 +772,14 @@ export function Sidebar(props: {
                     scopeId={`remote:${remote}`}
                     name={remote}
                     path={remote}
+                    tipText={remoteTip(remote)}
                     count={visibleRemoteBranches(remote).length}
                     open={open()}
                     depth={1}
                     noun="Remote"
                     group="remotes"
                     tree
+                    onMenu={(anchor) => openRemoteMenu(remote, anchor)}
                   />
                   <Show when={open()}>
                     <VirtualRows as="div" items={remoteRows(remote)} scroller={() => body} estimate={listRowHeight()} keepIndex={keepIn(remoteList(remote))} reveal={revealIn(remoteList(remote))} measured>
@@ -1022,6 +1101,9 @@ export function Sidebar(props: {
       <Show when={worktreeMenu()} keyed>
         {(menu) => <ContextMenu menu={menu} onClose={() => setWorktreeMenu(undefined)} />}
       </Show>
+      <Show when={remoteMenu()} keyed>
+        {(menu) => <ContextMenu menu={menu} onClose={() => setRemoteMenu(undefined)} />}
+      </Show>
       <Show when={pullMenu()} keyed>
         {(menu) => <ContextMenu menu={menu} onClose={() => setPullMenu(undefined)} />}
       </Show>
@@ -1031,6 +1113,16 @@ export function Sidebar(props: {
       <Show when={bulkMenuState()} keyed>
         {(menu) => <ContextMenu menu={menu} onClose={() => setBulkMenuState(undefined)} />}
       </Show>
+      <RemoteDialogs
+        path={snapshot().root}
+        remotes={remotesQuery.data ?? []}
+        dialog={remoteDialog()}
+        pendingRemoval={pendingRemoteRemoval()}
+        onChangeDialog={setRemoteDialog}
+        onRequestRemoval={setPendingRemoteRemoval}
+        onCopyUrl={copyRemoteUrl}
+        onMutated={refreshRemotes}
+      />
     </aside>
   );
 }

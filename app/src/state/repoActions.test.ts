@@ -2481,7 +2481,12 @@ describe("incoming markers (S74)", () => {
 });
 
 describe("ref menu worktree, copy, message, and graph visibility items", () => {
-  function setupWith(handler: (call: Call) => unknown = () => null, initial: RepoSnapshot = snapshot(), prefs: RepoUiPrefs = defaultUiPrefs) {
+  function setupWith(
+    handler: (call: Call) => unknown = () => null,
+    initial: RepoSnapshot = snapshot(),
+    prefs: RepoUiPrefs = defaultUiPrefs,
+    extraDeps: Partial<Parameters<typeof createRepoActions>[1]> = {},
+  ) {
     const calls: Call[] = [];
     mockIPC((cmd, args) => {
       const call = { cmd, args: (args ?? {}) as Record<string, unknown> };
@@ -2503,6 +2508,7 @@ describe("ref menu worktree, copy, message, and graph visibility items", () => {
       openCreateWorktree: (prefill) => prefills.push(prefill),
       editHeadMessage: () => edits.push("head"),
       uiPrefs,
+      ...extraDeps,
     });
     return { calls, session, actions, uiPrefs, prefills, edits };
   }
@@ -2640,5 +2646,80 @@ describe("ref menu worktree, copy, message, and graph visibility items", () => {
     const hide = actions.menu()?.entries.find((entry) => entry.kind === "item" && entry.id === "hide");
 
     expect(hide?.kind === "item" ? hide.disabledReason : undefined).toBe(CURRENT_AND_UPSTREAM_HIDE_REASON);
+  });
+
+  it("removes a linked worktree before deleting a branch held by it", async () => {
+    const closed: string[] = [];
+    const withWorktree: RepoSnapshot = {
+      ...snapshot(),
+      worktrees: [
+        { path: "/r", branch: "main", head: "a", bare: false, current: true, locked: false, prunable: false },
+        { path: "/r-feature", branch: "feature", head: "b", bare: false, current: false, locked: false, prunable: false },
+      ],
+    };
+    const { actions, calls, session } = setupWith(
+      (call) => {
+        if (call.cmd === "worktree_list") {
+          return [
+            { path: "/r", branch: "main", head: "a", bare: false, current: true, dirty: false, locked: false, prunable: false },
+            { path: "/r-feature", branch: "feature", head: "b", bare: false, current: false, dirty: false, locked: false, prunable: false },
+          ];
+        }
+        if (call.cmd === "branch_delete_preview") return { count: 0, commits: [] };
+        if (call.cmd === "worktree_remove") return { kind: "removed" };
+        if (call.cmd === "delete_branch") return null;
+        return null;
+      },
+      withWorktree,
+      undefined,
+      { closeTabsAt: (target) => closed.push(target) },
+    );
+
+    actions.openRefMenu(feature, { left: 1, top: 2 });
+    const entry = actions.menu()?.entries.find((candidate) => candidate.kind === "item" && candidate.id === "delete");
+    expect(entry?.kind === "item" ? entry.disabledReason : "missing").toBeUndefined();
+
+    actions.menu()?.run("delete");
+    await settle();
+
+    expect(actions.dialog()?.copy.title).toBe("Remove worktree and delete feature?");
+    expect(calls.some((call) => call.cmd === "worktree_remove" || call.cmd === "delete_branch")).toBe(false);
+
+    actions.dialog()?.run(false);
+    await settle();
+
+    expect(closed).toEqual(["/r-feature"]);
+    expect(calls.filter((call) => call.cmd === "worktree_remove" || call.cmd === "delete_branch").map((call) => [call.cmd, call.args])).toEqual([
+      ["worktree_remove", { path: "/r", worktree: "/r-feature", force: false, deleteBranch: false }],
+      ["delete_branch", { path: "/r", name: "feature", force: true }],
+    ]);
+    expect(session.notice()).toBeUndefined();
+  });
+
+  it("informs without removing when a branch is held by a locked worktree", async () => {
+    const withWorktree: RepoSnapshot = {
+      ...snapshot(),
+      worktrees: [
+        { path: "/r", branch: "main", head: "a", bare: false, current: true, locked: false, prunable: false },
+        { path: "/r-feature", branch: "feature", head: "b", bare: false, current: false, locked: true, prunable: false },
+      ],
+    };
+    const { actions, calls, session } = setupWith(
+      (call) => {
+        if (call.cmd === "worktree_list") {
+          return [
+            { path: "/r", branch: "main", head: "a", bare: false, current: true, dirty: false, locked: false, prunable: false },
+            { path: "/r-feature", branch: "feature", head: "b", bare: false, current: false, dirty: false, locked: true, prunable: false },
+          ];
+        }
+        return null;
+      },
+      withWorktree,
+    );
+
+    await actions.deleteBranch("feature");
+    expect(actions.dialog()).toBeUndefined();
+    expect(calls.some((call) => call.cmd === "worktree_remove" || call.cmd === "delete_branch")).toBe(false);
+    expect(session.notice()).toContain("locked");
   });
 });

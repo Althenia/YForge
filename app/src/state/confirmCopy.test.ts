@@ -14,6 +14,7 @@ import {
   clearUsageCopy,
   deleteBranchAndRemoteCopy,
   deleteBranchCopy,
+  deleteWorktreeBranchCopy,
   deleteRemoteBranchCopy,
   deleteRemoteTagCopy,
   deleteTagCopy,
@@ -180,6 +181,27 @@ describe("branch and stash confirmations", () => {
     expect(copy.names).toEqual(["0123456 Topic work"]);
     expect(copy.consequences.join(" ")).toMatch(/local branch is deleted first/);
     expect(deleteBranchAndRemoteCopy("topic", "origin", { count: 0, commits: [] }).names).toEqual([]);
+  });
+
+  it("describes worktree removal, dirty changes, unmerged commits, and remote deletion when deleting a worktree-held branch", () => {
+    const clean = deleteWorktreeBranchCopy("topic", { path: "/w/topic", dirty: false }, { count: 0, commits: [] });
+    expect(clean.title).toBe("Remove worktree and delete topic?");
+    expect(clean.names).toEqual(["/w/topic"]);
+    expect(clean.confirmLabel).toBe("Remove worktree and delete");
+    expect(clean.warning).toBeUndefined();
+
+    const dirty = deleteWorktreeBranchCopy(
+      "topic",
+      { path: "/w/topic", dirty: true },
+      { count: 1, commits: [{ sha: "0123456789abcdef", summary: "Topic work" }] },
+      "origin",
+    );
+    expect(dirty.title).toBe("Remove worktree and delete topic and origin/topic?");
+    expect(dirty.confirmLabel).toBe("Remove and discard changes");
+    expect(dirty.warning).toBe(true);
+    expect(dirty.names).toEqual(["0123456 Topic work"]);
+    expect(dirty.consequences.join(" ")).toContain("uncommitted changes");
+    expect(dirty.consequences.join(" ")).toContain("origin/topic is removed from origin");
   });
 
   it("explains why a pull left the changes in the stash", () => {
