@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.4.1] - 2026-12-13
+
+### Fixed
+
+- When a normal push is rejected because the remote branch is ahead or diverged, YForge prevents accidental overwrites and offers Pull to update as the safe default (honoring your pull policy, dirty-worktree guards, and conflict resolution without pushing automatically afterward). Review force-push appears only when target capability is positively verified, never on unknown capability, authentication, network, hash mismatch, remote policy/protection refusals, or default-branch labels alone.
+- Force Push with Lease and push-rejection confirmations now wrap cleanly without horizontal overflow at narrow and normal window widths, keep full 40-character SHA-1 and 64-character SHA-256 commit IDs selectable and copyable, recheck live state and expected tips before acting, and dismiss cleanly on Cancel or Escape with no writes.
+- Settings → AI now keeps prompt editors visible in shorter windows (720px height and below), aligns inputs, selects, and adjacent buttons in responsive field rows, prevents provider-row overflow, keeps Reset to default aligned when status notes appear, and restores keyboard focus when closing the provider dialog.
+
+---
+
 ## [0.4.0] - 2026-12-13
 
 ### Added
