@@ -13,6 +13,10 @@ mod github;
 mod gitlab;
 mod http;
 mod jira;
+mod jira_mcp;
+mod jira_mcp_rpc;
+#[cfg(test)]
+mod jira_mcp_tests;
 mod jira_service;
 pub mod oauth;
 mod paging;
@@ -31,6 +35,7 @@ pub use git_hosts::{
     GitHostRegistrations,
 };
 pub use jira::{adf_to_plain_text, text_to_adf};
+pub use jira_mcp::JiraMcpIssue;
 pub use jira_service::{jira_field_problem, NewJiraConnection};
 pub use oauth::{OAuthEndpoints, OAuthRecord};
 pub use service::{

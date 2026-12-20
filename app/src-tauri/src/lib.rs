@@ -51,8 +51,8 @@ use yforge_core::{
     PullRequestDraft,
 };
 use yforge_platform::{
-    CustomAtlassianOAuth, GitHostAuth, GitHostRegistrations, NewConnection, NewJiraConnection,
-    NewOAuthConnection, PlatformService, PrFilter,
+    CustomAtlassianOAuth, GitHostAuth, GitHostRegistrations, JiraMcpIssue, NewConnection,
+    NewJiraConnection, NewOAuthConnection, PlatformService, PrFilter,
 };
 
 use auth::{PromptRegistry, AUTH_TIMEOUT};
@@ -6347,6 +6347,123 @@ fn atlassian_oauth_cancel(
     Ok(())
 }
 
+fn contains_oauth_secret_param(url: &str) -> bool {
+    let Some((_, query)) = url.split_once('?') else {
+        return false;
+    };
+    let query = query.split('#').next().unwrap_or(query);
+    query.split('&').any(|pair| {
+        let key = pair.split('=').next().unwrap_or("").trim();
+        key.eq_ignore_ascii_case("client_secret")
+            || key.eq_ignore_ascii_case("access_token")
+            || key.eq_ignore_ascii_case("refresh_token")
+            || key.eq_ignore_ascii_case("code_verifier")
+    })
+}
+
+fn sanitize_atlassian_oauth_stage(stage: AtlassianOAuthStage) -> Option<AtlassianOAuthStage> {
+    match stage {
+        AtlassianOAuthStage::Browser { url } => {
+            if validate_open_url(&url).is_err() || contains_oauth_secret_param(&url) {
+                log::warn!("refused unsafe Atlassian OAuth browser URL");
+                return None;
+            }
+            Some(AtlassianOAuthStage::Browser { url })
+        }
+        other => Some(other),
+    }
+}
+
+#[tauri::command]
+async fn jira_mcp_connect<R: Runtime>(
+    app: AppHandle<R>,
+    data: State<'_, DataDir>,
+    platform: State<'_, PlatformState>,
+    opener: State<'_, BrowserOpener>,
+    operations: State<'_, Operations>,
+    site_url: String,
+    run_id: String,
+) -> Result<String, ErrorPayload> {
+    log::debug!("jira_mcp_connect run_id={run_id}");
+    let token = operations.running.register(&run_id, CancelToken::new())?;
+    let emitter = app.clone();
+    let open = opener.0.clone();
+    let operation = run_id.clone();
+    let result = platform
+        .0
+        .jira_mcp_connect(&data_dir(&data), &site_url, &token, &move |stage| {
+            log::debug!(
+                "jira_mcp_connect run_id={operation} stage={}",
+                atlassian_oauth_stage_name(&stage)
+            );
+            let Some(stage) = sanitize_atlassian_oauth_stage(stage) else {
+                return;
+            };
+            if let AtlassianOAuthStage::Browser { url } = &stage {
+                open(url);
+            }
+            let event = AtlassianOAuthEvent {
+                operation: operation.clone(),
+                stage,
+            };
+            if let Err(error) = emitter.emit(ATLASSIAN_OAUTH_STAGE_EVENT, event) {
+                log::warn!("could not emit {ATLASSIAN_OAUTH_STAGE_EVENT}: {error}");
+            }
+        })
+        .await
+        .map_err(platform_payload);
+    operations.running.finish(&run_id);
+    log_outcome("jira_mcp_connect", &result, |_| "connected=true".to_owned());
+    result
+}
+
+#[tauri::command]
+async fn jira_mcp_site(
+    data: State<'_, DataDir>,
+    platform: State<'_, PlatformState>,
+) -> Result<Option<String>, ErrorPayload> {
+    let service = platform.0.clone();
+    let dir = data_dir(&data);
+    let result = blocking(move || service.jira_mcp_site(&dir).map_err(CoreError::from)).await;
+    log_outcome("jira_mcp_site", &result, |site| {
+        format!("connected={}", site.is_some())
+    });
+    result
+}
+
+#[tauri::command]
+async fn jira_mcp_issue(
+    data: State<'_, DataDir>,
+    platform: State<'_, PlatformState>,
+    key: String,
+) -> Result<JiraMcpIssue, ErrorPayload> {
+    log::debug!("jira_mcp_issue");
+    let result = platform
+        .0
+        .jira_mcp_issue(&data_dir(&data), &key)
+        .await
+        .map_err(platform_payload);
+    log_outcome("jira_mcp_issue", &result, |issue| {
+        format!("key={}", issue.key)
+    });
+    result
+}
+
+#[tauri::command]
+async fn jira_mcp_disconnect(
+    data: State<'_, DataDir>,
+    platform: State<'_, PlatformState>,
+) -> Result<(), ErrorPayload> {
+    log::debug!("jira_mcp_disconnect");
+    let result = platform
+        .0
+        .jira_mcp_disconnect(&data_dir(&data))
+        .await
+        .map_err(platform_payload);
+    log_outcome("jira_mcp_disconnect", &result, |()| String::new());
+    result
+}
+
 #[tauri::command]
 async fn atlassian_account_remove(
     data: State<'_, DataDir>,
@@ -7322,6 +7439,10 @@ fn register_parts<R: Runtime>(
             atlassian_accounts_list,
             atlassian_oauth_start,
             atlassian_oauth_cancel,
+            jira_mcp_connect,
+            jira_mcp_site,
+            jira_mcp_issue,
+            jira_mcp_disconnect,
             atlassian_account_remove,
             jira_connection_set_enabled,
             jira_repo_binding_get,
@@ -7464,5 +7585,52 @@ mod tests {
         let unreadable =
             choose_launch_path(None, None, Err(std::io::Error::other("gone")), |_| true);
         assert_eq!(unreadable, None);
+    }
+
+    #[test]
+    fn atlassian_oauth_stage_sanitization_allows_safe_consent_urls_and_blocks_unsafe_or_secret_urls(
+    ) {
+        let safe = sanitize_atlassian_oauth_stage(AtlassianOAuthStage::Browser {
+            url: "https://auth.atlassian.com/authorize?client_id=cid&code_challenge=cc&state=st"
+                .into(),
+        });
+        assert!(matches!(safe, Some(AtlassianOAuthStage::Browser { .. })));
+
+        let loopback = sanitize_atlassian_oauth_stage(AtlassianOAuthStage::Browser {
+            url: "http://127.0.0.1:4321/authorize?client_id=cid&state=st".into(),
+        });
+        assert!(matches!(
+            loopback,
+            Some(AtlassianOAuthStage::Browser { .. })
+        ));
+
+        assert!(
+            sanitize_atlassian_oauth_stage(AtlassianOAuthStage::Browser {
+                url: "javascript:alert(1)".into(),
+            })
+            .is_none()
+        );
+        assert!(
+            sanitize_atlassian_oauth_stage(AtlassianOAuthStage::Browser {
+                url: "https://auth.atlassian.com/authorize?client_secret=leaked".into(),
+            })
+            .is_none()
+        );
+        assert!(
+            sanitize_atlassian_oauth_stage(AtlassianOAuthStage::Browser {
+                url: "https://auth.atlassian.com/authorize?access_token=leaked".into(),
+            })
+            .is_none()
+        );
+        assert!(
+            sanitize_atlassian_oauth_stage(AtlassianOAuthStage::Browser {
+                url: "https://auth.atlassian.com/authorize?code_verifier=leaked".into(),
+            })
+            .is_none()
+        );
+        assert!(matches!(
+            sanitize_atlassian_oauth_stage(AtlassianOAuthStage::Exchanging),
+            Some(AtlassianOAuthStage::Exchanging)
+        ));
     }
 }

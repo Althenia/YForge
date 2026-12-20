@@ -51,3 +51,56 @@
   gap: var(--spacing-2);
   margin-top: var(--spacing-2);
 }
+
+.jira-advanced-section {
+  display: grid;
+  gap: var(--spacing-2);
+  padding-top: var(--spacing-2);
+  border-top: 1px solid var(--colors-rule);
+}
+
+.jira-advanced-section h4 {
+  margin: 0;
+  font: var(--font-ui-small);
+  font-weight: 600;
+  color: var(--colors-text);
+}
+
+.jira-mcp-card {
+  display: grid;
+  gap: var(--spacing-2-5);
+}
+
+.jira-mcp-lookup-form {
+  display: grid;
+  gap: var(--spacing-2);
+}
+
+.jira-mcp-lookup-row {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: var(--spacing-2);
+}
+
+.jira-mcp-lookup-row > .field {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.jira-mcp-issue {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-2);
+  padding: var(--spacing-2) var(--spacing-2-5);
+  border-radius: var(--rounded-sm);
+  border: 1px solid var(--colors-rule);
+  background: var(--colors-surface-2);
+}
+
+.jira-mcp-issue-summary {
+  flex: 1 1 200px;
+  min-width: 0;
+  color: var(--colors-text);
+}

@@ -5,7 +5,7 @@ import type { AtlassianOAuthStage } from "../ipc/bindings/AtlassianOAuthStage";
 import type { JiraAuthMethod } from "../ipc/bindings/JiraAuthMethod";
 import type { JiraConnection } from "../ipc/bindings/JiraConnection";
 import type { JiraKind } from "../ipc/bindings/JiraKind";
-import { client, IpcError } from "../ipc/client";
+import { client, IpcError, type JiraMcpIssue } from "../ipc/client";
 import { relativeAge } from "../format";
 import { removeJiraConnectionCopy, type ConfirmCopy } from "../state/confirmCopy";
 import {
@@ -217,6 +217,10 @@ export function JiraSettings() {
     queryKey: ["jira", "oauth-options"] as const,
     queryFn: () => client.atlassianOAuthOptions(),
   }));
+  const mcpSite = useQuery(() => ({
+    queryKey: ["jira", "mcp-site"] as const,
+    queryFn: () => client.jiraMcpSite(),
+  }));
   const accounts = useQuery(() => ({
     queryKey: ["jira", "atlassian-accounts"] as const,
     queryFn: () => client.atlassianAccountsList(),
@@ -232,12 +236,20 @@ export function JiraSettings() {
   const [oauthStatus, setOauthStatus] = createSignal<string | undefined>();
   const [oauthFailure, setOauthFailure] = createSignal<string | undefined>();
   const [hostedUnavailableFailure, setHostedUnavailableFailure] = createSignal(false);
-  const [lastOAuthMode, setLastOAuthMode] = createSignal<"hosted" | "custom">("hosted");
+  const [lastOAuthMode, setLastOAuthMode] = createSignal<"mcp" | "hosted" | "custom">("mcp");
   const [advancedOpen, setAdvancedOpen] = createSignal(false);
   const [clientId, setClientId] = createSignal("");
   const [clientSecret, setClientSecret] = createSignal("");
   const [callbackPort, setCallbackPort] = createSignal(String(DEFAULT_ATLASSIAN_OAUTH_PORT));
   const [portTouched, setPortTouched] = createSignal(false);
+
+  const [mcpIssueKey, setMcpIssueKey] = createSignal("");
+  const [mcpIssueTouched, setMcpIssueTouched] = createSignal(false);
+  const [mcpIssueBusy, setMcpIssueBusy] = createSignal(false);
+  const [mcpIssueResult, setMcpIssueResult] = createSignal<JiraMcpIssue | undefined>();
+  const [mcpIssueFailure, setMcpIssueFailure] = createSignal<string | undefined>();
+  const [mcpDisconnecting, setMcpDisconnecting] = createSignal(false);
+  const [mcpDisconnectFailure, setMcpDisconnectFailure] = createSignal<string | undefined>();
 
   const [fallbackOpen, setFallbackOpen] = createSignal(false);
   const [editor, setEditor] = createSignal<Editor | undefined>();
@@ -259,8 +271,11 @@ export function JiraSettings() {
 
   const list = () => connections.data ?? [];
   const accountList = () => accounts.data ?? [];
+  const mcpSiteUrl = () => {
+    const value = mcpSite.data?.trim();
+    return value ? value : undefined;
+  };
   const storageLabel = () => options.data?.storage_label ?? "macOS Keychain";
-  const hostedAvailable = () => options.data?.hosted_available === true;
   const hostedUnavailable = () => options.data !== undefined && options.data !== null && !options.data.hosted_available;
   const refresh = () => queryClient.invalidateQueries({ queryKey: ["jira"] });
 
@@ -284,6 +299,7 @@ export function JiraSettings() {
     return res.ok ? res.origin : "";
   };
   const fallbackInitialKind = (): JiraKind => (siteUrlResult().ok ? "cloud" : "data_center");
+  const mcpIssueKeyError = () => (mcpIssueTouched() && mcpIssueKey().trim() === "" ? "Enter an issue key, such as ABC-123." : undefined);
 
   const recordTest = (id: string, result: TestResult | undefined) =>
     setResults((current) => {
@@ -297,12 +313,15 @@ export function JiraSettings() {
       return result === undefined ? rest : { ...rest, [id]: result };
     });
 
-  async function startOAuth(mode: "hosted" | "custom"): Promise<void> {
+  async function startOAuth(mode: "mcp" | "hosted" | "custom"): Promise<void> {
     if (oauthRun() !== undefined) return;
     setLastOAuthMode(mode);
     setHostedUnavailableFailure(false);
     const urlCheck = siteUrlResult();
-    if (mode === "hosted") {
+    if (mode === "mcp") {
+      setSiteUrlTouched(true);
+      if (!urlCheck.ok) return;
+    } else if (mode === "hosted") {
       setSiteUrlTouched(true);
       if (!urlCheck.ok) return;
       if (hostedUnavailable()) {
@@ -310,7 +329,7 @@ export function JiraSettings() {
         setHostedUnavailableFailure(true);
         setOauthFailure(
           options.data?.hosted_unavailable_reason ??
-            "Atlassian OAuth is not configured in this build. Expand Advanced to use a custom OAuth app, or connect with an API token below.",
+            "Hosted Atlassian REST OAuth is not configured in this build. Use a custom OAuth app below, or connect with an API token.",
         );
         return;
       }
@@ -338,18 +357,27 @@ export function JiraSettings() {
           }
         }
       });
-      const port = parsedPort();
-      const result = await client.atlassianOAuthStart(
-        mode === "hosted"
-          ? { runId, siteUrl: normalizedSiteUrl, clientId: null, clientSecret: null, callbackPort: null }
-          : { runId, siteUrl: normalizedSiteUrl, clientId: clientId().trim(), clientSecret: clientSecret().trim(), callbackPort: port ?? null },
-      );
-      if (mode === "custom") {
-        setClientSecret("");
+      if (mode === "mcp") {
+        const connectedOrigin = await client.jiraMcpConnect(urlCheck.ok ? urlCheck.origin : "", runId);
+        setMcpIssueResult(undefined);
+        setMcpIssueFailure(undefined);
+        setMcpDisconnectFailure(undefined);
+        await refresh();
+        setOauthStatus(`Connected to ${connectedOrigin} via Atlassian MCP (issue lookup).`);
+      } else {
+        const port = parsedPort();
+        const result = await client.atlassianOAuthStart(
+          mode === "hosted"
+            ? { runId, siteUrl: normalizedSiteUrl, clientId: null, clientSecret: null, callbackPort: null }
+            : { runId, siteUrl: normalizedSiteUrl, clientId: clientId().trim(), clientSecret: clientSecret().trim(), callbackPort: port ?? null },
+        );
+        if (mode === "custom") {
+          setClientSecret("");
+        }
+        await refresh();
+        const count = result.connections.length;
+        setOauthStatus(`Signed in as ${result.account.display_name} (${count} ${count === 1 ? "site" : "sites"} connected).`);
       }
-      await refresh();
-      const count = result.connections.length;
-      setOauthStatus(`Signed in as ${result.account.display_name} (${count} ${count === 1 ? "site" : "sites"} connected).`);
     } catch (error) {
       if (!(error instanceof IpcError && error.kind === "cancelled")) {
         setOauthFailure(platformFailure(error).message);
@@ -364,6 +392,40 @@ export function JiraSettings() {
     const active = oauthRun();
     if (active !== undefined) {
       void client.atlassianOAuthCancel(active.runId).catch(() => undefined);
+    }
+  }
+
+  async function lookupMcpIssue(): Promise<void> {
+    setMcpIssueTouched(true);
+    const key = mcpIssueKey().trim();
+    if (key === "" || mcpIssueBusy()) return;
+    setMcpIssueBusy(true);
+    setMcpIssueFailure(undefined);
+    try {
+      const issue = await client.jiraMcpIssue(key);
+      setMcpIssueResult(issue);
+    } catch (error) {
+      setMcpIssueResult(undefined);
+      setMcpIssueFailure(platformFailure(error).message);
+    } finally {
+      setMcpIssueBusy(false);
+    }
+  }
+
+  async function disconnectMcp(): Promise<void> {
+    if (mcpDisconnecting()) return;
+    setMcpDisconnecting(true);
+    setMcpDisconnectFailure(undefined);
+    try {
+      await client.jiraMcpDisconnect();
+      setMcpIssueResult(undefined);
+      setMcpIssueFailure(undefined);
+      setOauthStatus(undefined);
+      await refresh();
+    } catch (error) {
+      setMcpDisconnectFailure(platformFailure(error).message);
+    } finally {
+      setMcpDisconnecting(false);
     }
   }
 
@@ -618,27 +680,15 @@ export function JiraSettings() {
             <h3>Atlassian Cloud</h3>
           </div>
           <div class="settings-card-head-meta">
-            <Show
-              when={hostedAvailable()}
-              fallback={
-                <Show when={hostedUnavailable()}>
-                  <span class="status-chip warn">
-                    <Icon name="warning" size={14} />
-                    Custom OAuth app
-                  </span>
-                </Show>
-              }
-            >
-              <span class="status-chip ok">
-                <Icon name="lock" size={14} />
-                OAuth 2.0 (3LO)
-              </span>
-            </Show>
+            <span class="status-chip ok">
+              <Icon name="lock" size={14} />
+              OAuth 2.0 (MCP)
+            </span>
           </div>
         </div>
         <div class="settings-card-body">
           <p class="setting-note">
-            Enter your Jira Cloud site URL and sign in with Atlassian OAuth 2.0 to browse boards and update issues without pasting API tokens.
+            Enter your Jira Cloud site URL to sign in automatically with Atlassian MCP OAuth for issue lookup — no API token or custom OAuth app required. For full REST boards, sprints, and sync, use REST OAuth under Advanced or an API token below.
           </p>
 
           <Show
@@ -650,7 +700,7 @@ export function JiraSettings() {
                   aria-label="Jira Cloud OAuth sign-in"
                   onSubmit={(event) => {
                     event.preventDefault();
-                    void startOAuth("hosted");
+                    void startOAuth("mcp");
                   }}
                 >
                   <div class="jira-oauth-primary-row">
@@ -686,14 +736,6 @@ export function JiraSettings() {
                   </div>
                 </form>
 
-                <Show when={hostedUnavailable() && !hostedUnavailableFailure()}>
-                  <p class="field-note" role="note">
-                    <Icon name="warning" size={14} />{" "}
-                    {options.data?.hosted_unavailable_reason ??
-                      "Hosted Atlassian OAuth is not configured in this build. Expand Advanced for a custom OAuth app, or use an API token below."}
-                  </p>
-                </Show>
-
                 <div class="jira-advanced-disclosure">
                   <button
                     type="button"
@@ -708,6 +750,26 @@ export function JiraSettings() {
                   </button>
 
                   <Show when={advancedOpen()}>
+                    <div class="jira-advanced-section">
+                      <h4>Hosted REST OAuth</h4>
+                      <p class="setting-note">
+                        Connect with hosted Atlassian REST OAuth (3LO) for full board sync, sprints, transitions, and comments.
+                      </p>
+                      <Show when={hostedUnavailable() && !hostedUnavailableFailure()}>
+                        <p class="field-note" role="note">
+                          <Icon name="warning" size={14} />{" "}
+                          {options.data?.hosted_unavailable_reason ??
+                            "Hosted Atlassian OAuth is not configured in this build. Use a custom OAuth app below, or connect with an API token."}
+                        </p>
+                      </Show>
+                      <div class="jira-oauth-actions">
+                        <button type="button" class="btn" onClick={() => void startOAuth("hosted")}>
+                          <Icon name="key" size={14} />
+                          Sign in with hosted REST OAuth
+                        </button>
+                      </div>
+                    </div>
+
                     <form
                       class="jira-byo-form"
                       aria-label="Custom Atlassian OAuth app"
@@ -716,6 +778,7 @@ export function JiraSettings() {
                         void startOAuth("custom");
                       }}
                     >
+                      <h4>Custom OAuth app (REST)</h4>
                       <div class="jira-byo-grid">
                         <label class="field">
                           <span class="field-label">Client ID</span>
@@ -875,13 +938,110 @@ export function JiraSettings() {
         </div>
       </section>
 
+      <Show when={mcpSiteUrl()}>
+        {(site) => (
+          <section class="card jira-card jira-mcp-card" aria-label="Atlassian MCP connection">
+            <div class="card-head">
+              <span class="provider-logo neutral" aria-hidden="true">
+                <Icon name="issue" />
+              </span>
+              <span class="provider-name">
+                <strong class="mono">{siteHost(site())}</strong>
+                <span class="setting-note">Connected via Atlassian MCP ({site()})</span>
+              </span>
+              <span class="status-chip ok">MCP OAuth</span>
+              <span class="status-chip info">Issue lookup only</span>
+              <div class="jira-site-controls">
+                <button
+                  type="button"
+                  class="btn sm text-danger"
+                  aria-label="Disconnect Atlassian MCP"
+                  disabled={mcpDisconnecting()}
+                  aria-busy={mcpDisconnecting()}
+                  onClick={() => void disconnectMcp()}
+                >
+                  <Icon name="close" size={14} />
+                  {mcpDisconnecting() ? "Disconnecting…" : "Disconnect"}
+                </button>
+              </div>
+            </div>
+            <p class="setting-note">
+              MCP supports issue lookup only. REST boards, sprints, transitions, and background sync require a REST connection below.
+            </p>
+            <form
+              class="jira-mcp-lookup-form"
+              aria-label="Look up Jira issue via MCP"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void lookupMcpIssue();
+              }}
+            >
+              <div class="jira-mcp-lookup-row">
+                <label class="field">
+                  <span class="field-label">Issue key</span>
+                  <span class="input" classList={{ invalid: mcpIssueKeyError() !== undefined }}>
+                    <input
+                      type="text"
+                      class="mono"
+                      aria-label="Jira issue key"
+                      aria-invalid={mcpIssueKeyError() !== undefined}
+                      placeholder="ABC-123"
+                      spellcheck={false}
+                      autocapitalize="characters"
+                      autocomplete="off"
+                      value={mcpIssueKey()}
+                      onInput={(event) => {
+                        setMcpIssueKey(event.currentTarget.value);
+                        if (mcpIssueFailure() !== undefined) setMcpIssueFailure(undefined);
+                      }}
+                    />
+                  </span>
+                  <Show when={mcpIssueKeyError()}>{(text) => <span class="field-note error">{text()}</span>}</Show>
+                </label>
+                <button type="submit" class="btn sm primary" disabled={mcpIssueBusy()} aria-busy={mcpIssueBusy()}>
+                  {mcpIssueBusy() ? "Looking up…" : "Get issue"}
+                </button>
+              </div>
+            </form>
+            <Show when={mcpIssueResult()}>
+              {(issue) => (
+                <div class="jira-mcp-issue" role="status">
+                  <strong class="mono">{issue().key}</strong>
+                  <span class="jira-mcp-issue-summary">{issue().summary}</span>
+                  <span class="status-chip info">{issue().status}</span>
+                </div>
+              )}
+            </Show>
+            <Show when={mcpIssueFailure()}>
+              {(text) => (
+                <div class="alert" role="alert">
+                  <p>{text()}</p>
+                  <div class="jira-oauth-alert-actions">
+                    <button type="button" class="btn sm" disabled={mcpIssueBusy()} onClick={() => void lookupMcpIssue()}>
+                      Retry
+                    </button>
+                  </div>
+                </div>
+              )}
+            </Show>
+            <Show when={mcpDisconnectFailure()}>
+              {(text) => (
+                <p class="field-note error" role="alert">
+                  {text()}
+                </p>
+              )}
+            </Show>
+          </section>
+        )}
+      </Show>
+
       <Show when={connections.isPending}>
         <p class="setting-note" role="status" aria-busy="true">
           Loading Jira connections…
         </p>
       </Show>
 
-      <Show when={connections.isSuccess && list().length === 0 && accountList().length === 0}>
+      <Show when={connections.isSuccess && !mcpSite.isPending && list().length === 0 && accountList().length === 0 && !mcpSiteUrl()}>
         <p class="setting-note">
           No Jira site is connected. Sign in with Atlassian above, or connect a Jira Data Center or API token site below.
         </p>

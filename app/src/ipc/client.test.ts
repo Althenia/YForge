@@ -1015,4 +1015,27 @@ describe("Atlassian OAuth and Jira Board/Sync commands", () => {
 
     expect(received).toEqual([{ operation: "run-1", stage: "exchanging" }]);
   });
+
+  it("invokes the Jira MCP OAuth and issue lookup commands by name with their arguments", async () => {
+    const calls: Array<{ cmd: string; args: unknown }> = [];
+    mockIPC((cmd, args) => {
+      calls.push({ cmd, args });
+      if (cmd === "jira_mcp_connect") return "https://acme.atlassian.net";
+      if (cmd === "jira_mcp_site") return "https://acme.atlassian.net";
+      if (cmd === "jira_mcp_issue") return { key: "ABC-123", summary: "Fix login", status: "In Progress" };
+      return null;
+    });
+
+    expect(await client.jiraMcpConnect("https://acme.atlassian.net", "run-mcp-1")).toBe("https://acme.atlassian.net");
+    expect(await client.jiraMcpSite()).toBe("https://acme.atlassian.net");
+    expect(await client.jiraMcpIssue("ABC-123")).toEqual({ key: "ABC-123", summary: "Fix login", status: "In Progress" });
+    expect(await client.jiraMcpDisconnect()).toBeNull();
+
+    expect(calls).toEqual([
+      { cmd: "jira_mcp_connect", args: { siteUrl: "https://acme.atlassian.net", runId: "run-mcp-1" } },
+      { cmd: "jira_mcp_site", args: {} },
+      { cmd: "jira_mcp_issue", args: { key: "ABC-123" } },
+      { cmd: "jira_mcp_disconnect", args: {} },
+    ]);
+  });
 });

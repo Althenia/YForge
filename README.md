@@ -20,7 +20,7 @@ YForge drives the `git` already on your Mac, so your hooks, config, signing, and
 - **State always visible.** One strip shows HEAD, the branch and its upstream, and your local changes, with the running Git operation named when there is one.
 - **Safer risky moments.** Rebase, conflicts, and force pushes are handled with explicit steps, and Undo and Redo sit in the toolbar.
 - **Worktrees as first-class citizens.** Linked worktrees appear in the sidebar and as tabs.
-- **Credentials stay on this Mac, unencrypted.** AI keys and sign-in tokens, platform and Jira tokens, and saved SSH passphrases are stored in `yforge.db` without encryption or an unlock prompt. YForge restricts its data directory and database files to the owner, but anyone who can read the database or its backups can read the credentials; YForge never shows a saved secret again. Existing installations migrate YForge's old Keychain entries on first credential use at the default data location, verifying the database copy before deleting the originals; failed cleanup is retryable and blocks credential operations rather than falling back. Fresh data directories do not import credentials, and a nonempty `YFORGE_DATA_DIR` override disables native migration (an empty value is treated as unset). Claude Code's own Keychain item is read-only, and Git's HTTPS credentials stay with its external credential helper. Usage diagnostics are off by default and, when you turn them on, are written to your local app database.
+- **Credentials stay on this Mac.** AI keys and sign-in tokens, platform tokens, legacy Jira API tokens and PATs, and saved SSH passphrases are stored in `yforge.db` without encryption or an unlock prompt; Atlassian OAuth tokens and dynamically registered Jira MCP client credentials are stored in OS secure storage (macOS Keychain on macOS) and are never exposed across IPC or logs. YForge restricts its data directory and database files to the owner, but anyone who can read the database or its backups can read the credentials stored there; YForge never shows a saved secret again. Existing installations migrate YForge's old Keychain entries on first credential use at the default data location, verifying the database copy before deleting the originals; failed cleanup is retryable and blocks credential operations rather than falling back. Fresh data directories do not import credentials, and a nonempty `YFORGE_DATA_DIR` override disables native migration (an empty value is treated as unset). Claude Code's own Keychain item is read-only, and Git's HTTPS credentials stay with its external credential helper. Usage diagnostics are off by default and, when you turn them on, are written to your local app database.
 
 ## Features
 
@@ -49,7 +49,7 @@ YForge drives the `git` already on your Mac, so your hooks, config, signing, and
 **Hosting platforms**
 - Pull request and merge request lists, detail, creation, and merge for GitHub, GitLab, and Bitbucket, using personal access tokens. Self-hosted servers are supported.
 - A pull request compose view with branch comparison, incoming commits, and PR checks. Pull request rows in the sidebar show their state as a glyph, and the inspector renders the description as Markdown.
-- Jira connections.
+- Jira connections: automatic Atlassian MCP OAuth sign-in for issue lookup (using dynamic client registration), plus optional Jira Cloud and Data Center REST connections for boards, sidebar issues, and sync.
 
 **Optional AI assistance**
 

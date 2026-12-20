@@ -79,6 +79,8 @@ pub struct PlatformService {
     pub(crate) atlassian_oauth: AtlassianOAuthConfig,
     pub(crate) atlassian_refresh_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     pub(crate) jira_sync_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    #[cfg(test)]
+    pub(crate) jira_mcp_test_origin: Option<String>,
     checks: Mutex<HashMap<ChecksKey, ChecksEntry>>,
     endpoints: OAuthEndpoints,
 }
@@ -208,6 +210,8 @@ impl PlatformService {
             atlassian_oauth: AtlassianOAuthConfig::from_env_or_build(),
             atlassian_refresh_locks: Mutex::default(),
             jira_sync_locks: Mutex::default(),
+            #[cfg(test)]
+            jira_mcp_test_origin: None,
             checks: Mutex::default(),
             endpoints,
         }

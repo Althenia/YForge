@@ -119,13 +119,22 @@ impl HttpFake {
                     };
                     seen.lock().unwrap().push(request.clone());
                     let reply = route(&request);
+                    let has_content_type = reply
+                        .headers
+                        .iter()
+                        .any(|(name, _)| name.eq_ignore_ascii_case("content-type"));
+                    let content_type = if has_content_type {
+                        ""
+                    } else {
+                        "Content-Type: application/json\r\n"
+                    };
                     let extra: String = reply
                         .headers
                         .iter()
                         .map(|(name, value)| format!("{name}: {value}\r\n"))
                         .collect();
                     let text = format!(
-                        "HTTP/1.1 {} X\r\nContent-Type: application/json\r\n{extra}Content-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        "HTTP/1.1 {} X\r\n{content_type}{extra}Content-Length: {}\r\nConnection: close\r\n\r\n{}",
                         reply.status,
                         reply.body.len(),
                         reply.body

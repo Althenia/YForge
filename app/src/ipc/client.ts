@@ -11,6 +11,7 @@ import type { AppSettings } from "./bindings/AppSettings";
 export type LspStarted = { id: string; root_uri: string; file_uri: string; language_id: string };
 export type LspEvent = { id: string; body: string };
 export type TerminalExit = { code: number | null };
+export type JiraMcpIssue = { key: string; summary: string; status: string };
 import type { AppUiPrefs } from "./bindings/AppUiPrefs";
 import type { AuthPromptEvent } from "./bindings/AuthPromptEvent";
 import type { AuthReply } from "./bindings/AuthReply";
@@ -481,6 +482,10 @@ export const client = {
     }),
   atlassianOAuthCancel: (runId: string) => call<null>("atlassian_oauth_cancel", { runId }),
   atlassianAccountRemove: (accountId: string) => call<null>("atlassian_account_remove", { accountId }),
+  jiraMcpConnect: (siteUrl: string, runId: string) => call<string>("jira_mcp_connect", { siteUrl, runId }),
+  jiraMcpSite: () => call<string | null>("jira_mcp_site"),
+  jiraMcpIssue: (key: string) => call<JiraMcpIssue>("jira_mcp_issue", { key }),
+  jiraMcpDisconnect: () => call<null>("jira_mcp_disconnect"),
   jiraConnectionSetEnabled: (id: string, enabled: boolean) => call<null>("jira_connection_set_enabled", { id, enabled }),
   jiraRepoBindingGet: (repoPath: string) => call<RepoJiraBinding | null>("jira_repo_binding_get", { repoPath }),
   jiraRepoBindingSet: (

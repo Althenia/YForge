@@ -86,6 +86,7 @@ function install(extra: (call: Call) => unknown = () => undefined) {
       return { hosted_available: true, hosted_unavailable_reason: null, storage_label: "macOS Keychain", default_callback_port: 17492 };
     }
     if (cmd === "atlassian_accounts_list") return [];
+    if (cmd === "jira_mcp_site") return null;
     return null;
   });
   return calls;

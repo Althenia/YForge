@@ -108,11 +108,12 @@ type Call = { cmd: string; args: Record<string, unknown> };
 async function mount(
   initial: JiraConnection[],
   respond: (call: Call) => unknown = () => undefined,
-  opts: { accounts?: AtlassianAccount[]; oauthOptions?: AtlassianOAuthOptions; problemDelayMs?: number } = {},
+  opts: { accounts?: AtlassianAccount[]; oauthOptions?: AtlassianOAuthOptions; mcpSite?: string | null; problemDelayMs?: number } = {},
 ) {
   const calls: Call[] = [];
   let list = [...initial];
   let accounts = [...(opts.accounts ?? [])];
+  let mcpSite: string | null = opts.mcpSite ?? null;
   const oauthOptions = opts.oauthOptions ?? defaultOptions();
   const problemDelayMs = opts.problemDelayMs ?? 0;
   mockIPC(
@@ -122,6 +123,7 @@ async function mount(
       if (cmd === "atlassian_oauth_options") return oauthOptions;
       if (cmd === "atlassian_accounts_list") return accounts;
       if (cmd === "jira_connections_list") return list;
+      if (cmd === "jira_mcp_site") return mcpSite;
       if (cmd === "jira_field_problem") {
         const { field, value } = call.args as { field: string; value: string };
         const problem =
@@ -135,6 +137,11 @@ async function mount(
         return problemDelayMs === 0 ? problem : new Promise((resolve) => setTimeout(() => resolve(problem), problemDelayMs));
       }
       const custom = respond(call);
+      if (cmd === "jira_mcp_connect" && typeof custom === "string") mcpSite = custom;
+      if (cmd === "jira_mcp_disconnect" && custom === undefined) {
+        mcpSite = null;
+        return null;
+      }
       if (cmd === "jira_connection_add" && custom !== undefined) list = [...list, custom as JiraConnection];
       if (cmd === "jira_connection_remove") list = list.filter((entry) => entry.id !== call.args.id);
       if (cmd === "jira_connection_set_enabled") {
@@ -163,21 +170,32 @@ async function mount(
 const input = (host: ParentNode, label: string) => host.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`);
 
 describe("Settings → Jira (S39)", () => {
-  it("requires a valid Jira Cloud HTTPS site URL, sends normalized origin, opens browser on stage, streams progress, and cancels cleanly", async () => {
+  it("uses automatic MCP OAuth as the primary sign-in with only a valid site URL, streams browser consent, and cancels cleanly", async () => {
     let rejectStart: ((reason: unknown) => void) | undefined;
     let startedRunId = "";
-    const { host, calls } = await mount([], (call) => {
-      if (call.cmd === "open_url") return null;
-      if (call.cmd === "atlassian_oauth_start") {
-        startedRunId = String(call.args.runId);
-        return new Promise((_, reject) => {
-          rejectStart = reject;
-        });
-      }
-      return undefined;
-    });
+    const { host, calls } = await mount(
+      [],
+      (call) => {
+        if (call.cmd === "open_url") return null;
+        if (call.cmd === "jira_mcp_connect") {
+          startedRunId = String(call.args.runId);
+          return new Promise((_, reject) => {
+            rejectStart = reject;
+          });
+        }
+        return undefined;
+      },
+      {
+        oauthOptions: defaultOptions({
+          hosted_available: false,
+          hosted_unavailable_reason: "YFORGE_ATLASSIAN_OAUTH is not configured in this build.",
+        }),
+      },
+    );
 
     expect(host.textContent).toContain("OAuth refresh tokens are stored in macOS Keychain, never in plaintext SQLite.");
+    expect(host.textContent).toContain("issue lookup");
+    expect(input(host, "OAuth Client ID")).toBeNull();
     const siteField = input(host, "Jira Cloud site URL");
     expect(siteField).not.toBeNull();
     const signIn = buttonNamed(host, "Sign in with Atlassian");
@@ -198,6 +216,7 @@ describe("Settings → Jira (S39)", () => {
       await flush();
       signIn?.click();
       await flush();
+      expect(calls.some((call) => call.cmd === "jira_mcp_connect")).toBe(false);
       expect(calls.some((call) => call.cmd === "atlassian_oauth_start")).toBe(false);
       expect(siteField?.getAttribute("aria-invalid")).toBe("true");
     }
@@ -207,13 +226,11 @@ describe("Settings → Jira (S39)", () => {
     signIn?.click();
     await flush();
 
-    expect(calls.find((call) => call.cmd === "atlassian_oauth_start")?.args).toMatchObject({
+    expect(calls.find((call) => call.cmd === "jira_mcp_connect")?.args).toEqual({
       runId: startedRunId,
       siteUrl: "https://acme.atlassian.net",
-      clientId: null,
-      clientSecret: null,
-      callbackPort: null,
     });
+    expect(calls.some((call) => call.cmd === "atlassian_oauth_start")).toBe(false);
     expect(host.textContent).toContain("Opening browser…");
 
     const authUrl = "https://auth.atlassian.com/authorize?state=1";
@@ -231,10 +248,6 @@ describe("Settings → Jira (S39)", () => {
     await flush();
     expect(host.textContent).toContain("Exchanging token…");
 
-    await emit(ATLASSIAN_OAUTH_STAGE_EVENT, { operation: startedRunId, stage: { stage: "discovering_sites" } });
-    await flush();
-    expect(host.textContent).toContain("Discovering sites…");
-
     buttonNamed(host, "Cancel")?.click();
     await flush();
     expect(calls.some((call) => call.cmd === "atlassian_oauth_cancel" && call.args.runId === startedRunId)).toBe(true);
@@ -246,17 +259,100 @@ describe("Settings → Jira (S39)", () => {
     expect(input(host, "Jira Cloud site URL")?.value).toBe("  HTTPS://ACME.Atlassian.NET/jira/your-work?tab=1#top  ");
   });
 
-  it("shows an actionable error with Retry when OAuth fails and preserves the site URL", async () => {
-    const acc = accountFixture();
-    const site = oauthSite();
+  it("connects via automatic MCP regardless of hosted REST availability, looks up issues with failure retry, and disconnects", async () => {
+    let issueAttempts = 0;
+    const { host, calls } = await mount(
+      [],
+      (call) => {
+        if (call.cmd === "jira_mcp_connect") return "https://acme.atlassian.net";
+        if (call.cmd === "jira_mcp_issue") {
+          issueAttempts += 1;
+          if (issueAttempts === 1) {
+            return Promise.reject({ kind: "failed", message: "MCP session timed out", output: null });
+          }
+          return { key: "ABC-42", summary: "Fix OAuth redirect", status: "In Progress" };
+        }
+        return undefined;
+      },
+      {
+        oauthOptions: defaultOptions({
+          hosted_available: false,
+          hosted_unavailable_reason: "YFORGE_ATLASSIAN_OAUTH is not configured in this build.",
+        }),
+      },
+    );
+
+    type(input(host, "Jira Cloud site URL"), "https://acme.atlassian.net/projects");
+    await flush();
+    buttonNamed(host, "Sign in with Atlassian")?.click();
+    await flush(60);
+
+    expect(calls.some((call) => call.cmd === "jira_mcp_connect" && call.args.siteUrl === "https://acme.atlassian.net")).toBe(true);
+    const mcpCard = host.querySelector('section[aria-label="Atlassian MCP connection"]');
+    expect(mcpCard).not.toBeNull();
+    expect(mcpCard?.textContent).toContain("acme.atlassian.net");
+    expect(mcpCard?.textContent).toContain("Issue lookup only");
+    expect(mcpCard?.textContent).toContain("REST");
+
+    type(input(host, "Jira issue key"), "  ABC-42  ");
+    await flush();
+    buttonNamed(host, "Get issue")?.click();
+    await flush(40);
+
+    expect(mcpCard?.querySelector('[role="alert"]')?.textContent).toContain("MCP session timed out");
+    buttonNamed(mcpCard as HTMLElement, "Retry")?.click();
+    await flush(40);
+
+    const lookups = calls.filter((call) => call.cmd === "jira_mcp_issue");
+    expect(lookups).toHaveLength(2);
+    expect(lookups[1]?.args).toEqual({ key: "ABC-42" });
+    expect(mcpCard?.textContent).toContain("ABC-42");
+    expect(mcpCard?.textContent).toContain("Fix OAuth redirect");
+    expect(mcpCard?.textContent).toContain("In Progress");
+
+    host.querySelector<HTMLButtonElement>('button[aria-label="Disconnect Atlassian MCP"]')?.click();
+    await flush(40);
+    expect(calls.some((call) => call.cmd === "jira_mcp_disconnect")).toBe(true);
+    expect(host.querySelector('section[aria-label="Atlassian MCP connection"]')).toBeNull();
+  });
+
+  it("restores a saved MCP session automatically on reopen and allows immediate issue lookup", async () => {
+    const { host, calls } = await mount(
+      [],
+      (call) => {
+        if (call.cmd === "jira_mcp_issue") {
+          return { key: "OPS-7", summary: "Rotate staging key", status: "To Do" };
+        }
+        return undefined;
+      },
+      { mcpSite: "https://saved.atlassian.net" },
+    );
+
+    const mcpCard = host.querySelector('section[aria-label="Atlassian MCP connection"]');
+    expect(mcpCard).not.toBeNull();
+    expect(mcpCard?.textContent).toContain("saved.atlassian.net");
+    expect(host.textContent).not.toContain("No Jira site is connected");
+
+    type(input(host, "Jira issue key"), "OPS-7");
+    await flush();
+    buttonNamed(host, "Get issue")?.click();
+    await flush(40);
+
+    expect(calls.some((call) => call.cmd === "jira_mcp_issue" && call.args.key === "OPS-7")).toBe(true);
+    expect(mcpCard?.textContent).toContain("OPS-7");
+    expect(mcpCard?.textContent).toContain("Rotate staging key");
+    expect(mcpCard?.textContent).toContain("To Do");
+  });
+
+  it("shows an actionable error with Retry when automatic MCP sign-in fails and preserves the site URL", async () => {
     let attempt = 0;
     const { host, calls } = await mount([], (call) => {
-      if (call.cmd === "atlassian_oauth_start") {
+      if (call.cmd === "jira_mcp_connect") {
         attempt += 1;
         if (attempt === 1) {
           return Promise.reject({ kind: "failed", message: "The Atlassian account does not have access to https://acme.atlassian.net.", output: null });
         }
-        return { account: acc, sites: [], connections: [site] };
+        return "https://acme.atlassian.net";
       }
       return undefined;
     });
@@ -270,13 +366,56 @@ describe("Settings → Jira (S39)", () => {
     buttonNamed(host, "Retry")?.click();
     await flush(40);
 
-    const starts = calls.filter((call) => call.cmd === "atlassian_oauth_start");
+    const starts = calls.filter((call) => call.cmd === "jira_mcp_connect");
     expect(starts).toHaveLength(2);
     expect(starts[1]?.args).toMatchObject({ siteUrl: "https://acme.atlassian.net" });
-    expect(host.textContent).toContain("Signed in as Sam Lee (1 site connected).");
+    expect(host.querySelector('section[aria-label="Atlassian MCP connection"]')?.textContent).toContain("acme.atlassian.net");
   });
 
-  it("keeps primary site URL and Sign in visible when hosted binding is missing, collapses custom credentials under Advanced, rejects port 0, and uses /oauth/callback", async () => {
+  it("preserves explicit hosted REST OAuth alongside an active MCP connection, with failure Retry", async () => {
+    const acc = accountFixture();
+    const site = oauthSite();
+    let attempt = 0;
+    const { host, calls } = await mount(
+      [],
+      (call) => {
+        if (call.cmd === "atlassian_oauth_start") {
+          attempt += 1;
+          if (attempt === 1) {
+            return Promise.reject({ kind: "failed", message: "REST exchange failed", output: null });
+          }
+          return { account: acc, sites: [], connections: [site] };
+        }
+        return undefined;
+      },
+      { mcpSite: "https://acme.atlassian.net", oauthOptions: defaultOptions({ hosted_available: true }) },
+    );
+
+    expect(host.querySelector('section[aria-label="Atlassian MCP connection"]')).not.toBeNull();
+    type(input(host, "Jira Cloud site URL"), "https://acme.atlassian.net/projects");
+    await flush();
+    buttonNamed(host, "Advanced")?.click();
+    await flush();
+    buttonNamed(host, "Sign in with hosted REST OAuth")?.click();
+    await flush(40);
+
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("REST exchange failed");
+    buttonNamed(host, "Retry")?.click();
+    await flush(40);
+
+    const starts = calls.filter((call) => call.cmd === "atlassian_oauth_start");
+    expect(starts).toHaveLength(2);
+    expect(starts[1]?.args).toMatchObject({
+      siteUrl: "https://acme.atlassian.net",
+      clientId: null,
+      clientSecret: null,
+      callbackPort: null,
+    });
+    expect(host.textContent).toContain("Signed in as Sam Lee (1 site connected).");
+    expect(host.querySelector('section[aria-label="Atlassian MCP connection"]')).not.toBeNull();
+  });
+
+  it("keeps custom REST OAuth under Advanced when hosted REST binding is missing, rejects port 0, and uses /oauth/callback", async () => {
     const acc = accountFixture({ auth_kind: "custom", client_id: "my-client" });
     const site = oauthSite();
     const { host, calls } = await mount(
@@ -306,15 +445,18 @@ describe("Settings → Jira (S39)", () => {
 
     type(siteField, "https://acme.atlassian.net/jira");
     await flush();
-    buttonNamed(host, "Sign in with Atlassian")?.click();
+    advancedToggle?.click();
     await flush();
+    expect(advancedToggle?.getAttribute("aria-expanded")).toBe("true");
+    expect(host.textContent).toContain("YFORGE_ATLASSIAN_OAUTH is not configured in this build.");
 
+    buttonNamed(host, "Sign in with hosted REST OAuth")?.click();
+    await flush();
     expect(calls.some((call) => call.cmd === "atlassian_oauth_start")).toBe(false);
     expect(host.querySelector('[role="alert"]')?.textContent).toContain("YFORGE_ATLASSIAN_OAUTH is not configured in this build.");
 
     buttonNamed(host, "Use custom OAuth app")?.click();
     await flush();
-    expect(advancedToggle?.getAttribute("aria-expanded")).toBe("true");
     expect(input(host, "Jira Cloud site URL")?.value).toBe("https://acme.atlassian.net/jira");
 
     expect(input(host, "Callback port")?.value).toBe("17492");
@@ -344,7 +486,7 @@ describe("Settings → Jira (S39)", () => {
     expect(host.textContent).toContain("Signed in as Sam Lee (1 site connected).");
   });
 
-  it("preserves the typed site URL when switching to the token/Data Center fallback and back", async () => {
+  it("preserves the typed site URL when switching from hosted REST unavailable alert to the token/Data Center fallback and back", async () => {
     const { host } = await mount([], () => undefined, {
       oauthOptions: defaultOptions({
         hosted_available: false,
@@ -354,7 +496,9 @@ describe("Settings → Jira (S39)", () => {
 
     type(input(host, "Jira Cloud site URL"), "https://acme.atlassian.net/projects");
     await flush();
-    buttonNamed(host, "Sign in with Atlassian")?.click();
+    buttonNamed(host, "Advanced")?.click();
+    await flush();
+    buttonNamed(host, "Sign in with hosted REST OAuth")?.click();
     await flush();
 
     buttonNamed(host, "Use API token")?.click();

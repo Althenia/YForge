@@ -156,7 +156,7 @@ fn project_of(key: &str) -> &str {
     key.split_once('-').map_or(key, |(project, _)| project)
 }
 
-fn host_cred_error(error: yforge_core::CoreError) -> PlatformError {
+pub(crate) fn host_cred_error(error: yforge_core::CoreError) -> PlatformError {
     PlatformError::Secrets {
         detail: error.to_string(),
     }
@@ -184,7 +184,7 @@ fn backoff_secs(attempts: u32) -> i64 {
     i64::from(5u32.saturating_mul(1u32 << shift)).min(300)
 }
 
-fn valid_atlassian_cloud_origin(text: &str) -> Result<String> {
+pub(crate) fn valid_atlassian_cloud_origin(text: &str) -> Result<String> {
     let problem = || {
         PlatformError::invalid(
             "enter an https://*.atlassian.net site origin without a path, query, fragment, or port",
