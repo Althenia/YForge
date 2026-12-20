@@ -264,3 +264,18 @@ describe("activity drawer entry time", () => {
     }
   });
 });
+
+describe("activity drawer keyboard and diagnostics", () => {
+  it("closes on Escape and opens Privacy & diagnostics settings from the header", async () => {
+    const { host, app } = await open({ history: [], session: [entry(1)] });
+    const closeSpy = vi.spyOn(app, "closeDrawer");
+    const settingsSpy = vi.spyOn(app, "openSettings");
+
+    buttonNamed(host, "Diagnostics")?.click();
+    expect(settingsSpy).toHaveBeenCalledWith("privacy");
+
+    const drawer = host.querySelector("#activity-drawer") as HTMLElement;
+    drawer.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(closeSpy).toHaveBeenCalledTimes(1);
+  });
+});

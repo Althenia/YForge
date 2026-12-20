@@ -1022,7 +1022,7 @@ function mountWithBackend(options: { flow?: boolean; shape?: RepoSnapshot; uiPre
 }
 
 describe("sidebar hooks and git flow", () => {
-  it("orders the sections Branches, Remotes, Worktrees, Tags, Stashes, Git Flow, Submodules, Hooks, Recovery, and omits Git Flow until initialized", async () => {
+  it("orders the sections Branches, Remotes, Worktrees, Tags, Stashes, Hooks, Git Flow, Submodules, Recovery, and omits Git Flow until initialized", async () => {
     const initialized = mountWithBackend();
     await flush(40);
     expect([...initialized.host.querySelectorAll("button.sec-title")].map((button) => button.textContent?.trim())).toEqual([
@@ -1031,9 +1031,9 @@ describe("sidebar hooks and git flow", () => {
       "Worktrees",
       "Tags",
       "Stashes",
+      "Hooks",
       "Git Flow",
       "Submodules",
-      "Hooks",
       "Recovery",
     ]);
     dispose?.();
@@ -1046,8 +1046,8 @@ describe("sidebar hooks and git flow", () => {
       "Worktrees",
       "Tags",
       "Stashes",
-      "Submodules",
       "Hooks",
+      "Submodules",
       "Recovery",
     ]);
   });

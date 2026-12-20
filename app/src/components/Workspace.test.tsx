@@ -11,7 +11,7 @@ import type { RepoActions } from "../state/repoActions";
 import { defaultSettings } from "../state/settingsModel";
 import { Toasts } from "./Toasts";
 import { Workspace } from "./Workspace";
-import { buttonNamed, flush, mountWithApp, stubLayout } from "./testkit";
+import { buttonNamed, choose, flush, mountWithApp, stubLayout, type } from "./testkit";
 
 let dispose: (() => void) | undefined;
 let restoreLayout: (() => void) | undefined;
@@ -257,6 +257,31 @@ describe("Jira issue inspector", () => {
 describe("file history", () => {
   const history = [{ sha: "c".repeat(40), short: "ccccccc", summary: "Tune retries", author: "Yui Lin", email: "yui@example.com", time: 1_700_000_000, path: "src/util.js", status: "modified" }];
 
+  it("edits the selected historical revision without sending a working file save and reopens the draft", async () => {
+    const { host, calls } = await mountWorkspace(({ cmd }) => {
+      if (cmd === "file_history") return history;
+      if (cmd === "file_at_revision") return { kind: "text", text: "archived", eol: "\n", size: 8 };
+      return undefined;
+    });
+    requestFileHistory({ file: "src/util.js", view: "file" });
+    await flush(50);
+    buttonNamed(host, "Edit draft")?.click();
+    await flush(30);
+    const view = () => EditorView.findFromDOM(host.querySelector<HTMLElement>(".cm-editor")!);
+    expect(host.querySelector(".feditor")).not.toBeNull();
+    expect(view()?.state.doc.toString()).toBe("archived");
+    view()?.dispatch({ changes: { from: 0, insert: "my " } });
+    buttonNamed(host, "Save")?.click();
+    buttonNamed(host, "Keep draft")!.click();
+    await flush();
+    expect(host.querySelector(".feditor")).toBeNull();
+    buttonNamed(host, "Edit draft")!.click();
+    await flush(30);
+    expect(view()?.state.doc.toString()).toBe("my archived");
+    expect(calls.some(({ cmd }) => cmd === "file_save" || cmd === "file_editable")).toBe(false);
+    expect(calls.find(({ cmd }) => cmd === "file_at_revision")?.args.rev).toBe(history[0]!.sha);
+  });
+
   it("opens in the center from a request, covering the graph, and Escape closes it back to the graph", async () => {
     const { host, calls } = await mountWorkspace((call) => {
       if (call.cmd === "file_history") return history;
@@ -389,7 +414,7 @@ describe("AI sheet", () => {
 describe("file operations in the center", () => {
   type Bridge = { actions: RepoActions };
 
-  async function mountCapturing(respond: (call: Call) => unknown) {
+  async function mountCapturing(respond: (call: Call) => unknown, initial: RepoSnapshot = snapshot) {
     const calls: Call[] = [];
     mockIPC(
       (cmd, args) => {
@@ -419,7 +444,7 @@ describe("file operations in the center", () => {
       return (
         <>
           <Show when={visible()}>
-            <Workspace view={{ status: "ready", path: "/r", snapshot, info }} geometry={geometry} />
+            <Workspace view={{ status: "ready", path: "/r", snapshot: initial, info }} geometry={geometry} />
           </Show>
           <Toasts onUndo={() => undefined} />
         </>
@@ -434,6 +459,18 @@ describe("file operations in the center", () => {
     };
     return { ...mounted, calls, actions, setVisible };
   }
+
+  it("retains the repository composer draft across a tab round trip", async () => {
+    const initial: RepoSnapshot = { ...snapshot, files: [{ path: "a.txt", area: "staged", original_path: null, status: "added" }], counts: { ...counts, added: 1 } };
+    const { host, setVisible } = await mountCapturing(({ cmd }) => cmd === "repo_open" ? initial : undefined, initial);
+    const input = () => host.querySelector<HTMLInputElement>('input[aria-label="Summary"]');
+    type(input(), "Draft for this repository");
+    setVisible(false);
+    await flush();
+    setVisible(true);
+    await flush(40);
+    expect(input()?.value).toBe("Draft for this repository");
+  });
 
   const editable = { text: "one\ntwo\n", eol: "\n", size: 8 };
   const editorOf = (host: ParentNode) => EditorView.findFromDOM(host.querySelector<HTMLElement>(".cm-editor") as HTMLElement) as EditorView;
@@ -1363,5 +1400,74 @@ describe("push-flow prompt cancellation", () => {
     expect(setupPushCalls).toBe(1);
     expect(setupFetchCalls).toBe(1);
     expect(setupPlanCalls).toBe(1);
+  });
+});
+
+describe("repository navigation", () => {
+  it("keeps palette access above history and repository status and shortcuts together below it", async () => {
+    const { host, app } = await mountWorkspace();
+    expect(host.querySelector(".tabbar .tabbar-search")).not.toBeNull();
+    expect(host.querySelector(".main > .commandbar")).not.toBeNull();
+    expect(host.querySelector(".main + footer .chips")).not.toBeNull();
+    host.querySelector<HTMLButtonElement>('footer button[aria-label="Keyboard shortcuts"]')!.click();
+    expect(app.shortcutsOpen()).toBe(true);
+  });
+
+  it("restores Changes list scroll, keyboard focus and selection after inspecting a commit", async () => {
+    vi.stubGlobal("innerWidth", 1440);
+    const sha = "a".repeat(40);
+    const row: GraphRow = { sha, parents: [], kind: "commit", author: null, refs: [], edges: [], summary: "Initial", body: "", time: 1000, column: 0 };
+    const { host } = await mountWorkspace(({ cmd }) => cmd === "repo_graph" ? { rows: [row], carried: [], total: 1 } : undefined,
+      { ...snapshot, files: [{ path: "a.txt", area: "staged", status: "added", original_path: null }] });
+    const list = () => host.querySelector<HTMLElement>(".changes .ilist")!;
+    const file = () => list().querySelector<HTMLElement>("[data-row]")!;
+    file().focus();
+    file().dispatchEvent(new MouseEvent("click", { bubbles: true, metaKey: true }));
+    list().scrollTop = 48;
+    host.querySelector<HTMLElement>("[data-tag-drop-sha]")!.click();
+    await flush();
+    expect(host.querySelector(".commit-inspector")).not.toBeNull();
+    host.querySelector<HTMLButtonElement>('.workspace-link[aria-label="Changes"]')!.click();
+    await flush();
+    expect(list().scrollTop).toBe(48);
+    expect(file().getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(file());
+  });
+
+  it("opens scoped contributors, keeps distinct same-name signatures and returns to history", async () => {
+    vi.stubGlobal("innerWidth", 1440);
+    const rows: GraphRow[] = ["one@local", "two@local"].map((email, i) => ({
+      sha: (i ? "b" : "a").repeat(40), author: { name: "Jo", email, initials: "J" }, parents: [],
+      summary: `Work ${i}`, body: "", kind: "commit", column: 0, edges: [], refs: [], time: 1000 + i * 86400,
+    }));
+    const { host } = await mountWorkspace(({ cmd }) => cmd === "repo_graph" ? { rows, carried: [], total: 2 } : undefined);
+    const nav = host.querySelector('nav[aria-label="Workspace"]')!;
+    expect(nav).not.toBeNull();
+    buttonNamed(host.querySelector('nav[aria-label="Inspect and edit"]')!, "Contributors")!.click();
+    await flush(20);
+    const people = host.querySelector('.center [aria-label="Contributors"]')!;
+    expect(people.textContent).toContain("2 contributors");
+    expect(people.textContent).toContain("one@local");
+    expect(people.textContent).toContain("two@local");
+    await choose(people, "Commit day (UTC)", "1970-01-02");
+    expect(people.textContent).not.toContain("one@local");
+    expect(people.textContent).toContain("two@local");
+    expect(people.textContent).toContain("1 contributor");
+    buttonNamed(nav, "History")!.click();
+    expect(host.contains(people)).toBe(false);
+    expect(host.querySelector('.graph.covered')).toBeNull();
+  });
+
+  it("offers only applicable inspect and edit actions and counts partially staged paths once", async () => {
+    vi.stubGlobal("innerWidth", 1440);
+    const { host, calls } = await mountWorkspace(undefined, { ...snapshot, files: [
+      { path: "src/a.ts", area: "staged", status: "modified", original_path: null },
+      { path: "src/a.ts", area: "unstaged", status: "modified", original_path: null },
+    ] });
+    const nav = host.querySelector('nav[aria-label="Workspace"]')!;
+    expect(nav).not.toBeNull();
+    expect(nav.querySelector('button[aria-label="Changes"]')!.textContent).toContain("1");
+    for (const title of ["Squash", "Interactive rebase", "Merge tool"]) expect(buttonNamed(host.querySelector('nav[aria-label="Inspect and edit"]')!, title)!.disabled).toBe(true);
+    expect(calls.some(({ cmd }) => cmd.includes("recompose") || cmd.includes("blame"))).toBe(false);
   });
 });

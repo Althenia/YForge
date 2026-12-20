@@ -1,11 +1,12 @@
 import { createSignal } from "solid-js";
 import type { RepoSnapshot } from "../ipc/bindings/RepoSnapshot";
+import { requestFileHistory } from "./fileHistoryRequest";
 import { client } from "../ipc/client";
 import type { ConfirmCopy } from "./confirmCopy";
 import type { FileViewTarget } from "./fileView";
 import type { RepoSession } from "./repoSession";
 
-export type FilePurpose = "delete" | "view" | "edit";
+export type FilePurpose = "delete" | "view" | "edit" | "history" | "blame";
 
 export type FileDialog = { kind: "create" } | { kind: "pick"; purpose: FilePurpose; files: string[] };
 
@@ -92,7 +93,7 @@ export function createFileOps(session: RepoSession, deps: FileOpsDeps) {
 
   async function pick(purpose: FilePurpose): Promise<void> {
     try {
-      setDialog({ kind: "pick", purpose, files: await client.worktreeFiles(path) });
+      setDialog({ kind: "pick", purpose, files: await (purpose === "history" || purpose === "blame" ? client.trackedFiles(path) : client.worktreeFiles(path)) });
     } catch (failure) {
       deps.fail(failure);
     }
@@ -154,7 +155,8 @@ export function createFileOps(session: RepoSession, deps: FileOpsDeps) {
     setDialog(undefined);
     if (purpose === "delete") deleteFile(file);
     else if (purpose === "view") viewFile(file);
-    else void editFile(file);
+    else if (purpose === "edit") void editFile(file);
+    else requestFileHistory({ file, view: purpose === "blame" ? "blame" : "diff" });
   }
 
   const save = (file: string, text: string, eol: string): Promise<boolean> => session.mutate(() => client.fileSave(path, file, text, eol));
@@ -201,6 +203,7 @@ export function createFileOps(session: RepoSession, deps: FileOpsDeps) {
     viewFile,
     editFile,
     choose,
+    pickHistory: (purpose: "history" | "blame") => pick(purpose),
     save,
     discardAll,
     discardAllReason: () => discardAllReason(session.snapshot()),

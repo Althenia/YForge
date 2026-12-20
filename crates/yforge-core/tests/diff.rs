@@ -1,7 +1,7 @@
 mod common;
 
 use common::Fixture;
-use yforge_core::{diff_file, ChangeArea, DiffLineKind, ErrorKind};
+use yforge_core::{diff_file, diff_numstat, ChangeArea, DiffLineKind, ErrorKind};
 
 fn ready_repository() -> Fixture {
     let repo = Fixture::init();
@@ -270,4 +270,48 @@ fn a_diff_over_two_megabytes_is_refused_with_its_size_in_every_area() {
     repo.git(&["add", "a.txt"]);
     let staged = diff_file(&repo.path, "a.txt", ChangeArea::Staged, false).expect_err("refused");
     assert_eq!(staged.kind(), ErrorKind::FileTooLarge);
+}
+
+#[test]
+fn diff_numstat_reports_staged_and_total_counts_including_renames_and_omits_binary() {
+    let repo = ready_repository();
+    repo.write("only-unstaged.txt", "alpha\nbeta\n");
+    repo.git(&["add", "only-unstaged.txt"]);
+    repo.git(&["commit", "-q", "-m", "Add only-unstaged"]);
+    repo.write("only-unstaged.txt", "alpha\nBETA\ngamma\n");
+
+    repo.numbered("old name.txt", &[]);
+    repo.git(&["add", "old name.txt"]);
+    repo.git(&["commit", "-q", "-m", "Add rename source"]);
+    repo.write("a.txt", "one\ntwo\nthree\nfour\n");
+    repo.git(&["add", "a.txt"]);
+    repo.write("a.txt", "one\ntwo\nthree\nfour\nfive\nsix\n");
+
+    repo.git(&["mv", "old name.txt", "new name.txt"]);
+    repo.numbered("new name.txt", &[(2, "staged edit")]);
+    repo.git(&["add", "new name.txt"]);
+    repo.numbered("new name.txt", &[(2, "staged edit"), (4, "unstaged edit")]);
+
+    repo.write("logo.bin", "PNG\0\u{1}\u{2}");
+    repo.git(&["add", "logo.bin"]);
+
+    let meters = diff_numstat(&repo.path).unwrap();
+
+    assert_eq!(meters.get("a.txt"), Some(&[1, 3]));
+    assert_eq!(meters.get("only-unstaged.txt"), Some(&[0, 3]));
+    assert_eq!(meters.get("new name.txt"), Some(&[2, 4]));
+    assert!(!meters.contains_key("old name.txt"));
+    assert!(!meters.contains_key("logo.bin"));
+}
+
+#[test]
+fn diff_numstat_handles_unborn_branch() {
+    let repo = Fixture::init();
+    repo.identity();
+    repo.write("init.txt", "one\ntwo\n");
+    repo.git(&["add", "init.txt"]);
+
+    let meters = diff_numstat(&repo.path).unwrap();
+
+    assert_eq!(meters.get("init.txt"), Some(&[2, 2]));
 }

@@ -1,7 +1,7 @@
 import { For, Show, type JSX } from "solid-js";
 import { splitPath } from "../format";
 import type { FileStatus } from "../ipc/bindings/FileStatus";
-import { statusIcon, statusWord } from "../state/changes";
+import { stagedLineRatio, statusIcon, statusWord, type FileLineMeter } from "../state/changes";
 import { useFileListMode } from "../state/fileList";
 import { Icon } from "./Icon";
 import { tip } from "./Tooltip";
@@ -50,6 +50,7 @@ export function FileRow(props: {
   status: FileStatus;
   selected: boolean;
   partial?: boolean;
+  meter?: FileLineMeter;
   picked?: boolean;
   tabStop: boolean;
   depth?: number;
@@ -65,6 +66,8 @@ export function FileRow(props: {
   const parts = () => splitPath(props.path);
   const tree = () => props.depth !== undefined;
   const label = () => (props.originalPath === null ? props.path : `${props.originalPath} → ${props.path}`);
+  const activeMeter = () => (props.meter !== undefined && props.meter.total > 0 ? props.meter : undefined);
+  const meterLabel = (meter: FileLineMeter) => `${meter.staged} of ${meter.total} ${meter.total === 1 ? "line" : "lines"} staged`;
 
   const onClick = (event: MouseEvent) => {
     const mode = pickMode(event);
@@ -105,7 +108,7 @@ export function FileRow(props: {
       aria-level={tree() ? (props.depth ?? 0) + 1 : undefined}
       aria-selected={props.picked}
       tabindex={props.tabStop ? 0 : -1}
-      aria-label={`${statusWord[props.status]} ${label()}${props.partial ? ", partially staged" : ""}`}
+      aria-label={`${statusWord[props.status]} ${label()}${props.partial ? ", partially staged" : ""}${activeMeter() ? `, ${meterLabel(activeMeter() as FileLineMeter)}` : ""}`}
       aria-current={props.selected ? "true" : undefined}
       data-tip={label()}
       onClick={onClick}
@@ -133,6 +136,26 @@ export function FileRow(props: {
           <span class="file">{parts().name}</span>
         </bdi>
       </span>
+      <Show when={activeMeter()}>
+        {(meter) => (
+          <span
+            class="line-meter"
+            role="meter"
+            aria-label={meterLabel(meter())}
+            aria-valuemin={0}
+            aria-valuemax={meter().total}
+            aria-valuenow={meter().staged}
+            data-tip={meterLabel(meter())}
+          >
+            <span class="line-meter-track" aria-hidden="true">
+              <span class="line-meter-fill" style={{ transform: `scaleX(${stagedLineRatio(meter())})` }} />
+            </span>
+            <span class="line-meter-text" aria-hidden="true">
+              {meter().staged}/{meter().total}
+            </span>
+          </span>
+        )}
+      </Show>
       {props.children}
     </li>
   );

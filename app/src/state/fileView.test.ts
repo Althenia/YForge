@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { IpcError } from "../ipc/client";
-import { fileLines, fileViewError, fileViewTargetOf, formatBytes, stashFileViewTarget } from "./fileView";
+import { createEditorDraftStore, editorDraftKey, fileLines, fileViewError, fileViewTargetOf, formatBytes, isWorktreeRevision, normalizeRevision, stashFileViewTarget, WORKTREE_REVISION } from "./fileView";
 
 describe("file view target", () => {
   it("reads the staged blob, the work tree file, or the commit, from the diff the user came from", () => {
@@ -49,5 +49,46 @@ describe("sizes and errors", () => {
   it("words the same refusal for a diff by the diff view's limit", () => {
     const tooLarge = new IpcError({ kind: "file_too_large", message: "too large", output: "3145728" });
     expect(fileViewError(tooLarge, "diff")).toBe("This diff is 3.0 MiB, over the 2.0 MiB limit of the diff view. Open it in your editor instead.");
+  });
+});
+
+describe("editor draft isolation", () => {
+  it("normalizes missing revisions to the working tree revision", () => {
+    expect(normalizeRevision(undefined)).toBe(WORKTREE_REVISION);
+    expect(normalizeRevision("")).toBe(WORKTREE_REVISION);
+    expect(normalizeRevision(":worktree")).toBe(WORKTREE_REVISION);
+    expect(normalizeRevision("abc1234")).toBe("abc1234");
+    expect(isWorktreeRevision(undefined)).toBe(true);
+    expect(isWorktreeRevision(":worktree")).toBe(true);
+    expect(isWorktreeRevision("abc1234")).toBe(false);
+  });
+
+  it("produces distinct keys across repo, path, and revision even with delimiters in paths", () => {
+    const k1 = editorDraftKey({ repoPath: "/r:1", file: "a:b.ts", revision: "rev1" });
+    const k2 = editorDraftKey({ repoPath: "/r", file: "1:a:b.ts", revision: "rev1" });
+    const k3 = editorDraftKey({ repoPath: "/r:1", file: "a:b.ts", revision: "rev2" });
+    const k4 = editorDraftKey({ repoPath: "/r:1", file: "a:b.ts" });
+    expect(new Set([k1, k2, k3, k4]).size).toBe(4);
+  });
+
+  it("isolates drafts per repo, path, and revision and reports dirty status", () => {
+    const store = createEditorDraftStore();
+    const revA = { repoPath: "/r1", file: "src/a.ts", revision: "a".repeat(40) };
+    const revB = { repoPath: "/r1", file: "src/a.ts", revision: "b".repeat(40) };
+    const otherRepo = { repoPath: "/r2", file: "src/a.ts", revision: "a".repeat(40) };
+
+    store.set(revA, { text: "draft A", saved: "base A" });
+    store.set(revB, { text: "base B", saved: "base B" });
+    store.set(otherRepo, { text: "draft other", saved: "base other" });
+
+    expect(store.get(revA)).toEqual({ text: "draft A", saved: "base A" });
+    expect(store.get(revB)).toEqual({ text: "base B", saved: "base B" });
+    expect(store.get(otherRepo)).toEqual({ text: "draft other", saved: "base other" });
+    expect(store.hasDirty(revA)).toBe(true);
+    expect(store.hasDirty(revB)).toBe(false);
+
+    store.delete(revA);
+    expect(store.get(revA)).toBeUndefined();
+    expect(store.get(otherRepo)).toEqual({ text: "draft other", saved: "base other" });
   });
 });

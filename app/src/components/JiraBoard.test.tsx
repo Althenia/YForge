@@ -1,4 +1,5 @@
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
+import { createSignal, Show } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { JiraOutboxItem } from "../ipc/bindings/JiraOutboxItem";
 import type { JiraTransition } from "../ipc/bindings/JiraTransition";
@@ -194,5 +195,101 @@ describe("Jira board center view", () => {
 
     buttonNamed(host, "Retry failed")?.click();
     await vi.waitFor(() => expect(calls.some((entry) => entry.cmd === "jira_outbox_retry")).toBe(true));
+  });
+
+  it("shows an empty-filter state with Clear filters and supports arrow-key navigation across cards", async () => {
+    mockIPC((cmd) => {
+      if (cmd === "jira_repo_binding_get") return null;
+      if (cmd === "jira_boards_list") return [board1, board2];
+      if (cmd === "jira_board_snapshot") return snapshot();
+      return null;
+    });
+
+    const onSelectIssue = vi.fn();
+    const { host } = mount({ onSelectIssue });
+    await vi.waitFor(() => expect(host.textContent).toContain("ABC-155"));
+
+    const card155 = host.querySelector('[data-issue-key="ABC-155"]') as HTMLElement;
+    card155.focus();
+    card155.dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true }));
+    expect(onSelectIssue).toHaveBeenCalledWith("ABC-155", "j1");
+
+    const search = host.querySelector<HTMLInputElement>('input[aria-label="Filter board issues"]')!;
+    type(search, "no-such-ticket");
+    await flush();
+    expect(host.textContent).toContain("No issues match the current filters");
+
+    buttonNamed(host, "Clear filters")?.click();
+    await flush();
+    expect(search.value).toBe("");
+    expect(host.textContent).toContain("ABC-155");
+  });
+
+  it("shows Retry and Open Jira settings when loading the board snapshot fails", async () => {
+    let attempts = 0;
+    mockIPC((cmd) => {
+      if (cmd === "jira_repo_binding_get") return null;
+      if (cmd === "jira_boards_list") return [board1];
+      if (cmd === "jira_board_snapshot") {
+        attempts += 1;
+        if (attempts === 1) throw { kind: "network", message: "Offline: could not reach Jira", output: null };
+        return snapshot();
+      }
+      return null;
+    });
+
+    const onOpenSettings = vi.fn();
+    const { host } = mount({ onOpenSettings });
+    await vi.waitFor(() => expect(host.textContent).toContain("Offline: could not reach Jira"));
+
+    buttonNamed(host, "Open Jira settings")?.click();
+    expect(onOpenSettings).toHaveBeenCalledTimes(1);
+
+    expect(attempts).toBe(1);
+    buttonNamed(host, "Retry")?.click();
+    await vi.waitFor(() => expect(host.textContent).toContain("ABC-155"));
+    expect(attempts).toBe(2);
+  });
+
+  it("preserves board filters when unmounted and remounted within the same QueryClient", async () => {
+    mockIPC((cmd) => {
+      if (cmd === "jira_repo_binding_get") return null;
+      if (cmd === "jira_boards_list") return [board1, board2];
+      if (cmd === "jira_board_snapshot") return snapshot();
+      return null;
+    });
+
+    const [visible, setVisible] = createSignal(true);
+    const view = mountWithApp(() => (
+      <Show when={visible()}>
+        <JiraBoard
+          repoPath="/repo"
+          connections={[connection]}
+          branches={["main", "feature/ABC-155-switcher"]}
+          currentBranch="main"
+          pulls={pulls}
+          onSelectIssue={vi.fn()}
+          onCreateBranch={vi.fn()}
+          onCheckoutBranch={vi.fn()}
+          onSelectPull={vi.fn()}
+          onOpenInBrowser={vi.fn()}
+          onOpenSettings={vi.fn()}
+          onClose={vi.fn()}
+        />
+      </Show>
+    ));
+    dispose = view.dispose;
+
+    await vi.waitFor(() => expect(view.host.textContent).toContain("ABC-155"));
+    const search = view.host.querySelector<HTMLInputElement>('input[aria-label="Filter board issues"]')!;
+    type(search, "ABC-155");
+    await flush();
+    expect(search.value).toBe("ABC-155");
+
+    setVisible(false);
+    await flush();
+    setVisible(true);
+    await vi.waitFor(() => expect(view.host.textContent).toContain("ABC-155"));
+    expect(view.host.querySelector<HTMLInputElement>('input[aria-label="Filter board issues"]')?.value).toBe("ABC-155");
   });
 });

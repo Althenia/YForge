@@ -198,6 +198,7 @@ pub fn file_blame(
             "--literal-pathspecs",
             "blame",
             "--porcelain",
+            "-M",
             revision,
             "--",
             file,

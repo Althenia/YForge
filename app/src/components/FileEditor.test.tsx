@@ -3,6 +3,7 @@ import { clearMocks, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
 import { EditorView } from "@codemirror/view";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createEditorDraftStore, type EditorDraftStore } from "../state/fileView";
 import { FileEditor } from "./FileEditor";
 import { buttonNamed, flush } from "./testkit";
 
@@ -25,13 +26,26 @@ afterEach(() => {
 
 const target = { file: "src/a.txt", text: "one\r\ntwo\r\n", eol: "\r\n", size: 10 };
 
-function mount(overrides: { save?: (file: string, text: string, eol: string) => Promise<boolean>; onClose?: () => void; servers?: Record<string, string> } = {}) {
+function mount(overrides: {
+  save?: (file: string, text: string, eol: string) => Promise<boolean>;
+  onClose?: () => void;
+  onDraft?: (draft: { text: string; saved: string }) => void;
+  servers?: Record<string, string>;
+  repoPath?: string;
+  revision?: string;
+  file?: string;
+  text?: string;
+  drafts?: EditorDraftStore;
+} = {}) {
   const save = overrides.save ?? vi.fn(async () => true);
   const onClose = overrides.onClose ?? vi.fn();
+  const onDraft = overrides.onDraft ?? vi.fn();
+  const drafts = overrides.drafts ?? createEditorDraftStore();
+  const mountedTarget = { ...target, file: overrides.file ?? target.file, text: overrides.text ?? target.text };
   const host = document.createElement("div");
   document.body.append(host);
-  dispose = render(() => <FileEditor target={target} draft={undefined} onDraft={() => undefined} repoPath="/r" servers={overrides.servers ?? {}} save={save} onClose={onClose} />, host);
-  return { host, save, onClose };
+  dispose = render(() => <FileEditor target={mountedTarget} draft={undefined} onDraft={onDraft} repoPath={overrides.repoPath ?? "/r"} revision={overrides.revision} drafts={drafts} servers={overrides.servers ?? {}} save={save} onClose={onClose} />, host);
+  return { host, save, onClose, onDraft, drafts };
 }
 
 const field = (host: ParentNode) => host.querySelector<HTMLElement>('.cm-content[aria-label="File content"]');
@@ -216,5 +230,60 @@ describe("FileEditor", () => {
     await flush();
 
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("isolates drafts by repo, path, and revision and survives round trips without overwriting the working file", async () => {
+    const drafts = createEditorDraftStore();
+    const revA = "a".repeat(40);
+    const revB = "b".repeat(40);
+    const save = vi.fn(async () => true);
+    const onDraft = vi.fn();
+
+    const first = mount({ revision: revA, text: "rev A base\n", drafts, save, onDraft });
+    expect(first.host.textContent).toContain("aaaaaaa");
+    expect(buttonNamed(first.host, "Save")?.getAttribute("aria-disabled")).toBe("true");
+    expect(buttonNamed(first.host, "Save")?.getAttribute("data-tip")).toBe("Revision drafts cannot overwrite the working file");
+    typeInto(first.host, "rev A draft\n");
+    await flush();
+    expect(onDraft).not.toHaveBeenCalled();
+    buttonNamed(first.host, "Save")?.click();
+    field(first.host)?.dispatchEvent(new KeyboardEvent("keydown", { key: "s", metaKey: true, bubbles: true, cancelable: true }));
+    await flush();
+    expect(save).not.toHaveBeenCalled();
+
+    dispose?.();
+
+    const second = mount({ revision: revB, text: "rev B base\n", drafts, save, onDraft });
+    expect(textOf(second.host)).toBe("rev B base\n");
+    typeInto(second.host, "rev B draft\n");
+    await flush();
+    dispose?.();
+
+    const otherRepo = mount({ repoPath: "/other", revision: revA, text: "other repo\n", drafts, save, onDraft });
+    expect(textOf(otherRepo.host)).toBe("other repo\n");
+    dispose?.();
+
+    const backToA = mount({ revision: revA, text: "rev A base\n", drafts, save, onDraft });
+    expect(textOf(backToA.host)).toBe("rev A draft\n");
+    expect(backToA.host.textContent).toContain("Unsaved changes");
+  });
+
+  it("clears only the discarded revision draft when confirming discard edits", async () => {
+    const drafts = createEditorDraftStore();
+    const revA = "a".repeat(40);
+    const revB = "b".repeat(40);
+    drafts.set({ repoPath: "/r", file: "src/a.txt", revision: revB }, { text: "keep B\n", saved: "base B\n" });
+
+    const { host, onClose } = mount({ revision: revA, text: "base A\n", drafts });
+    typeInto(host, "discard A\n");
+    await flush();
+    buttonNamed(host, "Close")?.click();
+    await flush();
+    buttonNamed(document.body, "Discard edits")?.click();
+    await flush();
+
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(drafts.get({ repoPath: "/r", file: "src/a.txt", revision: revA })).toBeUndefined();
+    expect(drafts.get({ repoPath: "/r", file: "src/a.txt", revision: revB })).toEqual({ text: "keep B\n", saved: "base B\n" });
   });
 });

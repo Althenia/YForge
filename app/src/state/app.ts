@@ -2,7 +2,7 @@ import { createHotkeys } from "@tanstack/solid-hotkeys";
 import { useQuery } from "./query";
 import { externalToolsOptions } from "./externalTools";
 import { useRouterState } from "@tanstack/solid-router";
-import { createContext, createEffect, createMemo, createSignal, on, onCleanup, useContext } from "solid-js";
+import { createRoot, createContext, createEffect, createMemo, createSignal, on, onCleanup, useContext } from "solid-js";
 import type { ActivityEntry } from "../ipc/bindings/ActivityEntry";
 import type { AppSettings } from "../ipc/bindings/AppSettings";
 import type { AuthReply } from "../ipc/bindings/AuthReply";
@@ -18,6 +18,8 @@ import { viewOf } from "../routes";
 import { createStoreValue } from "./clientStore";
 import { createAppUiPrefs, DEFAULT_ZOOM_PERCENT, withInspectorToggled, withSidebarToggled, withSyntaxToggled, withZoom, type ZoomMove } from "./appUiPrefs";
 import { requestFileHistory } from "./fileHistoryRequest";
+import { createComposer, type Composer } from "./composer";
+import { editorDrafts } from "./fileView";
 import { discardEditsCopy, forgetEditors, unsavedEditorFile } from "./fileOps";
 import { createTerminals } from "./terminals";
 import type { ConfirmCopy } from "./confirmCopy";
@@ -157,6 +159,21 @@ export function createAppState(router: AppRouter) {
   const [bridge, setBridge] = createSignal<RepoBridge | undefined>();
   let platformAddRequested = false;
   const queryClient = createQueryClient();
+  const workspaces = new Map<string, { composer: Composer; dispose: () => void }>();
+  const [profileScope, setProfileScope] = createSignal({});
+  const workspaceFor = (path: string) => {
+    const existing = workspaces.get(path);
+    if (existing) return existing;
+    const entry = createRoot((dispose) => ({ composer: createComposer(), dispose }));
+    workspaces.set(path, entry);
+    return entry;
+  };
+  const releaseDrafts = (path: string) => {
+    editorDrafts.clearRepo(path);
+    workspaces.get(path)?.dispose();
+    workspaces.delete(path);
+  };
+  onCleanup(() => workspaces.forEach(({ dispose }) => dispose()));
   const online = createOnline();
   const uiPrefs = createAppUiPrefs(queryClient, (failure) => setNotice(asMessage(failure)));
   const location = useRouterState({ router, select: (state) => state.location });
@@ -271,6 +288,7 @@ export function createAppState(router: AppRouter) {
       return file === undefined ? [] : [{ id, file }];
     })[0];
     if (unsaved === undefined) {
+      ids.forEach(releaseDrafts);
       forgetEditors(ids);
       close();
       return;
@@ -543,7 +561,9 @@ export function createAppState(router: AppRouter) {
       setMainRoots({});
       opened.forEach((snapshot) => snapshot !== undefined && rememberMainRoot(snapshot));
       const restored = groupTabs(restoreTabs(session, undefined), mainRoots());
+      for (const path of workspaces.keys()) releaseDrafts(path);
       setProfileList(list ?? undefined);
+      setProfileScope({});
       setClosedTabs([]);
       setTabList(restored.tabs);
       setGroupList(restored.groups);
@@ -746,6 +766,8 @@ export function createAppState(router: AppRouter) {
     queryClient,
     online,
     uiPrefs,
+    workspaceFor,
+    profileScope,
     settings,
     tabs,
     tabSegments: segments,
@@ -822,6 +844,7 @@ export function createAppState(router: AppRouter) {
       if (tab !== undefined) closeIds([tabId(tab)]);
     },
     closeTabsAt: (path: string) => {
+      releaseDrafts(path);
       forgetEditors([path]);
       applyTabs(closeTabIds(tabs(), [path]));
     },

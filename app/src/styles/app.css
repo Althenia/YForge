@@ -23,13 +23,14 @@
   --fill: color-mix(in srgb, var(--colors-text) 5%, transparent);
   --fill-hover: color-mix(in srgb, var(--colors-text) 9%, transparent);
 
-  --sidebar-w: var(--layout-sidebar);
-  --inspector-w: var(--layout-inspector);
+  --sidebar-w: clamp(215px, 16.7vw, var(--layout-sidebar));
+  --inspector-w: clamp(var(--layout-inspector-compact), 25vw, var(--layout-inspector));
   --command-w: var(--layout-command-field);
-  --activity-h: var(--controls-bar-activity);
+  --activity-h: var(--controls-bar-state);
   --ref-w: var(--layout-graph-ref-column);
   --graph-w: var(--layout-graph-column);
   --motion-quick: 120ms;
+  --motion-base: 180ms;
   --motion-slow: 240ms;
   --ease-standard: cubic-bezier(0.2, 0, 0, 1);
   --ease-entrance: cubic-bezier(0, 0, 0, 1);
@@ -44,8 +45,6 @@
 
 @media (max-width: 1439px) {
   :root {
-    --sidebar-w: var(--layout-sidebar-medium);
-    --inspector-w: var(--layout-inspector-medium);
     --command-w: var(--layout-command-field-medium);
   }
 }
@@ -54,15 +53,6 @@
   :root {
     --sidebar-w: var(--layout-sidebar-rail);
     --inspector-w: var(--layout-inspector-compact);
-  }
-}
-
-@media (max-height: 699px) {
-  :root {
-    --activity-h: 0px;
-  }
-  .activity {
-    display: none;
   }
 }
 
@@ -201,7 +191,7 @@ p {
   display: grid;
   height: 100vh;
   min-width: var(--layout-window-min-width);
-  grid-template-rows: var(--controls-bar-tabs) var(--controls-bar-command) var(--controls-bar-state) minmax(0, 1fr) var(--activity-h);
+  grid-template-rows: var(--controls-bar-tabs) minmax(0, 1fr) var(--controls-bar-state);
 }
 
 .bar {
@@ -451,7 +441,6 @@ p {
 .commandbar .crumb .branch { min-width: 0; flex: 0 1 auto; }
 .commandbar .crumb .branch .icon { flex: none; }
 .commandbar .crumb .sep { flex: none; }
-.commandbar .cmd { flex: 1 1 var(--command-w); max-width: var(--command-w); min-width: var(--controls-hit-min); margin: 0 auto; }
 .commandbar > .icon-btn,
 .commandbar > .split-btn,
 .commandbar > .btn { flex-shrink: 0; }
@@ -469,9 +458,6 @@ p {
 }
 
 @media (max-width: 1023px) {
-  .commandbar .cmd {
-    min-width: var(--layout-command-field-min);
-  }
   .commandbar .crumb {
     max-width: 120px;
   }
@@ -650,12 +636,42 @@ p {
   display: grid;
   grid-template-columns: var(--sidebar-w) minmax(0, 1fr) var(--inspector-w);
   gap: var(--layout-panel-gap);
-  padding: var(--spacing-0-5) var(--layout-panel-gap) 0;
+  grid-template-rows: var(--controls-bar-command) minmax(0, 1fr);
+  padding: var(--spacing-1-5) 10px 0;
   min-height: 0;
 }
 
+.main > .sidebar {
+  grid-area: 1 / 1 / -1 / 2;
+}
+
+.main > .commandbar {
+  grid-area: 1 / 2 / 2 / -1;
+  background: var(--colors-toolbar);
+  border: 1px solid var(--colors-rule-panel);
+  border-radius: var(--rounded-lg);
+}
+
+.main.no-sidebar > .commandbar {
+  grid-column-start: 1;
+}
+
+.main > .center {
+  grid-row: 2;
+  grid-column: 2;
+}
+
+.main.no-sidebar > .center {
+  grid-column: 1;
+}
+
+.main > .inspector-slot {
+  grid-row: 2;
+  grid-column: -2 / -1;
+}
+
 .app.terminal-bottom {
-  grid-template-rows: var(--controls-bar-tabs) var(--controls-bar-command) var(--controls-bar-state) minmax(0, 1fr) auto var(--activity-h);
+  grid-template-rows: var(--controls-bar-tabs) minmax(0, 1fr) auto var(--controls-bar-state);
 }
 
 .app.terminal-view > .main {
@@ -792,7 +808,7 @@ p {
 
 .main.minimum > .inspector-slot {
   position: absolute;
-  inset: var(--spacing-0-5) var(--layout-panel-gap) 0 auto;
+  inset: 0 0 0 auto;
   width: var(--layout-inspector);
   z-index: 30;
 }
@@ -4509,7 +4525,7 @@ button.cmd {
   position: fixed;
   z-index: 80;
   right: var(--spacing-4);
-  top: calc(var(--controls-bar-tabs) + var(--controls-bar-command) + var(--controls-bar-state) + var(--spacing-2));
+  top: calc(var(--controls-bar-tabs) + var(--controls-bar-command) + var(--spacing-2));
   display: grid;
   gap: var(--spacing-2);
   justify-items: end;
@@ -6362,4 +6378,114 @@ button.sec-title {
   list-style: none;
   margin: 0;
   padding: 0;
+}
+
+.workspace-link,
+.contributor-toggle,
+.contributor-commit {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  align-items: center;
+  gap: 10px;
+  padding: var(--spacing-1-5) 10px;
+  border-radius: var(--rounded-md);
+  color: var(--colors-text-muted);
+  text-align: start;
+  font: var(--font-ui-label);
+  transition: color var(--motion-quick) var(--ease-standard), background-color var(--motion-quick) var(--ease-standard);
+}
+
+.workspace-link {
+  min-height: 35px;
+}
+
+.workspace-link:enabled:hover,
+.contributor-toggle:hover,
+.contributor-commit:hover {
+  background: var(--material-control-hover);
+  color: var(--colors-text);
+}
+
+.workspace-link[aria-current="page"] {
+  color: var(--colors-text);
+  background: var(--colors-selection);
+  box-shadow: inset var(--controls-selection-bar) 0 var(--colors-selection-edge);
+}
+
+.workspace-link:disabled {
+  color: var(--colors-text-subtle);
+}
+
+.workspace-link > :last-child:not(:first-child),
+.contributor-toggle .count {
+  margin-left: auto;
+}
+
+.repo-location span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sidebar-body nav h3 {
+  margin: var(--spacing-3) 10px var(--spacing-1);
+  color: var(--colors-text-subtle);
+  font: var(--font-ui-section);
+}
+
+.contributors .rbody {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.contributor {
+  border-top: 1px solid var(--colors-rule);
+}
+
+.contributor-toggle span,
+.contributor-commit span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.contributor-toggle small,
+.contributor-commit small {
+  display: block;
+  font: var(--font-ui-small);
+  color: var(--colors-text-muted);
+}
+
+.contributor-toggle[aria-expanded="true"] > .icon {
+  transform: rotate(90deg);
+}
+
+.contributor-commit {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  padding-left: var(--spacing-6);
+}
+
+.contributor-commit small {
+  grid-column: 2;
+}
+
+@keyframes panel-enter {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .center > .panel:not(.graph),
+  .inspector-slot > .inspector,
+  .sidebar.compact.expanded {
+    animation: panel-enter var(--motion-base) var(--ease-entrance);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .workspace-link,
+  .contributor-toggle,
+  .contributor-commit {
+    transition: none;
+  }
 }

@@ -12,6 +12,7 @@ import { commandCount, eventLabel, firstLine, usageOutcome } from "../state/diag
 import { createPagedList, type PagedList } from "../state/pagedList";
 import { forgetAvatars } from "../state/avatar";
 import { diagnosticsKeys } from "../state/queryKeys";
+import { settingAnchor } from "../state/settingsSearch";
 import { ActivityEntryView } from "./ActivityEntryView";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { Icon } from "./Icon";
@@ -142,6 +143,7 @@ function ProfilePictures() {
     <section aria-label="Profile pictures" class="diag">
       <h3>Profile pictures</h3>
       <SettingRow
+        id="gravatar"
         title="Show profile pictures from Gravatar"
         note="When on, YForge asks gravatar.com for each author's picture in the commit inspector, the pull request list, and the Activity drawer. Only the MD5 hash of the author's email is sent, never the email itself. Pictures are kept in memory for the session. When off, nothing is requested and each author shows their initial."
       >
@@ -192,6 +194,7 @@ function UsageData() {
     <section aria-label="Usage data" class="diag">
       <h3>Usage data</h3>
       <SettingRow
+        id="usage"
         title="Record usage data"
         note="When on, YForge records for each Git operation its type, whether it succeeded (and the error kind if not), how long it took, and how many Git commands it ran, with the time and app version. Paths, branch names, and messages are never recorded, and nothing leaves this Mac. Turning it off deletes the stored events."
       >
@@ -270,7 +273,7 @@ function CrashReports() {
     }
   };
   return (
-    <section aria-label="Crash reports" class="diag">
+    <section id={settingAnchor("crashes")} tabindex={-1} aria-label="Crash reports" class="diag">
       <h3>Crash reports</h3>
       <div class="diag-head">
         <span class="setting-note">Errors and panics, stored on this Mac and never sent. Newest first.</span>
@@ -306,7 +309,7 @@ function ActivityHistory() {
     }
   };
   return (
-    <section aria-label="Activity history" class="diag">
+    <section id={settingAnchor("activity-history")} tabindex={-1} aria-label="Activity history" class="diag">
       <h3>Activity history</h3>
       <Show when={repository()} fallback={<p class="setting-note">Open a repository to see its activity history.</p>}>
         {(repo) => (
@@ -327,6 +330,25 @@ function ActivityHistory() {
   );
 }
 
+function DiagnosticLogs() {
+  const app = useApp();
+  return (
+    <section aria-label="Diagnostic logs" class="diag">
+      <h3>Diagnostic logs</h3>
+      <SettingRow
+        id="diagnostic-logs"
+        title="Diagnostic logs"
+        note="Inspect local error and performance logs stored on this Mac."
+      >
+        <button type="button" class="btn sm" onClick={() => app.openLogs("errors")}>
+          <Icon name="file" size={14} />
+          View logs
+        </button>
+      </SettingRow>
+    </section>
+  );
+}
+
 export function PrivacyDiagnostics() {
   return (
     <>
@@ -336,6 +358,7 @@ export function PrivacyDiagnostics() {
       <UsageData />
       <CrashReports />
       <ActivityHistory />
+      <DiagnosticLogs />
     </>
   );
 }

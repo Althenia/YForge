@@ -33,6 +33,21 @@ function When(props: { label: string; timestamp: string; now: number }) {
   );
 }
 
+const pullScrollPositions = new WeakMap<object, Map<number, number>>();
+
+function readPullScroll(sessionKey: object, number: number): number | undefined {
+  return pullScrollPositions.get(sessionKey)?.get(number);
+}
+
+function writePullScroll(sessionKey: object, number: number, top: number): void {
+  let byNumber = pullScrollPositions.get(sessionKey);
+  if (byNumber === undefined) {
+    byNumber = new Map();
+    pullScrollPositions.set(sessionKey, byNumber);
+  }
+  byNumber.set(number, top);
+}
+
 export function PullRequestInspector(props: { session: RepoSession; platform: PlatformActions; number: number }) {
   const path = props.session.path;
   const details = useQuery(() => ({
@@ -59,7 +74,10 @@ export function PullRequestInspector(props: { session: RepoSession; platform: Pl
     on(
       () => shown()?.pull.number,
       (number, previous) => {
-        if (number !== undefined && previous !== undefined && number !== previous && scroller !== undefined) scroller.scrollTop = 0;
+        if (number === undefined || scroller === undefined) return;
+        const savedTop = readPullScroll(props.session.scope, number);
+        if (savedTop !== undefined) scroller.scrollTop = savedTop;
+        else if (previous !== undefined && number !== previous) scroller.scrollTop = 0;
       },
     ),
   );
@@ -67,6 +85,9 @@ export function PullRequestInspector(props: { session: RepoSession; platform: Pl
 
   return (
     <aside class="panel inspector" aria-label="Pull request" aria-busy={details.isFetching}>
+      <Show when={details.isFetching}>
+        <div class="connected-pending-bar" aria-hidden="true" />
+      </Show>
       <Show
         when={shown()}
         fallback={
@@ -75,14 +96,19 @@ export function PullRequestInspector(props: { session: RepoSession; platform: Pl
             <p class="ref">#{props.number}</p>
             <Show when={failure()}>
               {(problem) => (
-                <p role="alert">
-                  {problem().message}
-                  <Show when={problem().action}>
-                    <button type="button" class="btn sm" onClick={props.platform.editConnection}>
-                      Edit connection
+                <div class="connected-inline-error" role="alert">
+                  <span>{problem().message}</span>
+                  <div class="hrow">
+                    <button type="button" class="btn sm" onClick={() => void details.refetch()}>
+                      Retry
                     </button>
-                  </Show>
-                </p>
+                    <Show when={problem().action}>
+                      <button type="button" class="btn sm" onClick={props.platform.editConnection}>
+                        Edit connection
+                      </button>
+                    </Show>
+                  </div>
+                </div>
               )}
             </Show>
           </div>
@@ -129,7 +155,11 @@ export function PullRequestInspector(props: { session: RepoSession; platform: Pl
                   </button>
                 </div>
               </div>
-              <div class="ilist commit-body" ref={scroller}>
+              <div
+                class="ilist commit-body"
+                ref={scroller}
+                onScroll={(event) => writePullScroll(props.session.scope, pull().number, event.currentTarget.scrollTop)}
+              >
                 <Show when={markdown()?.failure}>{(failure) => <div role="alert">{failure()}</div>}</Show>
                 <Show when={pull().body}>
                   <article class="markdown-body commit-message pull-body" innerHTML={markdown()?.html ?? ""} onClick={(event) => handleMarkdownClick(event, event.currentTarget, () => undefined)} />

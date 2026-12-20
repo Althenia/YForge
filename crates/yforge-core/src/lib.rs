@@ -107,7 +107,7 @@ pub use diagnostics::{
     record_crash, record_panic, record_usage, CrashOrigin, CrashRecord, CrashReport, NewCrash,
     Redactor, UsageEvent, UsageRecord,
 };
-pub use diff::diff_file;
+pub use diff::{diff_file, diff_numstat};
 pub use error::{CoreError, ErrorKind, ErrorPayload};
 pub use external_tools::{
     default_choices, detect_tools, detect_tools_in, editor_command, launch_editor,
@@ -132,7 +132,7 @@ pub use git_hosts::{
     GitHostSignInOptions, HttpsCredential, IdentitySource, RemoteAddress, Resolved, SshPlan,
     Transport, UrlIdentity,
 };
-pub use graph::{graph_page, search_commits};
+pub use graph::{graph_page, graph_ref_row, search_commits};
 pub use history::{
     rebase_interactive, rebase_plan, recompose_apply, recompose_preview, squash_commits,
 };

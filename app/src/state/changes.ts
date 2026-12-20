@@ -5,8 +5,28 @@ import type { FileStatus } from "../ipc/bindings/FileStatus";
 import type { IconName } from "../iconNames";
 import type { MenuEntry } from "./refMenu";
 
+export type FileLineMeter = { staged: number; total: number };
+
 export const changeTotal = (counts: ChangeCounts): number =>
   counts.modified + counts.added + counts.deleted + counts.renamed + counts.untracked + counts.conflicted;
+
+export const areaFileCount = (files: readonly FileChange[], area: ChangeArea): number =>
+  new Set(filesIn(files, area).map((file) => file.path)).size;
+
+export function fileLineMeter(
+  path: string,
+  stats: Readonly<Record<string, readonly [number, number]>> | null | undefined,
+): FileLineMeter | undefined {
+  const entry = stats?.[path];
+  if (!Array.isArray(entry) || entry.length !== 2) return undefined;
+  const [staged, total] = entry;
+  if (!Number.isFinite(staged) || !Number.isFinite(total)) return undefined;
+  if (total <= 0 || staged < 0 || staged > total) return undefined;
+  return { staged, total };
+}
+
+export const stagedLineRatio = (meter: FileLineMeter): number =>
+  !Number.isFinite(meter.total) || meter.total <= 0 ? 0 : Math.min(1, Math.max(0, meter.staged / meter.total));
 
 export const statusIcon: Record<FileStatus, IconName> = {
   modified: "edit",
@@ -42,7 +62,7 @@ export const filesIn = (files: readonly FileChange[], area: ChangeArea): FileCha
 
 export const rowKey = (file: Pick<FileChange, "area" | "path">): string => `${listArea(file.area)}:${file.path}`;
 
-export const stagedFileCount = (files: readonly FileChange[]): number => new Set(filesIn(files, "staged").map((file) => file.path)).size;
+export const stagedFileCount = (files: readonly FileChange[]): number => areaFileCount(files, "staged");
 
 export const isPartiallyStaged = (files: readonly FileChange[], file: FileChange): boolean => {
   const other = file.area === "staged" ? "unstaged" : file.area === "unstaged" ? "staged" : undefined;

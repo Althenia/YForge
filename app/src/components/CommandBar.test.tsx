@@ -26,7 +26,7 @@ function mount(head: RepoSnapshot["head"]) {
   const calls: unknown[][] = [];
   const actions = { sync: () => ({ kind: "idle" }), openBranchPicker: (...args: unknown[]) => calls.push(args) } as unknown as RepoActions;
   const mounted = mountWithApp(() => (
-    <CommandBar snapshot={snapshot(head)} actions={actions} undo={{ kind: "unavailable", reason: "" }} redo={{ kind: "unavailable", reason: NOTHING_TO_REDO }} onUndo={() => undefined} onRedo={() => undefined} onPalette={() => undefined} onSearch={() => undefined} />
+    <CommandBar snapshot={snapshot(head)} actions={actions} undo={{ kind: "unavailable", reason: "" }} redo={{ kind: "unavailable", reason: NOTHING_TO_REDO }} onUndo={() => undefined} onRedo={() => undefined} onSearch={() => undefined} />
   ));
   dispose = mounted.dispose;
   return { ...mounted, calls };
@@ -54,7 +54,7 @@ describe("command bar breadcrumb", () => {
   it("names a linked worktree by its glyph and folder, with its full path as the tooltip (S79)", () => {
     const linked = { ...snapshot({ kind: "branch", name: "feature/reasoning-budget", sha: "a" }), worktrees: [{ path: "/work/repo", current: false }, { path: "/work/.worktrees/reasoning-budget", current: true }] } as unknown as RepoSnapshot;
     const mounted = mountWithApp(() => (
-      <CommandBar snapshot={linked} actions={{ sync: () => ({ kind: "idle" }) } as unknown as RepoActions} undo={{ kind: "unavailable", reason: "" }} redo={{ kind: "unavailable", reason: NOTHING_TO_REDO }} onUndo={() => undefined} onRedo={() => undefined} onPalette={() => undefined} onSearch={() => undefined} />
+      <CommandBar snapshot={linked} actions={{ sync: () => ({ kind: "idle" }) } as unknown as RepoActions} undo={{ kind: "unavailable", reason: "" }} redo={{ kind: "unavailable", reason: NOTHING_TO_REDO }} onUndo={() => undefined} onRedo={() => undefined} onSearch={() => undefined} />
     ));
     dispose = mounted.dispose;
     const worktree = mounted.host.querySelector(".crumb-worktree");
@@ -105,7 +105,7 @@ function mountActions(shape: RepoSnapshot, sync: SyncState = { kind: "idle" }, w
     openCreateBranch: () => calls.push("branch"),
   } as unknown as RepoActions;
   const mounted = mountWithApp(() => (
-    <CommandBar snapshot={shape} actions={actions} undo={{ kind: "unavailable", reason: "Nothing to undo" }} redo={{ kind: "unavailable", reason: NOTHING_TO_REDO }} onUndo={() => undefined} onRedo={() => undefined} onPalette={() => undefined} onSearch={() => undefined} />
+    <CommandBar snapshot={shape} actions={actions} undo={{ kind: "unavailable", reason: "Nothing to undo" }} redo={{ kind: "unavailable", reason: NOTHING_TO_REDO }} onUndo={() => undefined} onRedo={() => undefined} onSearch={() => undefined} />
   ));
   dispose = mounted.dispose;
   const button = (label: string) =>
@@ -218,7 +218,7 @@ describe("undo and redo controls (S61)", () => {
     const onUndo = vi.fn();
     const onRedo = vi.fn();
     const actions = { sync: () => ({ kind: "idle" }) } as unknown as RepoActions;
-    const mounted = mountWithApp(() => <CommandBar snapshot={tracked()} actions={actions} undo={undo} redo={redo} onUndo={onUndo} onRedo={onRedo} onPalette={() => undefined} onSearch={() => undefined} />);
+    const mounted = mountWithApp(() => <CommandBar snapshot={tracked()} actions={actions} undo={undo} redo={redo} onUndo={onUndo} onRedo={onRedo} onSearch={() => undefined} />);
     dispose = mounted.dispose;
     const redoButton = () => [...mounted.host.querySelectorAll<HTMLButtonElement>(".commandbar button.btn")].find((entry) => (entry.textContent ?? "").trim() === "Redo");
     const undoButton = () => [...mounted.host.querySelectorAll<HTMLButtonElement>(".commandbar button.btn")].find((entry) => (entry.textContent ?? "").trim() === "Undo");
@@ -283,5 +283,32 @@ describe("undo and redo controls (S61)", () => {
     expect(redoButton()?.getAttribute("data-tip")).toBe("Redo: moves main forward to abc1234");
     redoButton()?.click();
     expect(onRedo).toHaveBeenCalledOnce();
+  });
+});
+
+describe("v4 toolbar layout", () => {
+  it("omits the command palette trigger moved to TabBar while keeping view search and actions", () => {
+    const onSearch = vi.fn();
+    const actions = { sync: () => ({ kind: "idle" }) } as unknown as RepoActions;
+    const mounted = mountWithApp(() => (
+      <CommandBar
+        snapshot={tracked()}
+        actions={actions}
+        undo={{ kind: "unavailable", reason: "" }}
+        redo={{ kind: "unavailable", reason: NOTHING_TO_REDO }}
+        onUndo={() => undefined}
+        onRedo={() => undefined}
+        onSearch={onSearch}
+        searchLabel="Find in history"
+      />
+    ));
+    dispose = mounted.dispose;
+
+    expect(mounted.host.querySelector('button[aria-label="Open the command palette"]')).toBeNull();
+    expect(mounted.host.querySelector(".cmd")).toBeNull();
+    const search = mounted.host.querySelector<HTMLButtonElement>('button[aria-label="Find in history"]');
+    expect(search).not.toBeNull();
+    search?.click();
+    expect(onSearch).toHaveBeenCalledOnce();
   });
 });

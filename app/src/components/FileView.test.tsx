@@ -267,4 +267,31 @@ describe("file view", () => {
 
     expect(closed).toHaveBeenCalledTimes(3);
   });
+
+  it("offers optional history and draft edit actions when callbacks are supplied", async () => {
+    const onEdit = vi.fn();
+    const onOpenHistory = vi.fn();
+    mockIPC((cmd) => {
+      if (cmd === "external_tools_status") return toolsStatus;
+      if (cmd === "file_at_revision") return { kind: "text", text: "line 1\n", size: 7, eol: "\n" };
+      return null;
+    });
+    const mounted = mountWithApp(() => (
+      <FileView
+        session={testSession("/r", { root: "/r" } as RepoSnapshot)}
+        target={target}
+        onClose={vi.fn()}
+        onEdit={onEdit}
+        onOpenHistory={onOpenHistory}
+      />
+    ));
+    dispose = mounted.dispose;
+    await flush(80);
+
+    mounted.host.querySelector<HTMLButtonElement>('button[aria-label="File history"]')?.click();
+    mounted.host.querySelector<HTMLButtonElement>('button[aria-label="Edit draft"]')?.click();
+
+    expect(onOpenHistory).toHaveBeenCalledExactlyOnceWith("src/app.ts", target.rev);
+    expect(onEdit).toHaveBeenCalledExactlyOnceWith(target);
+  });
 });

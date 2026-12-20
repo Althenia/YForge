@@ -1,4 +1,4 @@
-import { createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import { relativeAge } from "../format";
 import type { JiraConnection } from "../ipc/bindings/JiraConnection";
 import type { LaunchpadPull } from "../ipc/bindings/LaunchpadPull";
@@ -69,15 +69,23 @@ function SourceLines(props: { lines: readonly SourceLine[] }) {
   );
 }
 
+type LaunchpadViewContext = { tab: LaunchpadTab; query: string; source: string };
+const launchpadContext = new WeakMap<object, LaunchpadViewContext>();
+
 export function Launchpad() {
   const app = useApp();
+  const saved = launchpadContext.get(app.profileScope());
   const launchpad = createLaunchpad();
   const repos = createRepositories();
   const [scanning, setScanning] = createSignal(false);
-  const [tab, setTab] = createSignal<LaunchpadTab>("repos");
-  const [query, setQuery] = createSignal("");
-  const [source, setSource] = createSignal(ALL_SOURCES);
+  const [tab, setTab] = createSignal<LaunchpadTab>(saved?.tab ?? "repos");
+  const [query, setQuery] = createSignal(saved?.query ?? "");
+  const [source, setSource] = createSignal(saved?.source ?? ALL_SOURCES);
   const now = useNow();
+
+  createEffect(() => {
+    launchpadContext.set(app.profileScope(), { tab: tab(), query: query(), source: source() });
+  });
 
   const pulls = createMemo(() => visiblePulls(launchpad.pullSources(), query(), source()));
   const enabledJiraConnections = () => launchpad.jira.connections().filter((connection) => connection.enabled !== false);
@@ -233,10 +241,40 @@ export function Launchpad() {
             <Icon name="sync" />
           </button>
         </div>
-        <div class="lp-tabs" role="tablist" aria-label="Launchpad lists">
+        <Show when={launchpad.loading() || repos.loading()}>
+          <div class="connected-pending-bar" aria-hidden="true" />
+        </Show>
+        <div
+          class="lp-tabs"
+          role="tablist"
+          aria-label="Launchpad lists"
+          onKeyDown={(event) => {
+            const index = LAUNCHPAD_TABS.findIndex((entry) => entry.id === tab());
+            if (index < 0) return;
+            let next: number | undefined;
+            if (event.key === "ArrowRight") next = (index + 1) % LAUNCHPAD_TABS.length;
+            else if (event.key === "ArrowLeft") next = (index - 1 + LAUNCHPAD_TABS.length) % LAUNCHPAD_TABS.length;
+            else if (event.key === "Home") next = 0;
+            else if (event.key === "End") next = LAUNCHPAD_TABS.length - 1;
+            if (next === undefined) return;
+            event.preventDefault();
+            const target = LAUNCHPAD_TABS[next];
+            if (target === undefined) return;
+            choose(target.id);
+            const buttons = event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]');
+            buttons[next]?.focus();
+          }}
+        >
           <For each={LAUNCHPAD_TABS}>
             {(entry) => (
-              <button type="button" role="tab" aria-selected={tab() === entry.id} classList={{ on: tab() === entry.id }} onClick={() => choose(entry.id)}>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tab() === entry.id}
+                tabIndex={tab() === entry.id ? 0 : -1}
+                classList={{ on: tab() === entry.id }}
+                onClick={() => choose(entry.id)}
+              >
                 {entry.label} <b class="count">{counts()[entry.id]}</b>
               </button>
             )}
@@ -249,7 +287,20 @@ export function Launchpad() {
           <div class="lp-tools">
             <label class="input">
               <Icon name="search" />
-              <input type="text" aria-label="Search Launchpad" placeholder="Search title, number, key, or repository" spellcheck={false} value={query()} onInput={(event) => setQuery(event.currentTarget.value)} />
+              <input
+                type="text"
+                aria-label="Search Launchpad"
+                placeholder="Search title, number, key, or repository"
+                spellcheck={false}
+                value={query()}
+                onInput={(event) => setQuery(event.currentTarget.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Escape" && query() !== "") {
+                    event.preventDefault();
+                    setQuery("");
+                  }
+                }}
+              />
             </label>
             <Show when={tab() !== "wips"}>
               <Select label="Source" value={source()} options={choices()} onChange={setSource} />

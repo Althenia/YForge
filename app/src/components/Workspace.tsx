@@ -9,7 +9,7 @@ import { failureNotice } from "../state/errorNotice";
 import { redoState, undoState } from "../state/activityModel";
 import { createStoreValue } from "../state/clientStore";
 import { AiSheetContext, createAiSheet } from "../state/aiSheet";
-import { createComposer, followHead } from "../state/composer";
+import { followHead } from "../state/composer";
 import { commitMessageOf } from "../state/hooks";
 import { createDiffPrefs } from "../state/diffPrefs";
 import { followTarget, isConflictTarget, type DiffTarget } from "../state/diffModel";
@@ -27,6 +27,7 @@ import { createFindRegistry, createPageFind, FindContext } from "../state/find";
 import { createSearch } from "../state/search";
 import { isDimmed } from "../state/searchModel";
 import { selectedShas, type Selection } from "../state/selection";
+import type { EditingFile } from "../state/fileOps";
 import type { FileViewTarget } from "../state/fileView";
 import { effectivePullMode } from "../state/settingsModel";
 import type { WorkspaceView } from "../state/workspace";
@@ -59,14 +60,15 @@ import { JiraBoard } from "./JiraBoard";
 import { WorktreePanel } from "./WorktreePanel";
 import { FindBar } from "./FindBar";
 import { SearchBar } from "./SearchBar";
-import { Sidebar } from "./Sidebar";
+import { Contributors } from "./Contributors";
+import { Sidebar, type WorkspaceDestination } from "./Sidebar";
 import { StateStrip } from "./StateStrip";
 import { TabBar } from "./TabBar";
 import { TerminalPanel } from "./TerminalPanel";
 import { Icon } from "./Icon";
 import { createMinWidth } from "../state/viewport";
 
-type Panel = { kind: "worktrees" } | { kind: "recovery"; tab: RecoveryTab } | { kind: "jira_board" };
+type Panel = { kind: "contributors" } | { kind: "worktrees" } | { kind: "recovery"; tab: RecoveryTab } | { kind: "jira_board" };
 
 const MINUTE_MS = 60_000;
 
@@ -79,14 +81,16 @@ export function Workspace(props: { view: Extract<WorkspaceView, { status: "ready
     document.querySelector<HTMLButtonElement>('.chips [aria-label="Show inspector"]')?.focus();
   };
   const uiPrefs = createRepoUiPrefs(props.view.path, app.queryClient, (failure) => session.report(failure));
-  const session = createRepoSession(props.view.path, props.view.snapshot, app.queryClient, () => uiPrefs.prefs().branch_visibility);
+  const workspace = app.workspaceFor(props.view.path);
+  const session = createRepoSession(props.view.path, props.view.snapshot, app.queryClient, () => uiPrefs.prefs().branch_visibility, workspace);
   onCleanup(app.showRepoNotice({ message: session.notice, dismiss: session.dismissNotice }));
   const worktrees = createWorktreeActions(session, { openRepository: app.openRepository, openTerminal: app.openTerminal, closeTabsAt: app.closeTabsAt, notify: app.setNotice });
   const terminalPlacement = () => app.terminals.placement(session.path);
   const [panel, setPanel] = createSignal<Panel | undefined>();
   const [fileTarget, setFileTarget] = createSignal<FileViewTarget | undefined>();
+  const [revisionEditor, setRevisionEditor] = createSignal<(EditingFile & { rev: string }) | undefined>();
   const [historyRequest, setHistoryRequest] = createSignal<FileHistoryRequest | undefined>();
-  const composer = createComposer();
+  const composer = workspace.composer;
   followHead(composer, () => {
     const head = session.snapshot().head;
     return head.kind === "unborn" ? undefined : head.sha;
@@ -216,6 +220,24 @@ export function Workspace(props: { view: Extract<WorkspaceView, { status: "ready
     setHistoryRequest(undefined);
     setDiffTarget(undefined);
   });
+  let readId = 0;
+  createEffect(on([fileTarget, historyRequest, actions.files.editing], () => {
+    readId++;
+    setRevisionEditor(undefined);
+  }));
+  onCleanup(() => { readId++; });
+  const editRevision = async ({ file, rev }: FileViewTarget) => {
+    if (rev === ":worktree") return actions.files.editFile(file);
+    const id = ++readId;
+    try {
+      const content = await client.fileAtRevision(session.path, file, rev);
+      if (id !== readId) return;
+      if (content.kind !== "text") return session.inform("Binary files cannot be edited as text.");
+      setRevisionEditor({ file, rev, ...content });
+    } catch (failure) {
+      if (id === readId) session.report(failure);
+    }
+  };
   const closeEditor = () => {
     actions.files.closeEditor();
     queueMicrotask(focusGraph);
@@ -274,11 +296,64 @@ export function Workspace(props: { view: Extract<WorkspaceView, { status: "ready
     setDiffTarget(undefined);
   };
   const [messageEdit, setMessageEdit] = createSignal<MessageEditRequest | undefined>();
+  let previousChange: DiffTarget | undefined;
   const select = (next: Selection) => {
     setInspectorOpen(true);
     setMessageEdit(undefined);
+    const target = diffTarget();
+    if (target?.source === "working" && !isConflictTarget(target)) previousChange = target;
     setSelection(next);
-    setDiffTarget(undefined);
+    if (next.kind === "changes" && previousChange && !panel() && !historyRequest() && !fileTarget()) {
+      setDiffTarget(followTarget(session.snapshot().files, previousChange));
+      previousChange = undefined;
+    } else setDiffTarget(undefined);
+  };
+  const destination = (): WorkspaceDestination | undefined => {
+    if (historyOf("recompose")) return "recompose";
+    if (historyOf("rebase")) return "rebase";
+    if (historyOf("squash")) return "squash";
+    if (historyRequest()) return historyRequest()?.view === "blame" ? "blame" : "filelog";
+    if (panel()?.kind === "contributors") return "contributors";
+    if (panel() || fileTarget() || platform.compose() || actions.files.editing()) return undefined;
+    const target = diffTarget();
+    if (target && isConflictTarget(target)) return "merge";
+    return target?.source === "working" || selection()?.kind === "changes" ? "changes" : "history";
+  };
+  const navigate = (next: WorkspaceDestination) => {
+    if (next === "filelog" || next === "blame") {
+      const diff = diffTarget();
+      const file = fileTarget();
+      const request = historyRequest();
+      const path = file?.file ?? diff?.file ?? request?.file;
+      if (!path) {
+        void actions.files.pickHistory(next === "blame" ? "blame" : "history");
+        return;
+      }
+      const sha = file ? (file.rev.startsWith(":") ? undefined : file.rev) : diff?.source === "range" ? diff.head : diff && diff.source !== "working" ? diff.sha : request?.sha;
+      openHistory({ file: path, sha, view: next === "blame" ? "blame" : "diff" });
+      return;
+    }
+    if (next === "contributors") return openPanel({ kind: "contributors" });
+    if (next === "merge") {
+      const file = session.snapshot().files.find((entry) => entry.area === "conflicted");
+      if (file) showDiff({ source: "working", file: file.path, area: "conflicted" });
+      return;
+    }
+    if (next === "squash") return actions.openSquash(selectedShas(selection()));
+    if (next === "rebase") {
+      const sha = selectedShaOf(selection());
+      if (sha) void actions.openRebaseEditor(sha);
+      return;
+    }
+    if (next === "recompose") return actions.openRecompose(undefined);
+    showGraph();
+    if (next === "changes") {
+      app.showInspector();
+      select({ kind: "changes" });
+    } else {
+      if (selection()?.kind === "changes") setSelection(undefined);
+      queueMicrotask(focusGraph);
+    }
   };
   const editHeadMessage = () => {
     const head = session.snapshot().head;
@@ -401,10 +476,11 @@ export function Workspace(props: { view: Extract<WorkspaceView, { status: "ready
           if (event.defaultPrevented) return;
           event.preventDefault();
           if (aiSheet.target() !== undefined) aiSheet.close();
+          else if (revisionEditor()) setRevisionEditor(undefined);
           else if (fileTarget() !== undefined) closeFile();
           else if (historyRequest() !== undefined) closeFileHistory();
           else if (diffTarget() !== undefined) closeDiff();
-          else if (panel()?.kind === "jira_board") closePanel();
+          else if (panel()?.kind === "jira_board" || panel()?.kind === "contributors") closePanel();
         },
       },
       ...(["Mod+G", "Mod+Shift+G"] as const).map((hotkey) => ({
@@ -473,44 +549,40 @@ export function Workspace(props: { view: Extract<WorkspaceView, { status: "ready
   return (
     <AiSheetContext.Provider value={aiSheet}>
       <div class="app" classList={{ "terminal-bottom": terminalPlacement() === "bottom", "terminal-view": terminalPlacement() === "view" }}>
-        <TabBar count={session.snapshot().worktrees.length} />
-        <CommandBar
-          snapshot={session.snapshot()}
-          actions={actions}
-          undo={undo()}
-          online={app.online()}
-          pullMode={effectivePullMode(app.settings(), repoSettings()).mode}
-          onUndo={() => runUndo()}
-          redo={redo()}
-          onRedo={() => void runRedo()}
+        <TabBar
+          count={session.snapshot().worktrees.length}
           onPalette={() => app.setPaletteOpen(true)}
-          onSearch={openSearch}
-          searchLabel={findName() === undefined ? undefined : `Find in ${findName()}`}
-        />
-        <StateStrip
-          snapshot={session.snapshot()}
-          actions={actions}
-          online={app.online()}
-          onOpenChanges={() => select({ kind: "changes" })}
-          onShowInspector={!dockedInspector() && !app.inspectorHidden() ? () => setInspectorOpen(true) : undefined}
-          onRevealHead={revealHeadInGraph}
-          onResolve={(file) => showDiff({ source: "working", area: "conflicted", file })}
-          onOpenWorktrees={() => openPanel({ kind: "worktrees" })}
-          conflict={conflicts.current()}
-          composeReason={platform.matched() === undefined ? COMPOSE_NEEDS_PLATFORM : undefined}
-          onOpenDiff={showDiff}
-          onCompose={() => {
-            const conflict = conflicts.current();
-            const head = session.snapshot().head;
-            const prefix = `${platform.matched()?.remote ?? ""}/`;
-            void platform.openCompose({
-              source: head.kind === "branch" ? head.name : undefined,
-              target: conflict !== undefined && conflict.target.startsWith(prefix) ? conflict.target.slice(prefix.length) : undefined,
-            });
+          showPanelToggles
+          inspectorOpen={!app.inspectorHidden() && (dockedInspector() || inspectorOpen())}
+          onToggleInspector={() => {
+            if (dockedInspector()) app.paletteContext().app.toggleInspector();
+            else if (inspectorOpen() && !app.inspectorHidden()) closeInspector();
+            else {
+              app.showInspector();
+              setInspectorOpen(true);
+            }
           }}
+          onToggleTerminal={() => app.terminals.toggle(session.path)}
+          terminalOpen={terminalPlacement() !== undefined}
         />
         <div class="main" classList={{ "no-sidebar": app.sidebarHidden(), "no-inspector": app.inspectorHidden(), minimum: !dockedInspector(), "inspector-open": inspectorOpen() }}>
-          <Sidebar snapshot={session.snapshot()} actions={actions} conflictOf={conflicts.conflictOf} worktrees={worktrees} uiPrefs={uiPrefs} selection={selection()} onSelectStash={inspectStash} onOpenPanel={requestPanel} platform={platform} jira={jira} onSelectPull={(number) => select({ kind: "pull", number })} commitMessage={() => commitMessageOf(composer.summary(), composer.description())} />
+          <Sidebar
+            destination={destination()}
+            onNavigate={navigate}
+            navigationBlock={revisionEditor() || actions.files.editing() || platform.compose() || historyOf("rebase") || historyOf("recompose") ? "Close the current editor to switch views" : undefined}
+            snapshot={session.snapshot()} actions={actions} conflictOf={conflicts.conflictOf} worktrees={worktrees} uiPrefs={uiPrefs} selection={selection()} onSelectStash={inspectStash} onOpenPanel={requestPanel} platform={platform} jira={jira} onSelectPull={(number) => select({ kind: "pull", number })} commitMessage={() => commitMessageOf(composer.summary(), composer.description())} />
+          <CommandBar
+            snapshot={session.snapshot()}
+            actions={actions}
+            undo={undo()}
+            online={app.online()}
+            pullMode={effectivePullMode(app.settings(), repoSettings()).mode}
+            onUndo={() => runUndo()}
+            redo={redo()}
+            onRedo={() => void runRedo()}
+            onSearch={openSearch}
+            searchLabel={findName() === undefined ? undefined : `Find in ${findName()}`}
+          />
           <div class="center" ref={(element) => {
             center = element;
             const front = () => setFrontView([...element.children].filter((child): child is HTMLElement => child instanceof HTMLElement && child.matches(".panel:not(.graph):not(.empty-repo)")).at(-1));
@@ -560,6 +632,14 @@ export function Workspace(props: { view: Extract<WorkspaceView, { status: "ready
             <Show when={platform.compose()} keyed>
               {(request) => <ComposePullView session={session} platform={platform} actions={actions} request={request} onOpenAiSettings={() => app.openSettings("ai")} />}
             </Show>
+            <Show when={panel()?.kind === "contributors"}>
+              <Contributors session={session} visibility={uiPrefs.prefs().branch_visibility} onClose={closePanel} onSelect={(sha) => {
+                closePanel();
+                app.showInspector();
+                select({ kind: "commit", sha });
+                void revealSha(sha, false);
+              }} />
+            </Show>
             <Show when={panel()?.kind === "worktrees"}>
               <WorktreePanel session={session} actions={worktrees} onClose={closePanel} />
             </Show>
@@ -570,6 +650,7 @@ export function Workspace(props: { view: Extract<WorkspaceView, { status: "ready
             </Show>
             <Show when={panel()?.kind === "jira_board"}>
               <JiraBoard
+                scope={session.scope}
                 repoPath={session.path}
                 connections={jira.state.connections()}
                 branches={session.snapshot().branches}
@@ -589,10 +670,10 @@ export function Workspace(props: { view: Extract<WorkspaceView, { status: "ready
               />
             </Show>
             <Show when={historyRequest()} keyed>
-              {(request) => <FileHistory session={session} request={request} prefs={diffPrefs} onClose={closeFileHistory} onSelectCommit={(sha) => select({ kind: "commit", sha })} onViewFile={viewFile} />}
+              {(request) => <FileHistory session={session} request={request} prefs={diffPrefs} onClose={closeFileHistory} onSelectCommit={(sha) => select({ kind: "commit", sha })} onViewFile={viewFile} onEditFile={editRevision} />}
             </Show>
             <Show when={fileTarget()} keyed>
-              {(target) => <FileView session={session} target={target} onClose={closeFile} />}
+              {(target) => <FileView session={session} target={target} onClose={closeFile} onEdit={editRevision} onOpenHistory={(file, rev) => openHistory({ file, sha: rev?.startsWith(":") ? undefined : rev })} />}
             </Show>
             <Show when={fileTarget() === undefined && (actions.history() === undefined || historyOf("squash") !== undefined) ? diffTarget() : undefined}>
               {(target) => (
@@ -600,6 +681,9 @@ export function Workspace(props: { view: Extract<WorkspaceView, { status: "ready
                   <ConflictResolver session={session} actions={actions} file={target().file} onClose={closeDiff} onBack={closeDiff} onOpenDiff={showDiff} onOpenAiSettings={() => app.openSettings("ai")} />
                 </Show>
               )}
+            </Show>
+            <Show when={revisionEditor()} keyed>
+              {(target) => <FileEditor target={target} revision={target.rev} draft={undefined} onDraft={actions.files.keepDraft} repoPath={session.path} servers={{}} save={actions.files.save} onClose={() => setRevisionEditor(undefined)} />}
             </Show>
             <AiSheet sheet={aiSheet} onOpenAiSettings={() => app.openSettings("ai")} />
             </FindContext.Provider>
@@ -634,7 +718,31 @@ export function Workspace(props: { view: Extract<WorkspaceView, { status: "ready
         <Show when={terminalPlacement()} keyed>
           {(placement) => <TerminalPanel path={session.path} placement={placement} terminals={app.terminals} theme={() => app.settings().theme} />}
         </Show>
-        <ActivityBar info={props.view.info} root={session.snapshot().root} />
+        <footer class="workspace-status">
+          <StateStrip
+            snapshot={session.snapshot()}
+            actions={actions}
+            online={app.online()}
+            onOpenChanges={() => { app.showInspector(); select({ kind: "changes" }); }}
+            onShowInspector={!dockedInspector() && !app.inspectorHidden() ? () => setInspectorOpen(true) : undefined}
+            onRevealHead={revealHeadInGraph}
+            onResolve={(file) => showDiff({ source: "working", area: "conflicted", file })}
+            onOpenWorktrees={() => openPanel({ kind: "worktrees" })}
+            conflict={conflicts.current()}
+            composeReason={platform.matched() === undefined ? COMPOSE_NEEDS_PLATFORM : undefined}
+            onOpenDiff={showDiff}
+            onCompose={() => {
+              const conflict = conflicts.current();
+              const head = session.snapshot().head;
+              const prefix = `${platform.matched()?.remote ?? ""}/`;
+              void platform.openCompose({
+                source: head.kind === "branch" ? head.name : undefined,
+                target: conflict !== undefined && conflict.target.startsWith(prefix) ? conflict.target.slice(prefix.length) : undefined,
+              });
+            }}
+          />
+          <ActivityBar info={props.view.info} root={session.snapshot().root} onOpenShortcuts={() => app.paletteContext().app.openShortcuts()} />
+        </footer>
         <Show when={actions.menu()} keyed>
           {(menu) => <ContextMenu menu={menu} onClose={actions.closeMenu} />}
         </Show>

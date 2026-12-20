@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clampColumn, columnLimits, graphColumnSizing } from "./columns";
+import { clampColumn, columnLimits, graphColumnSizing, visibleOptionalColumns } from "./columns";
 import type { Geometry } from "./geometry";
 
 const geometry: Geometry = {
@@ -32,5 +32,15 @@ describe("graph column model", () => {
     expect(clampColumn("refs", 999, geometry)).toBe(300);
     expect(clampColumn("author", 20.4, geometry)).toBe(32);
     expect(clampColumn("date", 141.6, geometry)).toBe(142);
+  });
+
+  it("fits enabled optional columns to available panel width while respecting saved false and narrow windows", () => {
+    const defaultShown = { author: true, date: true, sha: false };
+    expect(visibleOptionalColumns(defaultShown, {}, geometry, 2, 800, true)).toEqual({ author: true, date: true, sha: false });
+    expect(visibleOptionalColumns({ author: false, date: true, sha: false }, {}, geometry, 2, 800, true)).toEqual({ author: false, date: true, sha: false });
+    expect(visibleOptionalColumns(defaultShown, {}, geometry, 2, 800, false)).toEqual({ author: false, date: false, sha: false });
+    expect(visibleOptionalColumns(defaultShown, {}, geometry, 2, 420, true)).toEqual({ author: true, date: false, sha: false });
+    expect(visibleOptionalColumns(defaultShown, {}, geometry, 2, 350, true)).toEqual({ author: false, date: false, sha: false });
+    expect(visibleOptionalColumns(defaultShown, { author: 80, date: 70 }, geometry, 2, 420, true)).toEqual({ author: true, date: true, sha: false });
   });
 });

@@ -4,7 +4,7 @@ import type { Geometry } from "./geometry";
 
 export type Point = readonly [number, number];
 
-export type PlacedEdge = CarriedEdge;
+export type PlacedEdge = CarriedEdge & { folded?: boolean };
 
 export const laneClass = (column: number, geometry: Geometry): string => `lane-${column % geometry.laneColors}`;
 

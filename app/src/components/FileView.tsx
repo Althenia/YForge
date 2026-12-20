@@ -17,7 +17,17 @@ import { VirtualRows } from "./VirtualRows";
 
 const LINE_ESTIMATE = 20;
 
-export function FileLines(props: { file: string; lines: readonly string[]; report: (failure: unknown) => void; scroller: () => HTMLElement | undefined; gutter?: (index: number) => JSX.Element; highlight?: (index: number) => boolean }) {
+export function FileLines(props: {
+  file: string;
+  lines: readonly string[];
+  report: (failure: unknown) => void;
+  scroller: () => HTMLElement | undefined;
+  gutter?: (index: number) => JSX.Element;
+  highlight?: (index: number) => boolean;
+  activeLine?: (index: number) => boolean;
+  onSelectLine?: (line: number) => void;
+  reveal?: { index: number; nonce: number };
+}) {
   const lines = createMemo(() => props.lines.map(displayText));
   const [language, setLanguage] = createSignal<LanguageId | undefined>();
   createEffect(() => {
@@ -36,9 +46,20 @@ export function FileLines(props: { file: string; lines: readonly string[]; repor
   const highlighted = createMemo(() => highlightLines(language(), lines()));
 
   return (
-    <VirtualRows as="div" class="dflat flines" style={{ "--code-ch": String(widestText(lines())) }} items={lines()} scroller={props.scroller} estimate={LINE_ESTIMATE} findText={(line) => line}>
+    <VirtualRows as="div" reveal={props.reveal} class="dflat flines" style={{ "--code-ch": String(widestText(lines())) }} items={lines()} scroller={props.scroller} estimate={LINE_ESTIMATE} findText={(line) => line}>
       {(_, virtual) => (
-        <div class="fline" classList={{ "blame-selected": props.highlight?.(virtual.index) === true }} ref={virtual.measure} data-index={virtual.index} style={virtual.style}>
+        <div
+          class="fline"
+          classList={{
+            "blame-selected": props.highlight?.(virtual.index) === true,
+            "blame-line-active": props.activeLine?.(virtual.index) === true,
+          }}
+          ref={virtual.measure}
+          data-index={virtual.index}
+          data-line={virtual.index + 1}
+          style={virtual.style}
+          onClick={props.onSelectLine === undefined ? undefined : () => props.onSelectLine?.(virtual.index + 1)}
+        >
           {props.gutter?.(virtual.index)}
           <span class="ln" aria-hidden="true">
             {virtual.index + 1}
@@ -151,7 +172,13 @@ export function FileBody(props: { session: RepoSession; file: string; rev: strin
   );
 }
 
-export function FileView(props: { session: RepoSession; target: FileViewTarget; onClose: () => void }) {
+export function FileView(props: {
+  session: RepoSession;
+  target: FileViewTarget;
+  onClose: () => void;
+  onEdit?: (target: FileViewTarget) => void;
+  onOpenHistory?: (file: string, rev?: string) => void;
+}) {
   const [target, setTarget] = createSignal(props.target);
   const [fragment, setFragment] = createSignal<string | undefined>(props.target.fragment);
   createEffect(on(() => props.target, (next) => { setTarget(next); setFragment(next.fragment); }));
@@ -194,6 +221,17 @@ export function FileView(props: { session: RepoSession; target: FileViewTarget; 
               <span class="chip ref">{current().eol === "\r\n" ? "CRLF" : "LF"}</span>
             </>
           )}
+        </Show>
+        <Show when={props.onOpenHistory !== undefined}>
+          <button type="button" class="icon-btn dense" {...tip("File history", undefined, "File history")} onClick={() => props.onOpenHistory?.(target().file, target().rev)}>
+            <Icon name="history" />
+          </button>
+        </Show>
+        <Show when={props.onEdit !== undefined}>
+          <button type="button" class="btn sm" {...tip(target().rev === ":worktree" ? "Edit working file" : "Edit revision draft", undefined, "Edit draft")} onClick={() => props.onEdit?.(target())}>
+            <Icon name="edit" size={14} />
+            {target().rev === ":worktree" ? "Edit" : "Edit draft"}
+          </button>
         </Show>
         <ToolButton action="Open in editor" icon="edit" reason={target().rev === ":worktree" ? tools.editorReason() : WORKTREE_EDITOR_REASON} onRun={() => void tools.openEditor(target().file)} />
         <button type="button" class="icon-btn dense" {...tip("Close file view", "Esc")} onClick={props.onClose}>

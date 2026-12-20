@@ -48,6 +48,26 @@ const OUTPUT_ROWS = 12;
 
 type OutputState = { text: string; boundaries: number[]; edited: boolean };
 
+type SavedDraft = {
+  contentKey: string;
+  state: ResolverState;
+  output: OutputState;
+  undo: { output: OutputState; state: ResolverState } | undefined;
+  restore: OutputState | undefined;
+  rationales: ConflictRegionProposal[];
+};
+
+const resolverDrafts = new WeakMap<object, Map<string, SavedDraft>>();
+
+function draftsFor(session: RepoSession): Map<string, SavedDraft> {
+  let map = resolverDrafts.get(session.scope);
+  if (map === undefined) {
+    map = new Map();
+    resolverDrafts.set(session.scope, map);
+  }
+  return map;
+}
+
 type PaneKind = "current" | "incoming" | "output";
 
 const sideNames: Record<ConflictSide, { title: string; word: string }> = {
@@ -135,11 +155,22 @@ export function ConflictResolver(props: {
   };
 
   const load = (file: ConflictFile) => {
+    const contentKey = loadedContent();
+    const saved = draftsFor(props.session).get(props.file);
+    if (saved !== undefined && saved.contentKey === contentKey) {
+      setState(saved.state);
+      setOutput(saved.output);
+      setUndo(saved.undo);
+      setRestore(saved.restore);
+      setRationales(saved.rationales);
+      setBaseOpen(false);
+      return;
+    }
     const start = initialState(file);
     setState(start);
     setOutput(derived(file, start));
     setUndo(undefined);
-    setRestore(undefined);
+    setRestore(saved?.restore ?? (saved?.output.edited ? saved.output : saved?.undo?.output));
     setRationales([]);
     setBaseOpen(false);
   };
@@ -153,6 +184,37 @@ export function ConflictResolver(props: {
       const file = loaded();
       if (content !== undefined && file !== undefined) load(file);
     }),
+  );
+  createEffect(
+    on(
+      [state, output, undo, restore, rationales],
+      ([nextState, nextOutput, nextUndo, nextRestore, nextRationales]) => {
+        const file = loaded();
+        if (file === undefined || file.file !== props.file) return;
+        const contentKey = loadedContent();
+        if (contentKey === undefined) return;
+        const drafts = draftsFor(props.session);
+        const hasWork =
+          nextOutput.edited ||
+          nextState.picks.some((picks) => picks.length > 0) ||
+          nextUndo !== undefined ||
+          nextRestore !== undefined ||
+          nextRationales.length > 0;
+        if (!hasWork) {
+          drafts.delete(props.file);
+          return;
+        }
+        drafts.set(props.file, {
+          contentKey,
+          state: nextState,
+          output: nextOutput,
+          undo: nextUndo,
+          restore: nextRestore,
+          rationales: nextRationales,
+        });
+      },
+      { defer: true },
+    ),
   );
   createEffect(
     on(
@@ -171,10 +233,10 @@ export function ConflictResolver(props: {
     const file = loaded();
     if (file === undefined) return;
     const previous = output();
-    setUndo(previous.edited ? { output: previous, state: state() } : undefined);
+    if (previous.edited) setUndo({ output: previous, state: state() });
     setState(next);
     setOutput(derived(file, next));
-    setRestore(undefined);
+    if (rationales().length > 0) setRestore(undefined);
     setRationales([]);
   };
 
@@ -206,7 +268,10 @@ export function ConflictResolver(props: {
   const restoreMine = () => {
     const saved = restore();
     if (saved === undefined) return;
+    const file = loaded();
+    if (file) setState(initialState(file));
     setOutput(saved);
+    setUndo(undefined);
     setRestore(undefined);
     setRationales([]);
   };
@@ -287,8 +352,11 @@ export function ConflictResolver(props: {
     if (file === undefined || reason() !== undefined) return;
     if (regions().length === 0 && !stageOnly()) return;
     const content = regions().length === 0 ? undefined : savedContent(file, output().text);
-    const ok = await props.session.mutate(() => (content === undefined ? client.markResolved(path, [props.file]) : client.conflictResolve(path, props.file, content)));
+    const name = file.file;
+    const ok = await props.session.mutate(() => (content === undefined ? client.markResolved(path, [name]) : client.conflictResolve(path, name, content)));
     if (!ok) return;
+    draftsFor(props.session).delete(name);
+    if (props.file !== name) return;
     setResolvedHere(true);
     const next = conflictedFiles().find((candidate) => candidate !== props.file);
     if (next !== undefined && props.onOpenDiff !== undefined) props.onOpenDiff({ source: "working", area: "conflicted", file: next });
@@ -296,11 +364,18 @@ export function ConflictResolver(props: {
   };
 
   const useSide = (side: ConflictSide) => {
-    if (loaded() !== undefined) void props.session.mutate(() => client.conflictTakeSide(path, props.file, side));
+    if (loaded() === undefined) return;
+    const name = props.file;
+    void props.session.mutate(() => client.conflictTakeSide(path, name, side)).then((ok) => {
+      if (ok) draftsFor(props.session).delete(name);
+    });
   };
 
   const resetFile = async () => {
-    if (!(await props.session.mutate(() => client.conflictReset(path, props.file)))) return;
+    const name = props.file;
+    if (!(await props.session.mutate(() => client.conflictReset(path, name)))) return;
+    draftsFor(props.session).delete(name);
+    if (props.file !== name) return;
     const { data: file } = await conflict.refetch();
     if (file !== undefined) load(file);
   };
@@ -624,8 +699,13 @@ export function ConflictResolver(props: {
                 </Show>
                 <Show when={rationales().length > 0 || restore() !== undefined}>
                   <div class="note attention" role="status">
-                    <span>Draft from your AI provider. Review and edit it; nothing changes in Git until you mark the file resolved.</span>
-                    <For each={rationales()}>{(proposal) => <span>Conflict {proposal.index + 1}: {proposal.rationale}</span>}</For>
+                    <Show
+                      when={rationales().length > 0}
+                      fallback={<span>This file changed on disk. Your previous manual edits can be restored.</span>}
+                    >
+                      <span>Draft from your AI provider. Review and edit it; nothing changes in Git until you mark the file resolved.</span>
+                      <For each={rationales()}>{(proposal) => <span>Conflict {proposal.index + 1}: {proposal.rationale}</span>}</For>
+                    </Show>
                     <Show when={restore() !== undefined}>
                       <button type="button" class="btn sm" onClick={restoreMine}>
                         <Icon name="undo" />

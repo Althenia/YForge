@@ -10,7 +10,7 @@ import { repoKeys } from "./queryKeys";
 import { visibilityKey } from "./repoUiPrefs";
 import { snapshotOptions } from "./workspace";
 
-export function createRepoSession(path: string, initial: RepoSnapshot, queryClient: QueryClient, visibility: () => GraphVisibility = () => ({ kind: "all" })) {
+export function createRepoSession(path: string, initial: RepoSnapshot, queryClient: QueryClient, visibility: () => GraphVisibility = () => ({ kind: "all" }), scope: object = {}) {
   const snapshot = useQuery(() => ({ ...snapshotOptions(path), initialData: initial }), () => queryClient);
   const [revision, setRevision] = createSignal(0);
   const [notice, setNotice] = createSignal<string | undefined>();
@@ -68,6 +68,7 @@ export function createRepoSession(path: string, initial: RepoSnapshot, queryClie
 
   return {
     path,
+    scope,
     queryClient,
     snapshot: () => snapshot.data as RepoSnapshot,
     revision,

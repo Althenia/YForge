@@ -34,6 +34,7 @@ import { Icon } from "./Icon";
 import { Select, type SelectOption } from "./Select";
 
 export type JiraIssueInspectorProps = {
+  scope?: object;
   issueKey: string;
   issue: JiraIssue | undefined;
   connection: JiraConnection | undefined;
@@ -190,31 +191,67 @@ function outboxStatusText(status: JiraOutboxItem["status"]): string {
   }
 }
 
+type JiraIssueDraftContext = {
+  commentDraft: string;
+  editingCommentId: string | undefined;
+  editDraft: string;
+};
+
+const jiraIssueDrafts = new WeakMap<object, Map<string, JiraIssueDraftContext>>();
+
+function issueDraftKey(path: string | undefined, connectionId: string | undefined, issueKey: string): string {
+  return JSON.stringify([path, connectionId, issueKey]);
+}
+
+function readIssueDraft(clientKey: object, key: string): JiraIssueDraftContext | undefined {
+  return jiraIssueDrafts.get(clientKey)?.get(key);
+}
+
+function writeIssueDraft(clientKey: object, key: string, value: JiraIssueDraftContext): void {
+  let byIssue = jiraIssueDrafts.get(clientKey);
+  if (byIssue === undefined) {
+    byIssue = new Map();
+    jiraIssueDrafts.set(clientKey, byIssue);
+  }
+  if (value.commentDraft || value.editingCommentId !== undefined) byIssue.set(key, value);
+  else byIssue.delete(key);
+}
+
 export function JiraIssueInspector(props: JiraIssueInspectorProps) {
   const queryClient = useQueryClient();
   const now = useNow();
 
+  const initialDraft = readIssueDraft(props.scope ?? queryClient, issueDraftKey(props.repoPath, props.connection?.id, props.issueKey));
   const [loadAssignees, setLoadAssignees] = createSignal(false);
   const [busyAction, setBusyAction] = createSignal<string | undefined>();
   const [actionError, setActionError] = createSignal<string | undefined>();
-  const [commentDraft, setCommentDraft] = createSignal("");
-  const [editingCommentId, setEditingCommentId] = createSignal<string | undefined>();
-  const [editDraft, setEditDraft] = createSignal("");
+  const [commentDraft, setCommentDraft] = createSignal(initialDraft?.commentDraft ?? "");
+  const [editingCommentId, setEditingCommentId] = createSignal<string | undefined>(initialDraft?.editingCommentId);
+  const [editDraft, setEditDraft] = createSignal(initialDraft?.editDraft ?? "");
 
   createEffect(
     on(
       () => [props.connection?.id, props.issueKey] as const,
-      () => {
+      ([connId, key]) => {
+        const saved = readIssueDraft(props.scope ?? queryClient, issueDraftKey(props.repoPath, connId, key));
         setLoadAssignees(false);
         setBusyAction(undefined);
         setActionError(undefined);
-        setCommentDraft("");
-        setEditingCommentId(undefined);
-        setEditDraft("");
+        setCommentDraft(saved?.commentDraft ?? "");
+        setEditingCommentId(saved?.editingCommentId);
+        setEditDraft(saved?.editDraft ?? "");
       },
       { defer: true },
     ),
   );
+
+  createEffect(() => {
+    writeIssueDraft(props.scope ?? queryClient, issueDraftKey(props.repoPath, props.connection?.id, props.issueKey), {
+      commentDraft: commentDraft(),
+      editingCommentId: editingCommentId(),
+      editDraft: editDraft(),
+    });
+  });
 
   const connectionId = () => props.connection?.id ?? "";
   const detailQuery = useQuery(() => jiraIssueDetailOptions(connectionId(), props.issueKey, props.connection !== undefined));
@@ -445,9 +482,13 @@ export function JiraIssueInspector(props: JiraIssueInspectorProps) {
   };
 
   const descriptionBlocks = createMemo(() => adfBlocks(detail()?.description_adf, detail()?.description_text));
+  const detailFailure = () => (detailQuery.error == null ? undefined : platformFailure(detailQuery.error).message);
 
   return (
-    <aside class="panel inspector" aria-label="Issue" aria-busy={busyAction() !== undefined}>
+    <aside class="panel inspector" aria-label="Issue" aria-busy={busyAction() !== undefined || detailQuery.isFetching}>
+      <Show when={busyAction() !== undefined || detailQuery.isFetching}>
+        <div class="connected-pending-bar" aria-hidden="true" />
+      </Show>
       <Show
         when={effectiveIssue()}
         fallback={
@@ -504,6 +545,20 @@ export function JiraIssueInspector(props: JiraIssueInspectorProps) {
                     <div class="jira-banner jira-banner-danger" role="alert">
                       <Icon name="warning" size={14} />
                       <span>{message()}</span>
+                    </div>
+                  )}
+                </Show>
+
+                <Show when={detailFailure()}>
+                  {(message) => (
+                    <div class="jira-banner jira-banner-danger" role="alert">
+                      <Icon name="warning" size={14} />
+                      <span class="jira-board-outbox-text">{message()}</span>
+                      <div class="jira-outbox-actions">
+                        <button type="button" class="btn sm" onClick={() => void detailQuery.refetch()}>
+                          Retry
+                        </button>
+                      </div>
                     </div>
                   )}
                 </Show>
@@ -715,6 +770,16 @@ export function JiraIssueInspector(props: JiraIssueInspectorProps) {
                                       rows={3}
                                       value={editDraft()}
                                       onInput={(event) => setEditDraft(event.currentTarget.value)}
+                                      onKeyDown={(event) => {
+                                        if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+                                          event.preventDefault();
+                                          handleSaveComment(comment.comment_id);
+                                        } else if (event.key === "Escape") {
+                                          event.preventDefault();
+                                          setEditingCommentId(undefined);
+                                          setEditDraft("");
+                                        }
+                                      }}
                                     />
                                     <div class="jira-comment-editor-actions">
                                       <button
@@ -752,6 +817,12 @@ export function JiraIssueInspector(props: JiraIssueInspectorProps) {
                         rows={3}
                         value={commentDraft()}
                         onInput={(event) => setCommentDraft(event.currentTarget.value)}
+                        onKeyDown={(event) => {
+                          if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+                            event.preventDefault();
+                            handleAddComment(event);
+                          }
+                        }}
                       />
                       <div class="jira-comment-composer-actions">
                         <button

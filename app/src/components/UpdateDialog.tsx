@@ -69,6 +69,7 @@ export function UpdateDialog(props: { onClose: () => void }) {
   return (
     <DialogFrame title={title()} onEscape={dismiss} ref={(element) => (dialog = element)}>
       <Show when={phase().kind === "checking"}>
+        <div class="connected-pending-bar" aria-hidden="true" />
         <div class="status-line" role="status" aria-busy="true">
           <Icon name="sync" />
           Checking github.com/Althenia/YForge for a newer version…
@@ -94,7 +95,13 @@ export function UpdateDialog(props: { onClose: () => void }) {
           const offer = () => phase() as Extract<Phase, { kind: "available" | "installing" }>;
           return (
             <>
-              <p class="muted">You have {offer().current}. The update is signed with YForge's key and is checked before it installs.</p>
+              <Show when={phase().kind === "installing"}>
+                <div class="connected-pending-bar" aria-hidden="true" />
+              </Show>
+              <div class="update-hero">
+                <span class="chip chip-success mono">v{offer().version}</span>
+                <span class="muted">You have {offer().current}. The update is signed with YForge's key and is checked before it installs.</span>
+              </div>
               <div class="update-notes">
                 <strong>Release notes</strong>
                 <Show when={releaseNoteLines(offer().notes).length > 0} fallback={<p class="muted">No release notes were published for this version.</p>}>

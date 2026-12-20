@@ -448,3 +448,19 @@ describe("command palette with thousands of branches", () => {
     expect(active?.textContent).toContain("Go to topic/branch-100");
   });
 });
+
+describe("v4 palette chrome and accessibility", () => {
+  it("renders a leading search icon and exposes empty results as a status region", async () => {
+    const { host, input } = mount();
+    await flush();
+
+    expect(host.querySelector(".palette-field .palette-search-icon svg")).not.toBeNull();
+
+    type(input(), "zzzz-no-such-command");
+    await flush();
+
+    const empty = host.querySelector(".pal-empty");
+    expect(empty?.getAttribute("role")).toBe("status");
+    expect(empty?.textContent).toBe("No matches");
+  });
+});

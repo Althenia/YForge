@@ -96,3 +96,16 @@ describe("stash targets", () => {
     expect(diffNotice(diff({ hunks: [] }), stash)).toBe("No textual change in this file.");
   });
 });
+
+describe("range targets", () => {
+  const range: DiffTarget = { source: "range", base: "aaa1111", head: "bbb2222", label: "main..feature", file: "a.txt" };
+
+  it("never offer staging, unstaging, or discard actions on historical comparison diffs", () => {
+    expect(hunkActions(range)).toEqual([]);
+    expect(isConflictTarget(range)).toBe(false);
+    expect(targetSource(range)).toBe("main..feature");
+    expect(targetMode(range)).toBe("Comparison");
+    expect(diffNotice(diff({ hunks: [] }), range)).toBe("No textual change in this file.");
+    expect(followTarget([], range)).toBe(range);
+  });
+});

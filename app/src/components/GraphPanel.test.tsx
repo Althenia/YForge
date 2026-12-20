@@ -110,6 +110,7 @@ async function mountGraph(config: MountOptions = {}) {
     if (config.jira === true && cmd === "jira_connections_list") return [{ id: "j1", kind: "cloud", site: "https://your-site.atlassian.net", host: "your-site.atlassian.net", email: "a@b.c", display_name: "V", projects: [{ key: "ABC", name: "Accounts" }], created_at: 1 }];
     if (cmd === "jira_issue_keys") return (args as { texts: string[] }).texts.map((text) => text.match(/ABC-\d+/g) ?? []);
     if (cmd === "jira_issues_lookup") return (args as { keys: string[] }).keys.map((key) => ({ key, issue: { key, summary: "Retry login", status: "Done", status_category: "done", issue_type: "Bug", project: "ABC", updated_at: "", web_url: "", connection_id: "j1" }, failure: null }));
+    if (cmd === "graph_ref_row" && (args as { name: string }).name === "older") return 470;
     if (cmd !== "repo_graph") return null;
     const { offset, limit, visibility } = args as { offset: number; limit: number; visibility?: unknown };
     offsets.push(offset);
@@ -381,7 +382,8 @@ describe("graph panel", () => {
       const { host, setRevision } = await mountGraph();
       expect(host.querySelector("#graph-row-0 .msg")?.textContent).toContain("commit 0");
       mockIPC((cmd, args) => {
-        if (cmd !== "repo_graph") return null;
+        if (cmd === "graph_ref_row" && (args as { name: string }).name === "older") return 470;
+    if (cmd !== "repo_graph") return null;
         const { offset, limit } = args as { offset: number; limit: number };
         const rows = Array.from({ length: Math.max(Math.min(limit, total - offset), 0) }, (_, position) => ({ ...rowAt(offset + position), summary: `refreshed ${offset + position}` }));
         return { rows, carried: [], total };
@@ -474,7 +476,7 @@ describe("graph panel", () => {
   it("takes the header labels and the graph column width from the column model", async () => {
     const { host } = await mountGraph();
 
-    expect([...host.querySelectorAll(".ghead .gh")].map((cell) => cell.textContent)).toEqual(["Branch / Tag", "Graph", "Commit message", ""]);
+    expect([...host.querySelectorAll(".ghead .gh")].map((cell) => cell.textContent)).toEqual(["Branch / Tag", "Graph", "Commit message", "Author", "Date / Time", ""]);
     expect(host.querySelector<HTMLElement>(".graph")?.style.getPropertyValue("--graph-w")).toBe(`${geometry.graphColumn}px`);
     expect(host.querySelector<HTMLElement>(".grow .msg")?.style.left).toBe(`${geometry.refColumn + geometry.graphColumn + 12}px`);
   });
@@ -637,18 +639,25 @@ describe("graph columns", () => {
   };
   const checkbox = (label: string) => [...document.querySelectorAll<HTMLInputElement>('[role="dialog"] input[type="checkbox"]')].find((input) => input.parentElement?.textContent?.trim() === label) as HTMLInputElement;
 
-  it("shows only the default columns until Author, Date / Time, and SHA are turned on in the column settings", async () => {
+  it("shows Author and Date / Time by default, respects saved false, and toggles SHA reversibly", async () => {
     const { host } = await mountGraph();
-    expect(host.querySelector(".gcell")).toBeNull();
-    await openSettings(host);
+    expect([...host.querySelectorAll(".ghead .gh")].map((cell) => cell.textContent)).toEqual(["Branch / Tag", "Graph", "Commit message", "Author", "Date / Time", ""]);
+    expect([...rowElement(host, 0).querySelectorAll(".gcell")].map((cell) => cell.getAttribute("data-column"))).toEqual(["author", "date"]);
+    expect(rowElement(host, 0).querySelector('.gcell[data-column="author"]')?.textContent).toBe("Yui");
+    expect(host.querySelector<HTMLElement>(".graph")?.style.getPropertyValue("--extra-w")).toBe("260px");
 
-    checkbox("Author").click();
+    await openSettings(host);
+    checkbox("Date / Time").click();
     checkbox("SHA").click();
     await flush();
 
     expect([...host.querySelectorAll(".ghead .gh")].map((cell) => cell.textContent)).toEqual(["Branch / Tag", "Graph", "Commit message", "Author", "SHA", ""]);
     expect([...rowElement(host, 0).querySelectorAll(".gcell")].map((cell) => cell.textContent)).toEqual(["Yui", "sha0"]);
     expect(host.querySelector<HTMLElement>(".graph")?.style.getPropertyValue("--extra-w")).toBe("230px");
+
+    checkbox("Author").click();
+    await flush();
+    expect([...host.querySelectorAll(".ghead .gh")].map((cell) => cell.textContent)).toEqual(["Branch / Tag", "Graph", "Commit message", "SHA", ""]);
   });
 
   it("does not load the history again when a column is shown", async () => {
@@ -656,7 +665,7 @@ describe("graph columns", () => {
     await openSettings(host);
     const before = offsets.length;
 
-    checkbox("Author").click();
+    checkbox("SHA").click();
     await flush(80);
 
     expect(offsets.length).toBe(before);
@@ -664,12 +673,8 @@ describe("graph columns", () => {
 
   it("shows the date as a relative age with the absolute time in its tooltip", async () => {
     const { host } = await mountGraph();
-    await openSettings(host);
 
-    checkbox("Date / Time").click();
-    await flush();
-
-    const cell = rowElement(host, 0).querySelector<HTMLElement>(".gcell") as HTMLElement;
+    const cell = rowElement(host, 0).querySelector<HTMLElement>('.gcell[data-column="date"]') as HTMLElement;
     expect(cell.textContent).toMatch(/\d/);
     expect(cell.title).not.toBe("");
   });
@@ -679,10 +684,7 @@ describe("graph columns", () => {
     try {
       vi.setSystemTime(new Date(1_700_000_020 * 1000));
       const { host } = await mountGraph();
-      await openSettings(host);
-      checkbox("Date / Time").click();
-      await flush();
-      const age = () => rowElement(host, 0).querySelector(".gcell")?.textContent;
+      const age = () => rowElement(host, 0).querySelector('.gcell[data-column="date"]')?.textContent;
       expect(age()).toBe("20s");
 
       vi.advanceTimersByTime(2 * 60 * 60 * 1000);
@@ -715,7 +717,7 @@ describe("graph columns", () => {
     const handle = host.querySelector<HTMLElement>('[role="separator"][aria-label="Resize Graph column"]');
     expect(handle).not.toBeNull();
     expect(handle?.getAttribute("aria-valuenow")).toBe("56");
-    expect(handle?.getAttribute("aria-valuemax")).toBe("526");
+    expect(handle?.getAttribute("aria-valuemax")).toBe("266");
 
     handle?.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
     await flush();
@@ -754,7 +756,14 @@ describe("graph columns", () => {
     let width = 800;
     Object.defineProperty(HTMLElement.prototype, "clientWidth", { configurable: true, get: () => width });
     const { host, uiPrefs } = await mountGraph();
-    uiPrefs.update((current) => ({ ...current, columns: [{ column: "graph", visible: true, width: 500 }] }));
+    uiPrefs.update((current) => ({
+      ...current,
+      columns: [
+        { column: "author", visible: false },
+        { column: "date", visible: false },
+        { column: "graph", visible: true, width: 500 },
+      ],
+    }));
     await flush();
     expect(host.querySelector<HTMLElement>(".graph")?.style.getPropertyValue("--graph-w")).toBe("500px");
 
@@ -773,9 +782,6 @@ describe("graph columns", () => {
   it("hides the optional columns on a narrow window without forgetting them", async () => {
     Object.defineProperty(window, "innerWidth", { value: 1280, configurable: true });
     const { host } = await mountGraph();
-    await openSettings(host);
-    checkbox("Author").click();
-    await flush();
     expect(host.querySelector(".gcell")).not.toBeNull();
 
     Object.defineProperty(window, "innerWidth", { value: 960, configurable: true });
@@ -784,6 +790,9 @@ describe("graph columns", () => {
 
     expect(host.querySelector(".gcell")).toBeNull();
     Object.defineProperty(window, "innerWidth", { value: 1024, configurable: true });
+    window.dispatchEvent(new Event("resize"));
+    await flush();
+    expect(host.querySelector(".gcell")).not.toBeNull();
   });
 });
 
@@ -951,6 +960,16 @@ describe("branch highlight", () => {
 });
 
 describe("reveal HEAD", () => {
+  it("locates a distant branch without reading every history page", async () => {
+    total = 1200;
+    overrides = { 470: { refs: [ref("older", "local_branch")] } };
+    const { offsets, setFocus, selection } = await mountGraph();
+    setFocus({ nonce: 1, ref: "older" });
+    await flush(60);
+    expect(selection()).toMatchObject({ kind: "commit", sha: "sha470" });
+    expect(offsets).toEqual([0, 400]);
+  });
+
   it("reveals HEAD with the H key from the graph", async () => {
     let revealed = 0;
     const { key } = await mountGraph({ onRevealHead: () => (revealed += 1) });
@@ -1030,5 +1049,109 @@ describe("Jira issue chips", () => {
     await flush(60);
 
     expect(rowElement(host, 0).querySelector(".chip.key")).toBeNull();
+  });
+});
+
+describe("history filtering, highlights, and author signature filtering", () => {
+  it("defaults to full history and folds intermediate commits in Highlights with visible dashed folded ancestry while preserving HEAD", async () => {
+    total = 5;
+    overrides = {
+      0: { sha: "sha0", parents: ["sha1"], summary: "head commit", refs: [ref("main", "local_branch", true)] },
+      1: { sha: "sha1", parents: ["sha2"], summary: "intermediate 1" },
+      2: { sha: "sha2", parents: ["sha3"], summary: "intermediate 2" },
+      3: { sha: "sha3", parents: ["sha4"], summary: "tagged milestone", refs: [ref("v1.0.0", "tag")] },
+      4: { sha: "sha4", parents: [], summary: "initial commit", edges: [] },
+    };
+    const { host, selection, key } = await mountGraph();
+    expect(host.querySelectorAll(".grow").length).toBe(5);
+
+    const highlightsBtn = [...host.querySelectorAll<HTMLButtonElement>(".rail-bar button")].find((button) => button.textContent?.trim() === "Highlights");
+    expect(highlightsBtn).toBeDefined();
+    highlightsBtn?.click();
+    await flush();
+
+    expect(host.querySelectorAll(".grow").length).toBe(3);
+    expect(host.querySelector("#graph-row-0 .msg")?.textContent).toContain("head commit");
+    expect(host.querySelector("#graph-row-1 .msg")?.textContent).toContain("tagged milestone");
+    const foldedEdge = host.querySelector<SVGPathElement>('path.edge.folded[data-folded="true"]');
+    expect(foldedEdge).not.toBeNull();
+    expect(foldedEdge?.getAttribute("stroke-dasharray")).toBe("4 3");
+
+    key("ArrowDown");
+    await flush();
+    expect(selection()).toEqual({ kind: "commit", sha: "sha0" });
+    key("ArrowDown");
+    await flush();
+    expect(selection()).toEqual({ kind: "commit", sha: "sha3" });
+
+    const allBtn = [...host.querySelectorAll<HTMLButtonElement>(".rail-bar button")].find((button) => button.textContent?.trim() === "All commits");
+    allBtn?.click();
+    await flush();
+    expect(host.querySelectorAll(".grow").length).toBe(5);
+  });
+
+  it("filters by exact Git author signature from an author cell and restores full history on clear", async () => {
+    total = 4;
+    overrides = {
+      0: { sha: "sha0", author: { name: "Ada Lovelace", email: "ada@work.test", initials: "AL" } },
+      1: { sha: "sha1", author: { name: "Ada Lovelace", email: "ada@personal.test", initials: "AL" } },
+      2: { sha: "sha2", author: { name: "Grace Hopper", email: "grace@navy.test", initials: "GH" } },
+      3: { sha: "sha3", parents: [], edges: [], author: { name: "Ada Lovelace", email: "ada@work.test", initials: "AL" } },
+    };
+    const { host } = await mountGraph();
+    expect(host.querySelectorAll(".grow").length).toBe(4);
+
+    rowElement(host, 0).querySelector<HTMLButtonElement>(".gauthor-btn")?.click();
+    await flush();
+    expect(host.querySelectorAll(".grow").length).toBe(2);
+    expect(host.querySelector(".rail-chip")?.textContent).toContain("Ada Lovelace");
+
+    host.querySelector<HTMLButtonElement>('.rail-chip button[aria-label="Clear author filter"]')?.click();
+    await flush();
+    expect(host.querySelectorAll(".grow").length).toBe(4);
+  });
+
+  it("pages large repositories in bounded ranges when filtering, resets scroll on filter change, and returns to full view when navigating to a hidden SHA", async () => {
+    total = 450;
+    overrides = {
+      0: { sha: "sha0", parents: ["sha1"], summary: "head commit", refs: [ref("main", "local_branch", true)] },
+      250: { sha: "sha250", parents: ["sha251"], summary: "deep tagged release", refs: [ref("v2.0.0", "tag")] },
+    };
+    const { host, offsets, setFocus, setSelection, selection } = await mountGraph();
+    const highlightsBtn = [...host.querySelectorAll<HTMLButtonElement>(".rail-bar button")].find((button) => button.textContent?.trim() === "Highlights");
+    highlightsBtn?.click();
+    await flush(80);
+
+    expect(offsets.every((offset) => offset < 200)).toBe(true);
+    const loadMoreBtn = () => [...host.querySelectorAll<HTMLButtonElement>(".rail-bar button")].find((button) => button.textContent?.trim() === "Load more");
+    expect(loadMoreBtn()).toBeDefined();
+    expect(host.querySelector(".rail-count")?.textContent).toContain("200");
+    expect(host.querySelector(".rail-count")?.textContent).toContain("450");
+
+    loadMoreBtn()?.click();
+    await flush(80);
+    expect(offsets).toContain(200);
+    expect([...host.querySelectorAll(".grow .msg")].some((el) => el.textContent?.includes("deep tagged release"))).toBe(true);
+
+    const scroller = host.querySelector<HTMLElement>(".gscroll")!;
+    scroller.scrollTop = 56;
+    const mergesBtn = [...host.querySelectorAll<HTMLButtonElement>(".rail-bar button")].find((button) => button.textContent?.trim() === "Merges");
+    mergesBtn?.click();
+    await flush(80);
+    expect(scroller.scrollTop).toBe(0);
+
+    highlightsBtn?.click();
+    await flush(80);
+    setFocus({ nonce: 1, index: 1 });
+    await flush(80);
+    expect(highlightsBtn?.getAttribute("aria-pressed")).toBe("false");
+    expect(selection()).toEqual({ kind: "commit", sha: "sha1" });
+
+    highlightsBtn?.click();
+    await flush(80);
+    expect(highlightsBtn?.getAttribute("aria-pressed")).toBe("true");
+    setSelection({ kind: "commit", sha: "sha2" });
+    await flush(80);
+    expect(highlightsBtn?.getAttribute("aria-pressed")).toBe("false");
   });
 });

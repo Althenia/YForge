@@ -210,4 +210,22 @@ describe("update dialog", () => {
 
     expect(onClose).toHaveBeenCalledOnce();
   });
+
+  it("renders a pending progress bar while checking and installing updates", async () => {
+    let finish: (value: UpdateCheck) => void = () => undefined;
+    mountDialog({
+      check: () => new Promise<UpdateCheck>((resolve) => (finish = resolve)),
+      install: () => new Promise(() => undefined),
+    });
+    await flush();
+    expect(dialog().querySelector(".connected-pending-bar")).not.toBeNull();
+
+    finish(available);
+    await flush();
+    expect(dialog().querySelector(".update-hero")).not.toBeNull();
+
+    (buttonNamed(dialog(), "Install and Relaunch") as HTMLButtonElement).click();
+    await flush();
+    expect(dialog().querySelector(".connected-pending-bar")).not.toBeNull();
+  });
 });

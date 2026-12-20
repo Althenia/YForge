@@ -284,6 +284,54 @@ describe("interactive rebase editor", () => {
 });
 
 describe("interactive rebase editor keyboard", () => {
+  it("previews an empty resulting history when every commit is dropped, and resets edits back to pick", async () => {
+    const { host, action, apply } = await mount();
+    const reset = () => buttonNamed(host, "Reset");
+
+    expect(reset()?.disabled).toBe(true);
+    await action("ccccccc3", "drop");
+    await action("bbbbbbb2", "drop");
+    await action("aaaaaaa1", "drop");
+    await flush(40);
+
+    expect(host.querySelector('[aria-label="Resulting history"]')?.textContent).toContain("No commits remain after base000.");
+    expect(reset()?.disabled).toBe(false);
+    reset()?.click();
+    await flush(40);
+
+    expect(apply()?.disabled).toBe(true);
+    expect(reset()?.disabled).toBe(true);
+    expect(host.querySelector('[aria-label="Resulting history"]')?.textContent).toContain("Resulting history · 3 commits");
+  });
+
+  it("moves focus to the newest and oldest rows with Home and End", async () => {
+    const { host } = await mount();
+    const rowOf = (sha: string) => host.querySelector<HTMLElement>(`.rrow[data-sha="${sha}"]`) as HTMLElement;
+    const press = (sha: string, key: string) => rowOf(sha).dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+
+    press("aaaaaaa1", "Home");
+    await flush();
+    expect(document.activeElement).toBe(rowOf("ccccccc3"));
+    press("ccccccc3", "End");
+    await flush();
+    expect(document.activeElement).toBe(rowOf("aaaaaaa1"));
+  });
+
+  it("stops at the bounds when moving a row with ⌥↑ on the first row or ⌥↓ on the last row", async () => {
+    const { host, order } = await mount();
+    const rowOf = (sha: string) => host.querySelector<HTMLElement>(`.rrow[data-sha="${sha}"]`) as HTMLElement;
+
+    rowOf("ccccccc3").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", altKey: true, bubbles: true, cancelable: true }));
+    await flush();
+    expect(order()).toEqual(["ccccccc3", "bbbbbbb2", "aaaaaaa1"]);
+    expect(document.activeElement).toBe(rowOf("ccccccc3"));
+
+    rowOf("aaaaaaa1").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", altKey: true, bubbles: true, cancelable: true }));
+    await flush();
+    expect(order()).toEqual(["ccccccc3", "bbbbbbb2", "aaaaaaa1"]);
+    expect(document.activeElement).toBe(rowOf("aaaaaaa1"));
+  });
+
   it("moves the focus between rows with ↑ and ↓ and keeps one row in the tab order", async () => {
     const { host } = await mount();
     const rowOf = (sha: string) => host.querySelector<HTMLElement>(`.rrow[data-sha="${sha}"]`) as HTMLElement;

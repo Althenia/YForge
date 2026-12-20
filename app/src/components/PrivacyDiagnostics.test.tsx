@@ -381,4 +381,19 @@ describe("profile pictures setting", () => {
 
     expect(host.textContent).not.toContain("Nothing is sent anywhere");
   });
+
+  it("provides focusable setting anchors and opens diagnostic logs on demand", async () => {
+    const { host, app } = await open();
+
+    expect(host.querySelector("#setting-gravatar")).not.toBeNull();
+    expect(host.querySelector("#setting-usage")).not.toBeNull();
+    expect(host.querySelector("#setting-crashes")).not.toBeNull();
+    expect(host.querySelector("#setting-activity-history")).not.toBeNull();
+    expect(host.querySelector("#setting-diagnostic-logs")).not.toBeNull();
+
+    expect(app.logsTab()).toBeUndefined();
+    buttonNamed(host, "View logs")?.click();
+    await flush();
+    expect(app.logsTab()).toBe("errors");
+  });
 });

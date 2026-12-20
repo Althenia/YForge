@@ -7,6 +7,7 @@ import { cardOf, PRIVACY_LINES } from "../state/aiModel";
 import { FEATURE_TITLES, featuresOptions } from "../state/aiFeatures";
 import { providersOptions, refreshProviders } from "../state/aiProviders";
 import { removeProviderCopy } from "../state/confirmCopy";
+import { settingAnchor } from "../state/settingsSearch";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { AiDefaultModel } from "./AiDefaultModel";
 import { AiFeatures } from "./AiFeatures";
@@ -17,7 +18,7 @@ import { tip } from "./Tooltip";
 
 export function PrivacyNotice() {
   return (
-    <section class="privacy-notice" aria-label="What is sent">
+    <section class="privacy-notice" id={settingAnchor("ai-sent")} tabindex={-1} aria-label="What is sent">
       <h3>What is sent</h3>
       <ul>
         <For each={PRIVACY_LINES}>{(line) => <li>{line}</li>}</For>
@@ -55,7 +56,7 @@ export function AiSettings(props: { initialDialog?: ProviderDialogStart }) {
       <h2>AI</h2>
       <p class="setting-note">Optional. Every Git workflow works without a provider, and nothing is ever committed, rewritten, or saved for you.</p>
       <PrivacyNotice />
-      <div class="provider-head-row">
+      <div class="provider-head-row" id={settingAnchor("ai-providers")} tabindex={-1}>
         <h3>Providers</h3>
         <button type="button" class="btn" onClick={() => setDialog({ kind: "add" })}>
           <Icon name="plus" />

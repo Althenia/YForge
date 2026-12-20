@@ -14,5 +14,9 @@ import "./styles/shell-extras.css";
 import "./styles/markdown.css";
 import "./styles/settings-redesign.css";
 import "./styles/jira-board.css";
+import "./styles/rail.css";
+import "./styles/connected.css";
+import "./styles/chrome.css";
+import "./styles/controls.css";
 
 render(() => <App />, document.getElementById("root")!);

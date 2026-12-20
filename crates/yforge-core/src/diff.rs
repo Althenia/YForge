@@ -1,3 +1,4 @@
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use crate::error::CoreError;
@@ -393,6 +394,90 @@ pub fn diff_file(
     )
 }
 
+const NUMSTAT_FLAGS: [&str; 7] = [
+    "--literal-pathspecs",
+    "diff",
+    "--no-color",
+    "--no-ext-diff",
+    "--no-textconv",
+    "--numstat",
+    "-z",
+];
+
+fn parse_numstat_z(output: &str) -> Result<BTreeMap<String, Option<u32>>, CoreError> {
+    let mut counts = BTreeMap::new();
+    let mut fields = output.split('\0');
+    while let Some(record) = fields.next() {
+        if record.is_empty() {
+            continue;
+        }
+        let Some((added, rest)) = record.split_once('\t') else {
+            return Err(invalid(format!("malformed numstat record {record:?}")));
+        };
+        let Some((deleted, path)) = rest.split_once('\t') else {
+            return Err(invalid(format!("malformed numstat record {record:?}")));
+        };
+        let file = if path.is_empty() {
+            let _old = fields
+                .next()
+                .ok_or_else(|| invalid("missing old path in numstat rename"))?;
+            fields
+                .next()
+                .ok_or_else(|| invalid("missing new path in numstat rename"))?
+        } else {
+            path
+        };
+        let total = if added == "-" || deleted == "-" {
+            None
+        } else {
+            let a: u32 = added
+                .parse()
+                .map_err(|_| invalid(format!("invalid added count {added:?}")))?;
+            let d: u32 = deleted
+                .parse()
+                .map_err(|_| invalid(format!("invalid deleted count {deleted:?}")))?;
+            Some(a.saturating_add(d))
+        };
+        counts.insert(file.to_owned(), total);
+    }
+    Ok(counts)
+}
+
+pub fn diff_numstat(path: &Path) -> Result<BTreeMap<String, [u32; 2]>, CoreError> {
+    let root = repo::open(path)?;
+    let mut staged_args = NUMSTAT_FLAGS.to_vec();
+    staged_args.extend(["--cached", "-M"]);
+    let staged = parse_numstat_z(&git::run(&root, &staged_args)?)?;
+
+    let mut unstaged_args = NUMSTAT_FLAGS.to_vec();
+    unstaged_args.push("--no-renames");
+    let unstaged = parse_numstat_z(&git::run(&root, &unstaged_args)?)?;
+
+    let paths: BTreeSet<&str> = staged
+        .keys()
+        .chain(unstaged.keys())
+        .map(String::as_str)
+        .collect();
+    let mut meters = BTreeMap::new();
+    for file in paths {
+        let s = match staged.get(file) {
+            Some(Some(value)) => *value,
+            Some(None) => continue,
+            None => 0,
+        };
+        let u = match unstaged.get(file) {
+            Some(Some(value)) => *value,
+            Some(None) => continue,
+            None => 0,
+        };
+        let total = s.saturating_add(u);
+        if total > 0 {
+            meters.insert(file.to_owned(), [s, total]);
+        }
+    }
+    Ok(meters)
+}
+
 pub(crate) fn diff_file_unbounded(
     path: &Path,
     file: &str,
@@ -505,5 +590,29 @@ mod tests {
         assert!(parse_diff("@@ -1,2 +1,2 @@\n one\n").is_err());
         assert!(parse_diff("@@ -1 +1 @@\n?bad\n").is_err());
         assert!(parse_diff("@@ -1 +1 @@\n\\ No newline at end of file\n").is_err());
+    }
+
+    #[test]
+    fn parses_nul_separated_numstat_with_renames_tabs_and_binary() {
+        let output = concat!(
+            "3\t1\tsrc/app.ts\0",
+            "2\t1\t\0old name.txt\0new\tname.txt\0",
+            "-\t-\tlogo.png\0",
+            "-\t-\t\0old.png\0new.png\0",
+        );
+        let parsed = parse_numstat_z(output).unwrap();
+        assert_eq!(parsed.get("src/app.ts"), Some(&Some(4)));
+        assert_eq!(parsed.get("new\tname.txt"), Some(&Some(3)));
+        assert_eq!(parsed.get("logo.png"), Some(&None));
+        assert_eq!(parsed.get("new.png"), Some(&None));
+        assert!(!parsed.contains_key("old name.txt"));
+        assert!(!parsed.contains_key("old.png"));
+    }
+
+    #[test]
+    fn rejects_malformed_numstat_records() {
+        assert!(parse_numstat_z("broken\0").is_err());
+        assert!(parse_numstat_z("1\t2\t\0only-old\0").is_err());
+        assert!(parse_numstat_z("x\t2\ta.txt\0").is_err());
     }
 }

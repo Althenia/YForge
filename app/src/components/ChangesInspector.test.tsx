@@ -105,7 +105,7 @@ function mount(current: RepoSnapshot, respond: (cmd: string) => unknown = () => 
 }
 
 const summaryOf = (host: HTMLElement) => host.querySelector<HTMLInputElement>('input[aria-label="Summary"]');
-const commands = () => calls.map((call) => call.cmd).filter((cmd) => !["repo_open", "external_tools_status", "profiles_list", "optional_hooks"].includes(cmd));
+const commands = () => calls.map((call) => call.cmd).filter((cmd) => !["repo_open", "external_tools_status", "profiles_list", "optional_hooks", "diff_numstat"].includes(cmd));
 const chord = (host: HTMLElement, init: KeyboardEventInit) =>
   summaryOf(host)?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true, ...init }));
 
@@ -1718,5 +1718,40 @@ describe("committing as the active profile (S60)", () => {
     await flush();
 
     expect(host.querySelector(".composer-identity")).toBeNull();
+  });
+});
+
+describe("unique counts and non-N+1 staged-line meters (S50)", () => {
+  it("counts a partially staged file once in Changes total, queries diff_numstat once, and renders meters without injected props", async () => {
+    const partial = snapshot({
+      counts: { modified: 2, added: 0, deleted: 0, renamed: 0, untracked: 0, conflicted: 0 },
+      files: [
+        { path: "src/app.css", original_path: null, area: "unstaged", status: "modified" },
+        { path: "src/app.css", original_path: null, area: "staged", status: "modified" },
+      ],
+    });
+    const { host } = mount(partial, (cmd) => (cmd === "diff_numstat" ? { "src/app.css": [3, 12] } : null));
+    await flush();
+
+    expect(host.querySelector(".ihead h2 .count")?.textContent).toBe("1");
+    expect(sectionOf(host, "Unstaged").querySelector(".lhead-title .count")?.textContent).toBe("1");
+    expect(sectionOf(host, "Staged").querySelector(".lhead-title .count")?.textContent).toBe("1");
+    expect(calls.filter(({ cmd }) => cmd === "diff_numstat")).toHaveLength(1);
+    expect(commands()).not.toContain("diff_file");
+    const meters = host.querySelectorAll('[role="meter"]');
+    expect(meters).toHaveLength(2);
+    expect(meters[0]?.getAttribute("aria-label")).toBe("3 of 12 lines staged");
+    expect(meters[0]?.querySelector(".line-meter-text")?.textContent).toBe("3/12");
+  });
+
+  it("omits meters when diff_numstat has no entry for a file", async () => {
+    const partial = snapshot({
+      counts: { modified: 1, added: 0, deleted: 0, renamed: 0, untracked: 0, conflicted: 0 },
+      files: [{ path: "logo.png", original_path: null, area: "unstaged", status: "modified" }],
+    });
+    const { host } = mount(partial, (cmd) => (cmd === "diff_numstat" ? {} : null));
+    await flush();
+
+    expect(host.querySelectorAll('[role="meter"]')).toHaveLength(0);
   });
 });

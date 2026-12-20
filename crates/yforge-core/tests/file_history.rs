@@ -137,6 +137,88 @@ fn blame_reads_the_requested_revision_and_ignores_the_working_tree() {
     assert_eq!(runs[0].lines, ["1", "2"]);
 }
 
+#[test]
+fn blame_follows_renames_and_moved_lines_across_revisions() {
+    let repo = repo();
+    let initial = repo.commit(
+        "old.txt",
+        "alpha line one with enough alphanumeric characters\nbeta line two\ngamma line three with enough alphanumeric characters\n",
+        "Add old",
+    );
+    repo.git(&["mv", "old.txt", "new.txt"]);
+    repo.git(&["commit", "-q", "-m", "Rename old to new"]);
+    let edited = repo.commit(
+        "new.txt",
+        "gamma line three with enough alphanumeric characters\nbeta updated two\nalpha line one with enough alphanumeric characters\n",
+        "Move alpha and edit beta",
+    );
+
+    let runs = file_blame(&repo.path, "new.txt", None).unwrap();
+    let attributed: Vec<(&str, &str)> = runs
+        .iter()
+        .flat_map(|run| {
+            run.lines
+                .iter()
+                .map(move |line| (line.as_str(), run.sha.as_str()))
+        })
+        .collect();
+    assert_eq!(
+        attributed,
+        [
+            (
+                "gamma line three with enough alphanumeric characters",
+                initial.as_str()
+            ),
+            ("beta updated two", edited.as_str()),
+            (
+                "alpha line one with enough alphanumeric characters",
+                initial.as_str()
+            ),
+        ]
+    );
+
+    let pre_rename = file_blame(&repo.path, "old.txt", Some(initial.as_str())).unwrap();
+    assert_eq!(pre_rename.len(), 1);
+    assert_eq!(pre_rename[0].sha, initial);
+    assert_eq!(
+        pre_rename[0].lines,
+        [
+            "alpha line one with enough alphanumeric characters",
+            "beta line two",
+            "gamma line three with enough alphanumeric characters"
+        ]
+    );
+}
+
+#[test]
+fn blame_traces_lines_through_merge_commits() {
+    let repo = repo();
+    let base = repo.commit("m.txt", "one\nunchanged\nthree\n", "Base");
+    repo.git(&["checkout", "-q", "-b", "topic"]);
+    let topic = repo.commit("m.txt", "one\nunchanged\nthree from topic\n", "Topic edit");
+    repo.git(&["checkout", "-q", "-"]);
+    let main_edit = repo.commit("m.txt", "one from main\nunchanged\nthree\n", "Main edit");
+    repo.git(&["merge", "-q", "--no-ff", "topic", "-m", "Merge topic"]);
+
+    let runs = file_blame(&repo.path, "m.txt", None).unwrap();
+    let attributed: Vec<(&str, &str)> = runs
+        .iter()
+        .flat_map(|run| {
+            run.lines
+                .iter()
+                .map(move |line| (line.as_str(), run.sha.as_str()))
+        })
+        .collect();
+    assert_eq!(
+        attributed,
+        [
+            ("one from main", main_edit.as_str()),
+            ("unchanged", base.as_str()),
+            ("three from topic", topic.as_str()),
+        ]
+    );
+}
+
 fn two_hunk_commit(repo: &Fixture) -> String {
     repo.numbered("n.txt", &[]);
     repo.git(&["add", "n.txt"]);

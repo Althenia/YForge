@@ -26,18 +26,59 @@ const plural = (count: number, word: string) => `${count.toLocaleString("en-US")
 const disclosed = (sent: PullRequestDisclosure) =>
   `Generate sends ${plural(sent.commit_messages, "commit message")} and the diff of ${plural(sent.files, "file")} (+${sent.additions} −${sent.deletions}) to ${sent.provider_name}.`;
 
+type ComposeDraftContext = {
+  source: string;
+  target: string;
+  title: string;
+  body: string;
+  bodyTouched: boolean;
+  draft: boolean;
+};
+
+const composeDrafts = new WeakMap<object, Map<string, ComposeDraftContext>>();
+
+function readComposeDraft(sessionKey: object, key: string): ComposeDraftContext | undefined {
+  return composeDrafts.get(sessionKey)?.get(key);
+}
+
+function writeComposeDraft(sessionKey: object, key: string, value: ComposeDraftContext): void {
+  let byRequest = composeDrafts.get(sessionKey);
+  if (byRequest === undefined) {
+    byRequest = new Map();
+    composeDrafts.set(sessionKey, byRequest);
+  }
+  byRequest.set(key, value);
+}
+
+function clearComposeDraft(sessionKey: object, key: string): void {
+  composeDrafts.get(sessionKey)?.delete(key);
+}
+
 export function ComposePullView(props: { session: RepoSession; platform: PlatformActions; actions: RepoActions; request: ComposeRequest; onOpenAiSettings: () => void }) {
   const path = props.session.path;
   const snapshot = props.session.snapshot;
   const remote = () => props.platform.matched()?.remote ?? "";
-  const [source, setSource] = createSignal(props.request.source);
-  const [target, setTarget] = createSignal(props.request.target);
-  const [title, setTitle] = createSignal(props.request.title);
-  const [body, setBody] = createSignal("");
-  const [bodyTouched, setBodyTouched] = createSignal(false);
-  const [draft, setDraft] = createSignal(false);
+  const draftKey = JSON.stringify([path, remote(), props.request.source, props.request.target]);
+  const saved = readComposeDraft(props.session.scope, draftKey);
+  const [source, setSource] = createSignal(saved?.source ?? props.request.source);
+  const [target, setTarget] = createSignal(saved?.target ?? props.request.target);
+  const [title, setTitle] = createSignal(saved?.title ?? props.request.title);
+  const [body, setBody] = createSignal(saved?.body ?? "");
+  const [bodyTouched, setBodyTouched] = createSignal(saved?.bodyTouched ?? false);
+  const [draft, setDraft] = createSignal(saved?.draft ?? false);
   const [step, setStep] = createSignal<string>();
   const [failure, setFailure] = createSignal<string>();
+
+  createEffect(() => {
+    writeComposeDraft(props.session.scope, draftKey, {
+      source: source(),
+      target: target(),
+      title: title(),
+      body: body(),
+      bodyTouched: bodyTouched(),
+      draft: draft(),
+    });
+  });
   const targets = () => {
     const prefix = `${remote()}/`;
     return remote() === "" ? [] : snapshot().remote_branches.filter((name) => name.startsWith(prefix)).map((name) => name.slice(prefix.length)).filter((name) => name !== "HEAD");
@@ -150,6 +191,7 @@ export function ComposePullView(props: { session: RepoSession; platform: Platfor
       }
       setStep("Creating pull request…");
       await props.platform.createPull({ source_ref: source(), target_ref: target(), title: title().trim(), body: body(), draft: draft() });
+      clearComposeDraft(props.session.scope, draftKey);
     } catch (error) {
       setFailure(platformFailure(error).message);
     } finally {
@@ -157,8 +199,23 @@ export function ComposePullView(props: { session: RepoSession; platform: Platfor
     }
   }
 
+  const comparisonFailure = () => (comparison.error == null ? undefined : platformFailure(comparison.error).message);
+
   return (
-    <section class="panel compose" aria-label="Create pull request" data-find="pull request">
+    <section
+      class="panel compose"
+      aria-label="Create pull request"
+      data-find="pull request"
+      onKeyDown={(event) => {
+        if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+          event.preventDefault();
+          void submit();
+        }
+      }}
+    >
+      <Show when={comparison.isFetching || prediction.isFetching || generation.running() || step() !== undefined}>
+        <div class="connected-pending-bar" aria-hidden="true" />
+      </Show>
       <div class="compose-scroll">
         <h2 class="compose-title">Create pull request</h2>
         <p class="setting-note">
@@ -182,6 +239,16 @@ export function ComposePullView(props: { session: RepoSession; platform: Platfor
             <Select label="Target branch" value={target()} options={targets().map((name) => ({ value: name, label: name }))} placeholder="Choose…" onChange={setTarget} />
           </label>
         </div>
+        <Show when={comparisonFailure()}>
+          {(message) => (
+            <div class="connected-inline-error" role="alert">
+              <span>{message()}</span>
+              <button type="button" class="btn sm" onClick={() => void comparison.refetch()}>
+                Retry
+              </button>
+            </div>
+          )}
+        </Show>
         <Show when={comparison.data}>
           {(found) => (
             <div class="compare">
@@ -290,7 +357,15 @@ export function ComposePullView(props: { session: RepoSession; platform: Platfor
           )}
         </Show>
         <Show when={step() === undefined ? reason() : undefined}>{(text) => <span class="compose-reason field-note">{text()}</span>}</Show>
-        <button type="button" class="btn" onClick={props.platform.closeCompose}>
+        <button
+          type="button"
+          class="btn"
+          disabled={step() !== undefined}
+          onClick={() => {
+            clearComposeDraft(props.session.scope, draftKey);
+            props.platform.closeCompose();
+          }}
+        >
           Cancel
         </button>
         <button

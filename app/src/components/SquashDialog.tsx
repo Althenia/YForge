@@ -3,7 +3,7 @@ import { useQuery } from "../state/query";
 import { createMemo, createSignal, createUniqueId, onMount, Show } from "solid-js";
 import { client, IpcError } from "../ipc/client";
 import { historyKeys } from "../state/queryKeys";
-import { dirtyReason, outcomeNotice, pushedRewriteWarning, rowsOf, squashMessage, squashOrder, squashProblem } from "../state/rebaseModel";
+import { dirtyReason, messageProblem, outcomeNotice, pushedRewriteWarning, rowsOf, squashMessage, squashOrder, squashProblem } from "../state/rebaseModel";
 import type { RepoSession } from "../state/repoSession";
 import { Icon } from "./Icon";
 
@@ -74,11 +74,12 @@ export function SquashDialog(props: { session: RepoSession; shas: readonly strin
       planProblem() ??
       missingFromBranch() ??
       (planned() === undefined ? "Reading the branch…" : undefined) ??
-      (message().trim() === "" ? "Enter a message" : undefined) ??
+      messageProblem(message()) ??
       dirtyReason(props.session.snapshot().counts) ??
       (squash.isPending ? "Squashing…" : undefined)
     );
   };
+  const previewSubject = () => message().trim().split("\n")[0] ?? "";
 
   async function run(): Promise<void> {
     if (reason() !== undefined) return;
@@ -142,6 +143,23 @@ export function SquashDialog(props: { session: RepoSession; shas: readonly strin
             <textarea ref={area} aria-label="Message" spellcheck={false} value={message()} onInput={(event) => setTyped(event.currentTarget.value)} />
           </span>
         </label>
+        <Show when={order()}>
+          {(shas) => (
+            <section class="rpreview" aria-label="Resulting history">
+              <h4>Resulting history</h4>
+              <ol>
+                <li>
+                  <Icon name="squash" />
+                  <span class="rsum" classList={{ dim: previewSubject() === "" }}>
+                    {previewSubject() === "" ? "Enter a message" : previewSubject()}
+                  </span>
+                  <span class="ref">{shas().map(short).join(" + ")}</span>
+                  <span class="chip">1 commit</span>
+                </li>
+              </ol>
+            </section>
+          )}
+        </Show>
         <Show when={failure()}>
           {(error) => (
             <p class="field-note error" role="alert">

@@ -159,7 +159,7 @@ There is no ambient motion (B7). Graph relayout is instant or a short cross-fade
   - the commit node: an `attention` disc of radius 76 at (774, 750).
 - **Colors:** only `icon-arm`, `icon-ink`, `icon-container`, `icon-rule`, and `attention`. They are the family mark colors, shared with the other Y products. Never recolor, outline, or add effects.
 - **Use:**
-  - The logo (mark in its container) is the default everywhere, including the Launcher and the app icon; the tab bar carries no mark (app S28).
+  - The logo (mark in its container) is the default everywhere, including the Launcher and the app icon; the v4 Launchpad button in the tab bar uses the small YForge logo (app S28).
   - The bare mark appears only on `mark-canvas` or darker, where the `icon-ink` stem stays visible.
   - Below 40px, use the small variant.
 - **Lockup:** the logo followed by the wordmark "YForge" in Geist Mono Bold (`icon-ink`) and the tagline "local-first Git client" in Geist Mono Regular (`icon-arm`), outlined in the SVG. It is used on `mark-canvas`.
@@ -236,6 +236,7 @@ There is no ambient motion (B7). Graph relayout is instant or a short cross-fade
 
 | Rule | Scope | Reason | Approved by | Review date |
 |---|---|---|---|---|
+| B9 (desktop palette and layout) | v4 desktop shell, controls and panel tones | Approved v4 workspace; retain the tinted Rail graph and the existing mark | User, v4 handoff | 2026-12-20 |
 | Anti-references; Do's and Don'ts (GitKraken trade dress) | Commit graph only (surface rule S13) | The owner requires the graph to match GitKraken exactly | User (P-G1 approval, 2026-09-29) | 2026-10-29 |
 | B8 | Commit-graph row bands only: opaque horizontal lane-color fade into canvas or selection fill | The owner chose the closer GitKraken graph treatment without extending gradients to chrome or other surfaces | User, 2026-10-04 | 2026-11-04 |
 | B9 (Y family: shadow only on overlays, radii at most 4px, no pill shapes) | Panel elevation, `rounded.lg` and `rounded.xl`, pill chips and toasts | Panels and overlays need separation on the backdrop; Y web itself uses 6, 10, and 14px radii | User (family review, 2026-09-30) | 2026-10-31 |

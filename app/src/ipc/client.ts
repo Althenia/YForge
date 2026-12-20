@@ -237,10 +237,12 @@ export const client = {
   appInfo: () => call<AppInfo>("app_info"),
   launchPath: () => call<string | null>("launch_path"),
   repoOpen: (path: string) => call<RepoSnapshot>("repo_open", { path }),
+  graphRefRow: (path: string, name: string, visibility: GraphVisibility) => call<number | null>("graph_ref_row", { path, name, visibility }),
   repoGraph: (path: string, offset: number, limit: number, visibility?: GraphVisibility) =>
     call<GraphPage>("repo_graph", visibility === undefined ? { path, offset, limit } : { path, offset, limit, visibility }),
   diffFile: (path: string, file: string, area: ChangeArea, ignoreWhitespace = false) =>
     call<FileDiff>("diff_file", ignoreWhitespace ? { path, file, area, ignoreWhitespace } : { path, file, area }),
+  diffNumstat: (path: string) => call<Record<string, [number, number]>>("diff_numstat", { path }),
   stageFiles: (path: string, files: string[]) => call<null>("stage_files", { path, files }),
   unstageFiles: (path: string, files: string[]) => call<null>("unstage_files", { path, files }),
   stageAll: (path: string) => call<null>("stage_all", { path }),

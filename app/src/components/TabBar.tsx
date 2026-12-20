@@ -1,13 +1,40 @@
 import { createEffect, createSignal, Index, Match, on, Show, Switch } from "solid-js";
+import yforgeMarkUrl from "../../../brand/yforge-app-icon-small.svg";
 import { basename } from "../format";
 import { useApp } from "../state/app";
 import { beginPointerDrag } from "../state/pointerDrag";
 import type { Anchor } from "../state/repoActions";
+import { SHORTCUTS } from "../state/shortcuts";
 import { tabDragHit } from "../state/tabDrag";
 import { repoName, tabLabel, type SegmentCluster, type SegmentTab, type Tab, type TabDragHit, type TabDragSource, type TabSegment, type UserGroup } from "../state/tabs";
 import { Icon } from "./Icon";
 import { anchorBelow, laneOf, opensMenu, tabCountText, TabGroupLayer, type TabGroupOverlay } from "./TabGroupLayer";
 import { tip } from "./Tooltip";
+
+export type TabBarProps = {
+  count?: number;
+  onPalette?: () => void;
+  onToggleSidebar?: () => void;
+  sidebarOpen?: boolean;
+  onToggleInspector?: () => void;
+  inspectorOpen?: boolean;
+  onToggleTerminal?: () => void;
+  terminalOpen?: boolean;
+  showPanelToggles?: boolean;
+};
+
+function YForgeMark() {
+  return <img class="brand-mark" src={yforgeMarkUrl} alt="" width="28" height="28" aria-hidden="true" />;
+}
+
+function PanelIcon(props: { side: "left" | "right" }) {
+  return (
+    <svg class="icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <path d={props.side === "left" ? "M9 4v16" : "M15 4v16"} />
+    </svg>
+  );
+}
 
 type GroupSegment = Extract<TabSegment, { kind: "group" }>;
 
@@ -173,7 +200,7 @@ function GroupChip(props: { index: number; group: UserGroup; drop: () => TabDrag
   );
 }
 
-export function TabBar(props: { count?: number }) {
+export function TabBar(props: TabBarProps) {
   const app = useApp();
   const [overlay, setOverlay] = createSignal<TabGroupOverlay | undefined>();
   const [drop, setDrop] = createSignal<TabDragHit | undefined>();
@@ -189,6 +216,34 @@ export function TabBar(props: { count?: number }) {
   const settingsOpen = () => app.screen().kind === "settings";
   const tabMenu = (path: string, anchor: Anchor) => setOverlay({ kind: "tab-menu", path, anchor });
   const aliasTab = (path: string, anchor: Anchor) => setOverlay({ kind: "alias", path, anchor });
+  const showPanels = () => props.showPanelToggles ?? (app.activePath() !== undefined && !settingsOpen() && !app.launchpadOpen());
+  const sidebarOpen = () => props.sidebarOpen ?? !app.sidebarHidden();
+  const inspectorOpen = () => props.inspectorOpen ?? !app.inspectorHidden();
+  const terminalOpen = () => {
+    if (props.terminalOpen !== undefined) return props.terminalOpen;
+    const path = app.activePath();
+    return path !== undefined && app.terminals.placement(path) !== undefined;
+  };
+  const toggleSidebar = () => {
+    if (props.onToggleSidebar !== undefined) props.onToggleSidebar();
+    else app.uiPrefs.update((prefs) => ({ ...prefs, sidebar_hidden: !prefs.sidebar_hidden }));
+  };
+  const toggleInspector = () => {
+    if (props.onToggleInspector !== undefined) props.onToggleInspector();
+    else app.uiPrefs.update((prefs) => ({ ...prefs, inspector_hidden: !prefs.inspector_hidden }));
+  };
+  const toggleTerminal = () => {
+    if (props.onToggleTerminal !== undefined) {
+      props.onToggleTerminal();
+      return;
+    }
+    const path = app.activePath();
+    if (path !== undefined) app.terminals.toggle(path);
+  };
+  const openPalette = () => {
+    if (props.onPalette !== undefined) props.onPalette();
+    else app.setPaletteOpen(true);
+  };
   let scroller: HTMLDivElement | undefined;
   const returnFocus = (closed: TabGroupOverlay) => {
     if (document.activeElement !== null && document.activeElement !== document.body) return;
@@ -219,6 +274,30 @@ export function TabBar(props: { count?: number }) {
   return (
     <>
       <div class="bar tabbar" role="tablist" aria-label="Repositories">
+        <button
+          type="button"
+          class="brand-btn"
+          classList={{ on: app.launchpadOpen() }}
+          {...tip(launchpadTip(), undefined, "Launchpad")}
+          aria-current={app.launchpadOpen() ? "page" : undefined}
+          onClick={() => (app.launchpadOpen() ? app.closeSettings() : app.openLaunchpad())}
+        >
+          <YForgeMark />
+          <strong>YForge</strong>
+        </button>
+        <span class="bar-div" aria-hidden="true" />
+        <Show when={showPanels()}>
+          <button
+            type="button"
+            class="icon-btn"
+            classList={{ on: sidebarOpen() }}
+            {...tip("Toggle sidebar", SHORTCUTS.toggleSidebar)}
+            aria-pressed={sidebarOpen()}
+            onClick={toggleSidebar}
+          >
+            <PanelIcon side="left" />
+          </button>
+        </Show>
         <div
           class="tab-scroll"
           classList={{ "drop-end": marksEnd(drop(), app.tabs().tabs.length) }}
@@ -243,49 +322,76 @@ export function TabBar(props: { count?: number }) {
             )}
           </Index>
         </div>
-        <button type="button" class="icon-btn" {...tip("New tab", "⌘T")} onClick={app.openLauncher}>
+        <button type="button" class="icon-btn" {...tip("New tab", SHORTCUTS.newTab)} onClick={app.openLauncher}>
           <Icon name="plus" />
         </button>
+        <button
+          type="button"
+          class="cmd tabbar-search"
+          aria-label="Open the command palette"
+          onClick={openPalette}
+        >
+          <Icon name="search" />
+          <span class="cmd-text">Search or run a command</span>
+          <span class="kbd">{SHORTCUTS.palette}</span>
+        </button>
         <span class="spacer" />
-        <button
-          type="button"
-          class="icon-btn"
-          classList={{ on: app.launchpadOpen() }}
-          {...tip(launchpadTip(), undefined, "Launchpad")}
-          aria-current={app.launchpadOpen() ? "page" : undefined}
-          onClick={() => (app.launchpadOpen() ? app.closeSettings() : app.openLaunchpad())}
-        >
-          <Icon name="launchpad" />
-        </button>
-        <button
-          type="button"
-          class="icon-btn"
-          classList={{ on: app.drawerOpen() }}
-          {...tip("Activity", "⌘⇧Y")}
-          aria-expanded={app.drawerOpen()}
-          aria-controls="activity-drawer"
-          onClick={app.toggleDrawer}
-        >
-          <Icon name="activity" />
-        </button>
-        <button
-          type="button"
-          class="icon-btn"
-          {...tip("Toggle theme")}
-          onClick={() => void app.saveSettings({ ...app.settings(), theme: document.documentElement.dataset.theme === "dark" ? "light" : "dark" }).then((problem) => problem === undefined || app.setNotice(problem))}
-        >
-          <Icon name="theme" />
-        </button>
-        <button
-          type="button"
-          class="icon-btn"
-          classList={{ on: settingsOpen() }}
-          {...tip("Settings", "⌘,")}
-          aria-current={settingsOpen() ? "page" : undefined}
-          onClick={() => (settingsOpen() ? app.closeSettings() : app.openSettings("general"))}
-        >
-          <Icon name="settings" />
-        </button>
+        <div class="tabbar-trailing">
+          <Show when={app.activePath() !== undefined || props.onToggleTerminal !== undefined}>
+            <button
+              type="button"
+              class="icon-btn"
+              classList={{ on: terminalOpen() }}
+              {...tip("Terminal", SHORTCUTS.toggleTerminal)}
+              aria-pressed={terminalOpen()}
+              onClick={toggleTerminal}
+            >
+              <Icon name="terminal" />
+            </button>
+          </Show>
+          <button
+            type="button"
+            class="icon-btn"
+            classList={{ on: app.drawerOpen() }}
+            {...tip("Activity", SHORTCUTS.activity)}
+            aria-expanded={app.drawerOpen()}
+            aria-controls="activity-drawer"
+            onClick={app.toggleDrawer}
+          >
+            <Icon name="activity" />
+          </button>
+          <button
+            type="button"
+            class="icon-btn"
+            {...tip("Toggle theme")}
+            onClick={() => void app.saveSettings({ ...app.settings(), theme: document.documentElement.dataset.theme === "dark" ? "light" : "dark" }).then((problem) => problem === undefined || app.setNotice(problem))}
+          >
+            <Icon name="theme" />
+          </button>
+          <button
+            type="button"
+            class="icon-btn"
+            classList={{ on: settingsOpen() }}
+            {...tip("Settings", SHORTCUTS.settings)}
+            aria-current={settingsOpen() ? "page" : undefined}
+            onClick={() => (settingsOpen() ? app.closeSettings() : app.openSettings("general"))}
+          >
+            <Icon name="settings" />
+          </button>
+          <Show when={showPanels()}>
+            <span class="bar-div" aria-hidden="true" />
+            <button
+              type="button"
+              class="icon-btn"
+              classList={{ on: inspectorOpen() }}
+              {...tip("Toggle inspector", SHORTCUTS.toggleInspector)}
+              aria-pressed={inspectorOpen()}
+              onClick={toggleInspector}
+            >
+              <PanelIcon side="right" />
+            </button>
+          </Show>
+        </div>
       </div>
       <Show when={app.tabGroupSaveFailure()}>
         {(message) => (

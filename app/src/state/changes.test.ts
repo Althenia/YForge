@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { FileChange } from "../ipc/bindings/FileChange";
 import {
+  areaFileCount,
   areaOrder,
   canDiscard,
   changeTotal,
   extendSelection,
+  fileLineMeter,
   filesIn,
   folderDiscardFiles,
   folderMenuEntries,
@@ -19,6 +21,7 @@ import {
   selectedFiles,
   selectionMenuEntries,
   stagedFileCount,
+  stagedLineRatio,
   toggleSelected,
 } from "./changes";
 import * as changes from "./changes";
@@ -224,5 +227,40 @@ describe("file multi-select (S62)", () => {
       "-",
       "Create patch from changes in a.ts",
     ]);
+  });
+});
+
+describe("unique counts and staged-line meters (S50)", () => {
+  it("counts independent unique paths per area", () => {
+    const files = [
+      file("app.css", "unstaged"),
+      file("app.css", "staged"),
+      file("new.ts", "untracked"),
+      file("conflict.ts", "conflicted"),
+    ];
+    expect(areaFileCount(files, "unstaged")).toBe(2);
+    expect(areaFileCount(files, "staged")).toBe(1);
+    expect(areaFileCount(files, "conflicted")).toBe(1);
+  });
+
+  it("validates real per-file numstat tuples and omits unavailable, binary, or invalid counts", () => {
+    const stats: Record<string, [number, number]> = {
+      "app.css": [3, 12],
+      "full.ts": [4, 4],
+      "empty.ts": [0, 0],
+      "bad-neg.ts": [-1, 4],
+      "bad-over.ts": [5, 4],
+    };
+    expect(fileLineMeter("app.css", stats)).toEqual({ staged: 3, total: 12 });
+    expect(fileLineMeter("full.ts", stats)).toEqual({ staged: 4, total: 4 });
+    expect(fileLineMeter("missing.ts", stats)).toBeUndefined();
+    expect(fileLineMeter("empty.ts", stats)).toBeUndefined();
+    expect(fileLineMeter("bad-neg.ts", stats)).toBeUndefined();
+    expect(fileLineMeter("bad-over.ts", stats)).toBeUndefined();
+    expect(fileLineMeter("app.css", undefined)).toBeUndefined();
+    expect(fileLineMeter("app.css", null)).toBeUndefined();
+    expect(stagedLineRatio({ staged: 3, total: 12 })).toBe(0.25);
+    expect(stagedLineRatio({ staged: 0, total: 0 })).toBe(0);
+    expect(stagedLineRatio({ staged: 9, total: 4 })).toBe(1);
   });
 });

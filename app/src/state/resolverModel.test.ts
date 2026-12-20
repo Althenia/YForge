@@ -210,6 +210,8 @@ describe("markers and the saved text", () => {
     expect(markerCount("a\n>>>>>>> origin/main")).toBe(1);
     expect(markerCount("Title\n=======\nbody <<<<<<< inline")).toBe(1);
     expect(markerCount("body <<<<<<< inline")).toBe(0);
+    expect(markerCount("  <<<<<<< main\n\t=======\n    ||||||| base\n  >>>>>>> origin/main")).toBe(4);
+    expect(markResolvedReason("  <<<<<<< main\na")).toBe("1 conflict marker left: pick a side or remove the <<<<<<< ======= >>>>>>> markers");
     expect(markResolvedReason(marked)).toBe("6 conflict markers left: pick a side or remove the <<<<<<< ======= >>>>>>> markers");
     expect(markResolvedReason("a\n>>>>>>> origin/main")).toBe("1 conflict marker left: pick a side or remove the <<<<<<< ======= >>>>>>> markers");
     expect(markResolvedReason("plain text")).toBeUndefined();

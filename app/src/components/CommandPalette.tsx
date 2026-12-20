@@ -224,6 +224,9 @@ export function CommandPalette(props: { context: PaletteContext; scope?: "reposi
     <div class="palette-scrim">
       <div class="palette" role="dialog" aria-modal="true" aria-label="Command palette" onKeyDown={onKeyDown}>
         <div class="palette-field">
+          <span class="palette-search-icon" aria-hidden="true">
+            <Icon name="search" />
+          </span>
           <Show when={pending()}>
             {(current) => (
               <span class="pal-chips">
@@ -263,7 +266,7 @@ export function CommandPalette(props: { context: PaletteContext; scope?: "reposi
             when={items().length > 0}
             fallback={
               <ul class="pal-rows" id={listId} role="listbox">
-                <li class="pal-empty">{textStep() ? `Type the ${(step()?.label ?? "").toLowerCase()}, then press Enter` : options.isLoading || choices.isLoading ? "Loading…" : "No matches"}</li>
+                <li class="pal-empty" role="status" aria-live="polite">{textStep() ? `Type the ${(step()?.label ?? "").toLowerCase()}, then press Enter` : options.isLoading || choices.isLoading ? "Loading…" : "No matches"}</li>
               </ul>
             }
           >

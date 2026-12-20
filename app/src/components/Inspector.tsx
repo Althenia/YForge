@@ -5,7 +5,7 @@ import type { FileViewTarget } from "../state/fileView";
 import type { RepoActions } from "../state/repoActions";
 import type { RepoSession } from "../state/repoSession";
 import type { Selection } from "../state/selection";
-import { ChangesInspector } from "./ChangesInspector";
+import { ChangesInspector, createChangesView } from "./ChangesInspector";
 import { CommitInspector, type MessageEditRequest } from "./CommitInspector";
 import { OperationInspector } from "./OperationInspector";
 import { JiraIssueInspector } from "./JiraIssueInspector";
@@ -29,6 +29,7 @@ export function Inspector(props: {
   onSelectPull?: (number: number) => void;
   onCommitted: (sha: string) => void;
 }) {
+  const changes = createChangesView();
   const commitSha = () => (props.selection?.kind === "commit" ? props.selection.sha : undefined);
   const pullNumber = () => (props.selection?.kind === "pull" ? props.selection.number : undefined);
   const issueKey = () => (props.selection?.kind === "issue" ? props.selection.key : undefined);
@@ -42,6 +43,7 @@ export function Inspector(props: {
         <Switch
           fallback={
             <ChangesInspector
+              view={changes}
               session={props.session}
               actions={props.actions}
               composer={props.composer}
@@ -59,7 +61,7 @@ export function Inspector(props: {
     >
       <Match when={props.jira !== undefined ? issueKey() : undefined}>
         {(key) => {
-          const issue = () => props.jira?.state.issues().find((entry) => entry.key === key());
+          const issue = () => props.jira?.state.issues().find((entry) => entry.key === key() && (props.selection?.kind !== "issue" || !props.selection.connectionId || entry.connection_id === props.selection.connectionId));
           const connection = () => {
             const connections = props.jira?.state.connections() ?? [];
             const selectedId = props.selection?.kind === "issue" ? props.selection.connectionId : undefined;
@@ -79,6 +81,7 @@ export function Inspector(props: {
           };
           return (
             <JiraIssueInspector
+              scope={props.session.scope}
               issueKey={key()}
               issue={issue()}
               connection={connection()}

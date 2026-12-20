@@ -194,25 +194,32 @@ function LostTab(props: { session: RepoSession; restore: RestoreActions }) {
   const [message, setMessage] = createSignal<string | undefined>();
   const [failure, setFailure] = createSignal<string | undefined>();
 
+  let cancelledId: string | undefined;
+
   async function start(): Promise<void> {
     const id = `lost-${Date.now()}-${(scanSequence += 1)}`;
+    cancelledId = undefined;
     setScan(id);
     setFound(undefined);
     setMessage(undefined);
     setFailure(undefined);
     try {
-      setFound(await client.lostCommits(props.session.path, id));
+      const result = await client.lostCommits(props.session.path, id);
+      if (cancelledId === id) setMessage("Scan cancelled. Nothing changed.");
+      else setFound(result);
     } catch (error) {
-      if (error instanceof IpcError && error.kind === "cancelled") setMessage("Scan cancelled. Nothing changed.");
+      if (cancelledId === id || (error instanceof IpcError && error.kind === "cancelled")) setMessage("Scan cancelled. Nothing changed.");
       else setFailure(messageOf(error));
     } finally {
-      setScan(undefined);
+      if (scan() === id) setScan(undefined);
     }
   }
 
   const cancel = () => {
     const id = scan();
-    if (id !== undefined) void client.operationCancel(id).catch(props.session.report);
+    if (id === undefined) return;
+    cancelledId = id;
+    void client.operationCancel(id).catch(props.session.report);
   };
 
   return (
@@ -415,13 +422,29 @@ export function RecoveryView(props: { session: RepoSession; tab: RecoveryTab; on
   const restore = createRestoreActions(props.session);
   createEffect(on(() => props.tab, setTab, { defer: true }));
 
+  let tabList: HTMLDivElement | undefined;
+  const onTabKeyDown = (event: KeyboardEvent) => {
+    const current = TABS.findIndex((entry) => entry.id === tab());
+    let next = -1;
+    if (event.key === "ArrowRight") next = (current + 1) % TABS.length;
+    else if (event.key === "ArrowLeft") next = (current - 1 + TABS.length) % TABS.length;
+    else if (event.key === "Home") next = 0;
+    else if (event.key === "End") next = TABS.length - 1;
+    if (next < 0) return;
+    const target = TABS[next];
+    if (target === undefined) return;
+    event.preventDefault();
+    setTab(target.id);
+    queueMicrotask(() => tabList?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus());
+  };
+
   return (
     <section
       class="panel rpanel"
       aria-label="Recovery"
       tabindex="-1"
       onKeyDown={(event) => {
-        if (event.key === "Escape" && !(event.target instanceof HTMLInputElement) && !(event.target instanceof HTMLSelectElement)) {
+        if (event.key === "Escape" && !(event.target instanceof HTMLInputElement) && !(event.target instanceof HTMLTextAreaElement) && !(event.target instanceof HTMLSelectElement)) {
           event.preventDefault();
           props.onClose();
         }
@@ -442,10 +465,10 @@ export function RecoveryView(props: { session: RepoSession; tab: RecoveryTab; on
             <For each={RECOVERY_LIMITS}>{(line) => <li>{line}</li>}</For>
           </ul>
         </div>
-        <div class="segmented" role="tablist" aria-label="Recovery sources">
+        <div ref={tabList} class="segmented" role="tablist" aria-label="Recovery sources" onKeyDown={onTabKeyDown}>
           <For each={TABS}>
             {(entry) => (
-              <button type="button" role="tab" aria-selected={tab() === entry.id} classList={{ on: tab() === entry.id }} onClick={() => setTab(entry.id)}>
+              <button type="button" role="tab" aria-selected={tab() === entry.id} tabindex={tab() === entry.id ? 0 : -1} classList={{ on: tab() === entry.id }} onClick={() => setTab(entry.id)}>
                 <Icon name={entry.icon} />
                 {entry.label}
               </button>

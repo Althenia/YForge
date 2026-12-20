@@ -77,7 +77,11 @@ export function RepositoryTab(props: { path: string; onSettled?: () => void }) {
           </div>
         )}
       </Show>
-      <Show when={ready()}>{(view) => <Workspace view={view()} geometry={geometry()} onSettled={props.onSettled} />}</Show>
+      <Show when={ready()}>{(view) => (
+        <Show keyed when={app.profileScope()}>
+          {(_scope) => <Workspace view={view()} geometry={geometry()} onSettled={props.onSettled} />}
+        </Show>
+      )}</Show>
     </>
   );
 }

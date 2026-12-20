@@ -1,4 +1,6 @@
 import { createMemo, createSignal, For, Index, Show, type JSX } from "solid-js";
+import { changedFileCount } from "../state/fileOps";
+import { selectedShas } from "../state/selection";
 import { basename } from "../format";
 import type { RefKind } from "../ipc/bindings/RefKind";
 import type { RemoteInfo } from "../ipc/bindings/RemoteInfo";
@@ -76,7 +78,12 @@ function TreeLines(props: { depth: number }) {
 
 const withConflict = (text: string, conflict: Conflict | undefined) => (conflict === undefined ? text : `${text}, conflict with ${conflict.target}`);
 
+export type WorkspaceDestination = "history" | "changes" | "contributors" | "filelog" | "blame" | "merge" | "recompose" | "squash" | "rebase";
+
 export function Sidebar(props: {
+  destination?: WorkspaceDestination;
+  onNavigate?: (destination: WorkspaceDestination) => void;
+  navigationBlock?: string;
   snapshot: RepoSnapshot;
   actions: RepoActions;
   worktrees: WorktreeActions;
@@ -134,6 +141,32 @@ export function Sidebar(props: {
     return { ahead: counts?.ahead ?? 0, behind: counts?.behind ?? 0 };
   };
 
+  const changeCount = () => changedFileCount(snapshot().files);
+  const blocked = (id: WorkspaceDestination) => {
+    if (props.navigationBlock) return props.navigationBlock;
+    if (id === "merge") return snapshot().files.some((entry) => entry.area === "conflicted") ? undefined : "No unresolved files";
+    if (id === "changes" || id === "history") return undefined;
+    if (snapshot().head.kind === "unborn") return "Make a first commit first";
+    if (id === "contributors" || id === "filelog" || id === "blame") return undefined;
+    if (snapshot().operation) return "Finish or abort the current operation first";
+    const count = selectedShas(props.selection).length;
+    if (id === "squash" && count < 2) return "Select at least two consecutive commits in History";
+    if (id === "rebase" && count !== 1) return "Select the first commit to edit in History";
+    return undefined;
+  };
+  const Destination = (entry: { id: WorkspaceDestination; icon: IconName; title: string; count?: number }) => (
+    <Show when={fits(entry.title)}>
+      <button type="button" class="workspace-link" aria-label={entry.count === undefined ? undefined : entry.title} aria-current={props.destination === entry.id ? "page" : undefined}
+        disabled={blocked(entry.id) !== undefined} data-tip={blocked(entry.id)} aria-description={blocked(entry.id)}
+        onClick={() => {
+          if (!docked()) closeSidebar();
+          props.onNavigate?.(entry.id);
+        }}>
+        <Icon name={entry.icon} />{entry.title}
+        <Show when={entry.count !== undefined}><span class="count">{entry.count}</span></Show>
+      </button>
+    </Show>
+  );
   const visibleBranches = createMemo(() => snapshot().branches.filter((name) => fits(name)));
   const foldersFor = () => (filtering() ? NO_FOLDERS : collapsedFolders());
   const remoteBranchesByName = createMemo(() => {
@@ -727,12 +760,17 @@ export function Sidebar(props: {
           <button type="button" class="icon-btn sidebar-close" {...tip("Close repository sidebar")} onClick={closeSidebar}><Icon name="close" /></button>
         </Show>
       </Show>
+      <Show when={props.onNavigate && (docked() || expanded())}>
+        <button type="button" class="workspace-link repo-location" title={snapshot().root} onClick={() => app.openLaunchpad()}>
+          <Icon name="folder" /><span>{basename(snapshot().root)}</span><Icon name="chevron" />
+        </button>
+      </Show>
       <label class="input sfilter">
         <Icon name="search" />
         <input
           type="text"
           aria-label="Filter sidebar"
-          placeholder="Filter"
+          placeholder="Filter sidebar"
           value={filter()}
           onInput={(event) => setFilter(event.currentTarget.value)}
           onKeyDown={(event) => {
@@ -745,6 +783,129 @@ export function Sidebar(props: {
         />
       </label>
       <div class="sidebar-body" ref={body}>
+        <Show when={props.onNavigate}>
+          <nav aria-label="Workspace">
+            <Destination id="history" title="History" icon="history" />
+            <Destination id="changes" title="Changes" icon="changes" count={changeCount()} />
+            <Show when={props.platform?.matched() === undefined && fits("Pull requests")}>
+              <button type="button" class="workspace-link" onClick={() => app.openSettings("platforms")} data-tip="Connect a platform to see pull requests">
+                <Icon name="pullrequest" />Pull requests<Icon name="plug" />
+              </button>
+            </Show>
+          </nav>
+        </Show>
+        <Show when={props.platform?.matched() !== undefined ? props.platform : undefined} keyed>
+          {(platform) => (
+            <Section
+              id="pulls"
+              icon="pullrequest"
+              title="Pull requests"
+              total={platform.pullsTotal()}
+              shown={visiblePulls().length}
+              add={{ label: "New pull request", run: () => void platform.openCompose() }}
+            >
+              <For each={visiblePulls()}>
+                {(pull) => {
+                  const state = () => prStateView(pull.state);
+                  const select = () => props.onSelectPull?.(pull.number);
+                  return (
+                    <NavRow
+                      id={`pull:${pull.number}`}
+                      title={`#${pull.number} ${pull.title}`}
+                      label={`Pull request #${pull.number}: ${pull.title}, by ${pull.author}, ${pull.source_ref} to ${pull.target_ref}, ${state().label}`}
+                      current={props.selection?.kind === "pull" && props.selection.number === pull.number}
+                      pull
+                      depth={1}
+                      tree
+                      onClick={select}
+                      onActivate={select}
+                      onOpen={(anchor) => openPullMenu(pull, anchor)}
+                      onMenu={(anchor) => openPullMenu(pull, anchor)}
+                    >
+                      <span class="pull-main">
+                        <span class="pull-line">
+                          <span class="pull-state" classList={{ ok: state().tone === "ok", info: state().tone === "info", danger: state().tone === "danger" }} role="img" {...tip(state().label, undefined, state().label)}>
+                            <Icon name={state().icon} />
+                          </span>
+                          <span class="pull-number">#{pull.number}</span>
+                          <span class="name">{pull.title}</span>
+                          <Show when={props.jira}>{(jira) => <IssueChips keys={jira().chips.keysFor(pullText(pull))} lookup={jira().chips.lookup} />}</Show>
+                        </span>
+                        <span class="pull-sub">
+                          <AuthorBadge name={pull.author} />
+                          <span class="pull-by">
+                            {pull.author} · <span class="ref">{pull.source_ref}</span> → <span class="ref">{pull.target_ref}</span>
+                          </span>
+                        </span>
+                      </span>
+                      <span class="acts">
+                        <button
+                          type="button"
+                          class="icon-btn dense"
+                          tabindex="-1"
+                          {...tip("Open in browser", undefined, `Open pull request #${pull.number} in browser`)}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            platform.openInBrowser(pull);
+                          }}
+                        >
+                          <Icon name="open" />
+                        </button>
+                        <button
+                          type="button"
+                          class="icon-btn dense"
+                          tabindex="-1"
+                          aria-disabled={pull.state !== "open"}
+                          {...tip(pull.state === "open" ? "Merge pull request…" : `Already ${pull.state}`, undefined, `Merge pull request #${pull.number}`)}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            platform.requestMerge(pull);
+                          }}
+                        >
+                          <Icon name="merge" />
+                        </button>
+                      </span>
+                    </NavRow>
+                  );
+                }}
+              </For>
+              <Show when={platform.failure()}>
+                {(problem) => (
+                  <div class="pull-note error" role="alert">
+                    <span>{problem().message}</span>
+                    <Show when={problem().action}>
+                      <button type="button" class="btn sm" onClick={platform.editConnection}>
+                        Edit connection
+                      </button>
+                    </Show>
+                  </div>
+                )}
+              </Show>
+              <Show when={platform.failure() === undefined && platform.pulls().length === 0 && !platform.loading()}>
+                <div class="pull-note" role="status">
+                  {platform.listState() === "open" ? "No open pull requests" : "No pull requests"}
+                </div>
+              </Show>
+              <Show when={platform.pullsCappedText()}>{(text) => <div class="pull-note" role="status">{text()}</div>}</Show>
+              <button type="button" class="srow pull-filter" onClick={() => platform.setListState(platform.listState() === "open" ? "all" : "open")}>
+                {platform.listState() === "open" ? "Show merged and closed" : "Show open only"}
+              </button>
+            </Section>
+          )}
+        </Show>
+        <Show when={props.onNavigate}>
+          <nav aria-label="Inspect and edit">
+            <Destination id="contributors" title="Contributors" icon="identity" />
+            <h3>Inspect &amp; edit</h3>
+            <Destination id="filelog" title="File history" icon="file" />
+            <Destination id="blame" title="Blame" icon="identity" />
+            <Destination id="merge" title="Merge tool" icon="merge" />
+            <Destination id="recompose" title="Recompose" icon="recompose" />
+            <Destination id="squash" title="Squash" icon="squash" />
+            <Destination id="rebase" title="Interactive rebase" icon="rebase" />
+            <h3>Repository</h3>
+          </nav>
+        </Show>
         <Section id="branches" icon="branch" title="Branches" total={snapshot().branches.length} shown={visibleBranches().length}>
           <VirtualRows as="div" items={localRows()} scroller={() => body} estimate={listRowHeight()} keepIndex={keepIn(BRANCHES_LIST)} reveal={revealIn(BRANCHES_LIST)} measured>
             {localRow}
@@ -868,6 +1029,13 @@ export function Sidebar(props: {
             )}
           </For>
         </Section>
+        <HooksSection
+          root={snapshot().root}
+          expanded={isSectionOpen(props.uiPrefs.prefs(), "hooks")}
+          onToggle={() => props.uiPrefs.update((current) => toggleSection(current, "hooks"))}
+          filter={filter()}
+          commitMessage={props.commitMessage ?? (() => "")}
+        />
         <GitFlowSection
           root={snapshot().root}
           head={currentBranch()}
@@ -876,112 +1044,6 @@ export function Sidebar(props: {
           filter={filter()}
         />
         <SubmoduleSection root={snapshot().root} expanded={isSectionOpen(props.uiPrefs.prefs(), "submodules")} onToggle={() => props.uiPrefs.update((current) => toggleSection(current, "submodules"))} filter={filter()} />
-        <HooksSection
-          root={snapshot().root}
-          expanded={isSectionOpen(props.uiPrefs.prefs(), "hooks")}
-          onToggle={() => props.uiPrefs.update((current) => toggleSection(current, "hooks"))}
-          filter={filter()}
-          commitMessage={props.commitMessage ?? (() => "")}
-        />
-        <Show when={props.platform?.matched() !== undefined ? props.platform : undefined} keyed>
-          {(platform) => (
-            <Section
-              id="pulls"
-              icon="pullrequest"
-              title="Pull requests"
-              total={platform.pullsTotal()}
-              shown={visiblePulls().length}
-              add={{ label: "New pull request", run: () => void platform.openCompose() }}
-            >
-              <For each={visiblePulls()}>
-                {(pull) => {
-                  const state = () => prStateView(pull.state);
-                  const select = () => props.onSelectPull?.(pull.number);
-                  return (
-                    <NavRow
-                      id={`pull:${pull.number}`}
-                      title={`#${pull.number} ${pull.title}`}
-                      label={`Pull request #${pull.number}: ${pull.title}, by ${pull.author}, ${pull.source_ref} to ${pull.target_ref}, ${state().label}`}
-                      current={props.selection?.kind === "pull" && props.selection.number === pull.number}
-                      pull
-                      depth={1}
-                      tree
-                      onClick={select}
-                      onActivate={select}
-                      onOpen={(anchor) => openPullMenu(pull, anchor)}
-                      onMenu={(anchor) => openPullMenu(pull, anchor)}
-                    >
-                      <span class="pull-main">
-                        <span class="pull-line">
-                          <span class="pull-state" classList={{ ok: state().tone === "ok", info: state().tone === "info", danger: state().tone === "danger" }} role="img" {...tip(state().label, undefined, state().label)}>
-                            <Icon name={state().icon} />
-                          </span>
-                          <span class="pull-number">#{pull.number}</span>
-                          <span class="name">{pull.title}</span>
-                          <Show when={props.jira}>{(jira) => <IssueChips keys={jira().chips.keysFor(pullText(pull))} lookup={jira().chips.lookup} />}</Show>
-                        </span>
-                        <span class="pull-sub">
-                          <AuthorBadge name={pull.author} />
-                          <span class="pull-by">
-                            {pull.author} · <span class="ref">{pull.source_ref}</span> → <span class="ref">{pull.target_ref}</span>
-                          </span>
-                        </span>
-                      </span>
-                      <span class="acts">
-                        <button
-                          type="button"
-                          class="icon-btn dense"
-                          tabindex="-1"
-                          {...tip("Open in browser", undefined, `Open pull request #${pull.number} in browser`)}
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            platform.openInBrowser(pull);
-                          }}
-                        >
-                          <Icon name="open" />
-                        </button>
-                        <button
-                          type="button"
-                          class="icon-btn dense"
-                          tabindex="-1"
-                          aria-disabled={pull.state !== "open"}
-                          {...tip(pull.state === "open" ? "Merge pull request…" : `Already ${pull.state}`, undefined, `Merge pull request #${pull.number}`)}
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            platform.requestMerge(pull);
-                          }}
-                        >
-                          <Icon name="merge" />
-                        </button>
-                      </span>
-                    </NavRow>
-                  );
-                }}
-              </For>
-              <Show when={platform.failure()}>
-                {(problem) => (
-                  <div class="pull-note error" role="alert">
-                    <span>{problem().message}</span>
-                    <Show when={problem().action}>
-                      <button type="button" class="btn sm" onClick={platform.editConnection}>
-                        Edit connection
-                      </button>
-                    </Show>
-                  </div>
-                )}
-              </Show>
-              <Show when={platform.failure() === undefined && platform.pulls().length === 0 && !platform.loading()}>
-                <div class="pull-note" role="status">
-                  {platform.listState() === "open" ? "No open pull requests" : "No pull requests"}
-                </div>
-              </Show>
-              <Show when={platform.pullsCappedText()}>{(text) => <div class="pull-note" role="status">{text()}</div>}</Show>
-              <button type="button" class="srow pull-filter" onClick={() => platform.setListState(platform.listState() === "open" ? "all" : "open")}>
-                {platform.listState() === "open" ? "Show merged and closed" : "Show open only"}
-              </button>
-            </Section>
-          )}
-        </Show>
         <Show when={props.jira?.state.connected() ? props.jira : undefined} keyed>
           {(jira) => (
             <Section

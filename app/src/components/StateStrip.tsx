@@ -7,7 +7,8 @@ import type { RepoSnapshot } from "../ipc/bindings/RepoSnapshot";
 import { client } from "../ipc/client";
 import { useApp } from "../state/app";
 import { useNow } from "../state/clock";
-import { statusIcon, statusWord } from "../state/changes";
+import { stagedFileCount, statusIcon, statusWord } from "../state/changes";
+import { changedFileCount } from "../state/fileOps";
 import { conflictLabel, firstConflict, operationButtons, operationSummary, operationTitle, stepLabel } from "../state/operationModel";
 import { createPendingIndicator } from "../state/pending";
 import { repoKeys } from "../state/queryKeys";
@@ -58,7 +59,16 @@ function HeadChip(props: { snapshot: RepoSnapshot; actions: RepoActions; onRevea
           HEAD
           {(() => {
             const value = head();
-            if (value.kind === "branch") return <span class="ref">{value.name}</span>;
+            if (value.kind === "branch") {
+              return (
+                <>
+                  <span class="ref">{value.name}</span>
+                  <Show when={value.sha !== ""}>
+                    <span class="head-sha mono">{value.sha.slice(0, 7)}</span>
+                  </Show>
+                </>
+              );
+            }
             if (value.kind === "detached") return <span>detached at <span class="ref">{value.sha.slice(0, 7)}</span></span>;
             return null;
           })()}
@@ -124,11 +134,25 @@ function DetachedAction(props: { head: RepoSnapshot["head"]; actions: RepoAction
 
 function ChangesChip(props: { snapshot: RepoSnapshot; onOpen: () => void }) {
   const present = () => countStatuses.filter((key) => props.snapshot.counts[key] > 0);
+  const totalFiles = () => {
+    const unique = changedFileCount(props.snapshot.files);
+    if (unique > 0) return unique;
+    return countStatuses.reduce((sum, key) => sum + props.snapshot.counts[key], 0);
+  };
+  const stagedFiles = () => stagedFileCount(props.snapshot.files);
+  const summary = () => {
+    const total = totalFiles();
+    if (total === 0) return undefined;
+    const base = `${total.toLocaleString("en-US")} ${total === 1 ? "file" : "files"}`;
+    const staged = stagedFiles();
+    return staged > 0 ? `${base} · ${staged.toLocaleString("en-US")} staged` : base;
+  };
   return (
     <button type="button" class="chip" onClick={props.onOpen}>
       <Icon name="changes" />
       Changes
       <Show when={present().length > 0} fallback={<span>clean</span>}>
+        <Show when={summary()}>{(text) => <span class="changes-summary">{text()}</span>}</Show>
         <For each={present()}>
           {(key) => (
             <span class={`st st-${key}`} role="img" aria-label={`${statusWord[key]}: ${props.snapshot.counts[key]}`} data-tip={statusWord[key]}>

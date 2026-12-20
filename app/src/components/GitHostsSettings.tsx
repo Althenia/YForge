@@ -11,6 +11,7 @@ import { GIT_HOST_PROVIDERS, IDENTITY_ORDER, keyLine, SIGN_IN_METHODS, signInSta
 import { appKeys, gitHostKeys } from "../state/queryKeys";
 import { useQuery } from "../state/query";
 import { createSettled } from "../state/settled";
+import { settingAnchor } from "../state/settingsSearch";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { Icon } from "./Icon";
 import { Select } from "./Select";
@@ -570,7 +571,7 @@ export function GitHostsSettings() {
       keyed
       fallback={
         <>
-          <div class="provider-head-row">
+          <div class="provider-head-row" id={settingAnchor("git-hosts")} tabindex={-1}>
             <h2>Git hosts</h2>
             <button type="button" class="btn" classList={{ primary: empty() }} onClick={() => setEditor({ kind: "add" })}>
               <Icon name="plus" />

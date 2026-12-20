@@ -30,6 +30,7 @@ import { Icon } from "./Icon";
 import { Select, type SelectOption } from "./Select";
 
 export type JiraBoardProps = {
+  scope?: object;
   repoPath: string;
   connections: readonly JiraConnection[];
   branches: readonly string[];
@@ -71,22 +72,58 @@ function findMatchingTransition(
   return undefined;
 }
 
+type JiraBoardContext = {
+  userConnectionId: string | undefined;
+  userBoardId: number | undefined;
+  sprintChoice: string | undefined;
+  assignedToMe: boolean;
+  linkedToRepo: boolean;
+  query: string;
+};
+
+const jiraBoardContext = new WeakMap<object, Map<string, JiraBoardContext>>();
+
+function readBoardContext(clientKey: object, repoPath: string): JiraBoardContext | undefined {
+  return jiraBoardContext.get(clientKey)?.get(repoPath);
+}
+
+function writeBoardContext(clientKey: object, repoPath: string, value: JiraBoardContext): void {
+  let byRepo = jiraBoardContext.get(clientKey);
+  if (byRepo === undefined) {
+    byRepo = new Map();
+    jiraBoardContext.set(clientKey, byRepo);
+  }
+  byRepo.set(repoPath, value);
+}
+
 export function JiraBoard(props: JiraBoardProps) {
   const queryClient = useQueryClient();
   const now = useNow();
+  const saved = readBoardContext(props.scope ?? queryClient, props.repoPath);
 
-  const [userConnectionId, setUserConnectionId] = createSignal<string | undefined>();
-  const [userBoardId, setUserBoardId] = createSignal<number | undefined>();
-  const [sprintChoice, setSprintChoice] = createSignal<string | undefined>();
-  const [assignedToMe, setAssignedToMe] = createSignal(false);
-  const [linkedToRepo, setLinkedToRepo] = createSignal(false);
-  const [query, setQuery] = createSignal("");
+  const [userConnectionId, setUserConnectionId] = createSignal<string | undefined>(saved?.userConnectionId);
+  const [userBoardId, setUserBoardId] = createSignal<number | undefined>(saved?.userBoardId);
+  const [sprintChoice, setSprintChoice] = createSignal<string | undefined>(saved?.sprintChoice);
+  const [assignedToMe, setAssignedToMe] = createSignal(saved?.assignedToMe ?? false);
+  const [linkedToRepo, setLinkedToRepo] = createSignal(saved?.linkedToRepo ?? false);
+  const [query, setQuery] = createSignal(saved?.query ?? "");
   const [syncing, setSyncing] = createSignal(false);
   const [outboxBusy, setOutboxBusy] = createSignal(false);
   const [movingKey, setMovingKey] = createSignal<string | undefined>();
   const [draggingKey, setDraggingKey] = createSignal<string | undefined>();
   const [dragOverColumn, setDragOverColumn] = createSignal<string | undefined>();
   const [boardError, setBoardError] = createSignal<string | undefined>();
+
+  createEffect(() => {
+    writeBoardContext(props.scope ?? queryClient, props.repoPath, {
+      userConnectionId: userConnectionId(),
+      userBoardId: userBoardId(),
+      sprintChoice: sprintChoice(),
+      assignedToMe: assignedToMe(),
+      linkedToRepo: linkedToRepo(),
+      query: query(),
+    });
+  });
 
   const enabledConnections = createMemo(() => props.connections.filter((connection) => connection.enabled !== false));
 
@@ -110,7 +147,7 @@ export function JiraBoard(props: JiraBoardProps) {
     return binding.project_keys[0] ?? null;
   });
 
-  const boardsQuery = useQuery(() => jiraBoardsOptions(selectedConnectionId(), boundProjectKey(), selectedConnectionId() !== ""));
+  const boardsQuery = useQuery(() => jiraBoardsOptions(selectedConnectionId(), boundProjectKey(), selectedConnectionId() !== "" && !bindingQuery.isPending));
 
   const effectiveBoardId = createMemo<number | null>(() => {
     const explicit = userBoardId();
@@ -131,7 +168,7 @@ export function JiraBoard(props: JiraBoardProps) {
   });
 
   const snapshotQuery = useQuery(() =>
-    jiraBoardSnapshotOptions(selectedConnectionId(), effectiveBoardId(), requestedSprintId(), selectedConnectionId() !== ""),
+    jiraBoardSnapshotOptions(selectedConnectionId(), effectiveBoardId(), requestedSprintId(), selectedConnectionId() !== "" && !bindingQuery.isPending && !boardsQuery.isPending),
   );
 
   createEffect(
@@ -355,6 +392,15 @@ export function JiraBoard(props: JiraBoardProps) {
     void moveIssueToColumn(issue, targetColumn);
   };
 
+  const hasActiveFilters = () => query().trim() !== "" || assignedToMe() || linkedToRepo();
+  const clearFilters = () => {
+    setQuery("");
+    setAssignedToMe(false);
+    setLinkedToRepo(false);
+  };
+  const visibleIssueCount = createMemo(() => columns().reduce((sum, col) => sum + col.issues.length, 0));
+  const snapshotFailure = () => (snapshotQuery.error == null ? undefined : platformFailure(snapshotQuery.error).message);
+
   return (
     <section class="panel jira-board" aria-label="Jira board">
       <Show
@@ -401,6 +447,12 @@ export function JiraBoard(props: JiraBoardProps) {
                 placeholder="Filter issues…"
                 value={query()}
                 onInput={(event) => setQuery(event.currentTarget.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Escape" && query() !== "") {
+                    event.preventDefault();
+                    setQuery("");
+                  }
+                }}
               />
             </label>
             <button
@@ -447,6 +499,10 @@ export function JiraBoard(props: JiraBoardProps) {
           </div>
         </header>
 
+        <Show when={syncing() || snapshotQuery.isFetching || outboxBusy()}>
+          <div class="connected-pending-bar" aria-hidden="true" />
+        </Show>
+
         <Show when={pendingOutboxCount() > 0 || failedOutboxCount() > 0 || firstOutboxError() !== null}>
           <div
             class="jira-board-outbox-banner"
@@ -489,10 +545,27 @@ export function JiraBoard(props: JiraBoardProps) {
           )}
         </Show>
 
+        <Show when={snapshotFailure()}>
+          {(message) => (
+            <div class="jira-board-error jira-banner-danger" role="alert">
+              <Icon name="warning" size={14} />
+              <span class="jira-board-outbox-text">{message()}</span>
+              <div class="jira-outbox-actions">
+                <button type="button" class="btn sm" onClick={() => void snapshotQuery.refetch()}>
+                  Retry
+                </button>
+                <button type="button" class="btn sm" onClick={props.onOpenSettings}>
+                  Open Jira settings
+                </button>
+              </div>
+            </div>
+          )}
+        </Show>
+
         <Show
-          when={!snapshotQuery.isPending || snapshotQuery.data !== undefined}
+          when={!snapshotQuery.isPending || snapshotQuery.data !== undefined || snapshotFailure() !== undefined}
           fallback={
-            <div class="jira-board-loading" role="status">
+            <div class="jira-board-loading" role="status" aria-busy="true">
               Loading board…
             </div>
           }
@@ -500,11 +573,21 @@ export function JiraBoard(props: JiraBoardProps) {
           <Show
             when={columns().length > 0}
             fallback={
-              <div class="jira-board-empty">
-                <p class="field-note">No board columns synced yet. Run Sync now to load this board.</p>
-              </div>
+              <Show when={snapshotFailure() === undefined}>
+                <div class="jira-board-empty">
+                  <p class="field-note">No board columns synced yet. Run Sync now to load this board.</p>
+                </div>
+              </Show>
             }
           >
+            <Show when={hasActiveFilters() && visibleIssueCount() === 0}>
+              <div class="jira-filter-empty" role="status">
+                <span>No issues match the current filters.</span>
+                <button type="button" class="btn sm" onClick={clearFilters}>
+                  Clear filters
+                </button>
+              </div>
+            </Show>
             <div class="jira-board-columns">
               <For each={columns()}>
                 {(column, colIndex) => (
@@ -574,9 +657,29 @@ export function JiraBoard(props: JiraBoardProps) {
                                     event.preventDefault();
                                     void moveIssueToColumn(issue, target);
                                   }
-                                } else if (event.key === "Enter" && event.target === event.currentTarget) {
+                                } else if ((event.key === "Enter" || event.key === " ") && event.target === event.currentTarget) {
                                   event.preventDefault();
                                   props.onSelectIssue(issue.key, selectedConnectionId());
+                                } else if ((event.key === "ArrowDown" || event.key === "ArrowUp") && event.target === event.currentTarget) {
+                                  const columnEl = event.currentTarget.closest(".jira-column-list");
+                                  const cards = columnEl ? [...columnEl.querySelectorAll<HTMLElement>(".jira-card")] : [];
+                                  const idx = cards.indexOf(event.currentTarget);
+                                  const nextCard = cards[idx + (event.key === "ArrowDown" ? 1 : -1)];
+                                  if (nextCard !== undefined) {
+                                    event.preventDefault();
+                                    nextCard.focus();
+                                  }
+                                } else if ((event.key === "ArrowLeft" || event.key === "ArrowRight") && event.target === event.currentTarget) {
+                                  const boardEl = event.currentTarget.closest(".jira-board-columns");
+                                  const cols = boardEl ? [...boardEl.querySelectorAll<HTMLElement>(".jira-column")] : [];
+                                  const currentCol = event.currentTarget.closest<HTMLElement>(".jira-column");
+                                  const colIdx = currentCol ? cols.indexOf(currentCol) : -1;
+                                  const targetCol = cols[colIdx + (event.key === "ArrowRight" ? 1 : -1)];
+                                  const targetCard = targetCol?.querySelector<HTMLElement>(".jira-card");
+                                  if (targetCard !== undefined && targetCard !== null) {
+                                    event.preventDefault();
+                                    targetCard.focus();
+                                  }
                                 }
                               }}
                             >

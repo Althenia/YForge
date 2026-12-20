@@ -51,3 +51,28 @@ export function graphColumnSizing(geometry: Geometry, lanes: number, saved: Part
     sha: size("sha"),
   };
 }
+
+export function visibleOptionalColumns(
+  visibility: Record<OptionalColumn, boolean>,
+  saved: Partial<Record<ResizableColumn, number>>,
+  geometry: Geometry,
+  lanes: number,
+  panelWidth: number,
+  wide: boolean,
+): Record<OptionalColumn, boolean> {
+  if (!wide) return { author: false, date: false, sha: false };
+  if (panelWidth <= 0) return { ...visibility };
+  const refs = saved.refs ?? geometry.refColumn;
+  const minGraph = Math.max(geometry.graphColumn, geometry.gutter + lanes * geometry.pitch);
+  let budget = panelWidth - refs - minGraph - geometry.messageColumnMin - geometry.hitMin;
+  const shown: Record<OptionalColumn, boolean> = { author: false, date: false, sha: false };
+  for (const id of OPTIONAL_COLUMNS) {
+    if (!visibility[id]) continue;
+    const width = saved[id] ?? defaultColumnSize(id, geometry);
+    if (width <= budget) {
+      shown[id] = true;
+      budget -= width;
+    }
+  }
+  return shown;
+}

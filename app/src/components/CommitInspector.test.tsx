@@ -441,6 +441,14 @@ describe("author badge", () => {
 
   const rowOf = (host: HTMLElement, label: string) => [...host.querySelectorAll(".mrow")].find((row) => row.querySelector(".k")?.textContent === label) as HTMLElement;
 
+
+  it("distinguishes co-author trailers from body examples, author and committer", async () => {
+    const { host } = mount(OLDER, { body: "Co-authored-by: Example <fake@local>\n\nDetails.\n\nCo-authored-by: Quinn <q@local>\nSigned-off-by: Jo <j@local>" });
+    await flush(20);
+    expect(rowOf(host, "Co-author")?.textContent).toContain("Quinn");
+    expect(host.querySelectorAll('.mrow [title="fake@local"]')).toHaveLength(0);
+  });
+
   it("shows the author badge beside the author and nothing beside the committer", async () => {
     const { host } = mount(OLDER, { author: grace });
     await flush(60);

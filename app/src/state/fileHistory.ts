@@ -48,6 +48,34 @@ export function blameRows(runs: readonly BlameRun[]): BlameRow[] {
   return runs.flatMap((run, index) => run.lines.map((text, at) => ({ text, run: index, first: at === 0 })));
 }
 
+export function clampLine(line: number, total: number): number | undefined {
+  if (total <= 0 || !Number.isFinite(line)) return undefined;
+  return Math.min(Math.max(Math.trunc(line), 1), total);
+}
+
+export function stepLine(current: number | undefined, total: number, key: string): number | undefined {
+  if (total <= 0) return undefined;
+  const last = total;
+  const index = clampLine(current ?? 0, total);
+  if (key === "ArrowDown") return current === undefined ? 1 : Math.min((index ?? 1) + 1, last);
+  if (key === "ArrowUp") return current === undefined ? 1 : Math.max((index ?? 1) - 1, 1);
+  if (key === "Home") return 1;
+  if (key === "End") return last;
+  return undefined;
+}
+
+export function blameLineInfo(
+  runs: readonly BlameRun[],
+  rows: readonly BlameRow[],
+  line: number | undefined,
+): { line: number; text: string; run: BlameRun } | undefined {
+  if (line === undefined || line < 1 || line > rows.length) return undefined;
+  const row = rows[line - 1];
+  const run = row === undefined ? undefined : runs[row.run];
+  if (row === undefined || run === undefined) return undefined;
+  return { line, text: row.text, run };
+}
+
 export function createFileHistory(session: RepoSession, request: FileHistoryRequest) {
   const path = session.path;
   const history = useQuery(() => ({

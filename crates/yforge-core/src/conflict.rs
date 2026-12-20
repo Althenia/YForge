@@ -10,14 +10,14 @@ use crate::stage;
 
 const LS_FILES_COMMAND: &str = "git ls-files --unmerged";
 
-enum Marker {
+pub(crate) enum Marker {
     Start,
     Base,
     Divider,
     End,
 }
 
-fn marker(line: &str) -> Option<Marker> {
+pub(crate) fn marker(line: &str) -> Option<Marker> {
     let is = |sigil: &str| line == sigil || line.starts_with(&format!("{sigil} "));
     if is("<<<<<<<") {
         Some(Marker::Start)

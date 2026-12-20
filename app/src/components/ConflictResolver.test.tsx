@@ -401,6 +401,18 @@ describe("conflict resolver", () => {
     expect(calls.some((call) => call.cmd === "conflict_resolve")).toBe(false);
   });
 
+  it("blocks Mark resolved when indented conflict markers remain", async () => {
+    const { output, markButton, calls, tick } = await mountResolver(twoRegions);
+
+    type(output(), "  <<<<<<< main\n  npm start\n  =======\n  node app.js\n  >>>>>>> origin/main");
+    await tick();
+    expect(markButton()?.disabled).toBe(true);
+    markButton()?.click();
+    await tick();
+
+    expect(calls.some((call) => call.cmd === "conflict_resolve")).toBe(false);
+  });
+
   it("saves exactly the hand-edited Output, in the file's line endings, once no markers remain", async () => {
     const crlf: ConflictFile = { ...twoRegions, eol: "\r\n" };
     const { output, markButton, host, calls, tick } = await mountResolver(crlf);
@@ -417,7 +429,7 @@ describe("conflict resolver", () => {
 
   it("keeps hand edits and choices when the file is read again with the same content, and reloads when the content changed", async () => {
     let served: ConflictFile = twoRegions;
-    const { output, box, tick, session } = await mountResolver(() => structuredClone(served));
+    const { host, output, box, tick, session } = await mountResolver(() => structuredClone(served));
     const refetch = async () => {
       await session.queryClient.invalidateQueries({ queryKey: ["conflict", "/r", "README.md"] });
       await tick();
@@ -436,6 +448,10 @@ describe("conflict resolver", () => {
     await refetch();
 
     expect(output()?.value).toBe(["# changed", "<<<<<<< main", "a", "=======", "b", ">>>>>>> origin/main"].join("\n"));
+    expect(host.querySelector(".mt-out .note")?.textContent).toContain("changed on disk");
+    buttonNamed(host, "Restore my text")?.click();
+    await tick();
+    expect(output()?.value).toBe("kept by hand");
   });
 
   it("rebuilds the Output from the choices when a side is picked after a hand edit, and offers Undo in place", async () => {
@@ -457,6 +473,21 @@ describe("conflict resolver", () => {
     expect(output()?.value).toBe("my own text");
     expect(box("Yours", 1)?.getAttribute("aria-checked")).toBe("false");
     expect(host.querySelector(".mt-out .note")).toBeNull();
+  });
+
+  it("recovers manual output after consecutive side changes without leaving stale selections", async () => {
+    const { output, box, host, tick } = await mountResolver(twoRegions);
+    type(output(), "handwritten result");
+    await tick();
+    box("Yours", 0)?.click();
+    await tick();
+    box("Theirs", 1)?.click();
+    await tick();
+    buttonNamed(host, "Undo")?.click();
+    await tick();
+    expect(output()?.value).toBe("handwritten result");
+    expect(box("Yours", 0)?.getAttribute("aria-checked")).toBe("false");
+    expect(box("Theirs", 1)?.getAttribute("aria-checked")).toBe("false");
   });
 
   it("rebuilds without offering Undo when the Output was never edited by hand", async () => {
@@ -735,6 +766,68 @@ describe("conflict resolver", () => {
 
       expect(output()?.value).toBe(notesMarked);
       expect(buttonNamed(host, "Restore my text")).toBeUndefined();
+    });
+
+    it("keeps manual edits and picks per file when switching between conflicted files", async () => {
+      const [file, setFile] = createSignal("README.md");
+      const { output, box, press, tick } = await mountResolver((name) => (name === "README.md" ? twoRegions : notes), snapshot(), undefined, undefined, file);
+
+      press("1");
+      await tick();
+      type(output(), "manual readme edit");
+      await tick();
+
+      setFile("NOTES.md");
+      await tick();
+      await tick();
+      expect(output()?.value).toBe(notesMarked);
+      press("2");
+      await tick();
+      expect(output()?.value).toBe("theirs");
+      expect(box("Theirs", 0)?.getAttribute("aria-checked")).toBe("true");
+
+      setFile("README.md");
+      await tick();
+      await tick();
+      expect(output()?.value).toBe("manual readme edit");
+      expect(box("Yours", 0)?.getAttribute("aria-checked")).toBe("true");
+
+      setFile("NOTES.md");
+      await tick();
+      await tick();
+      expect(output()?.value).toBe("theirs");
+      expect(box("Theirs", 0)?.getAttribute("aria-checked")).toBe("true");
+    });
+
+    it("keeps Restore my text available when switching away after a disk change", async () => {
+      const [file, setFile] = createSignal("README.md");
+      let readme: ConflictFile = twoRegions;
+      const { host, output, tick, session } = await mountResolver((name) => (name === "README.md" ? structuredClone(readme) : notes), snapshot(), undefined, undefined, file);
+
+      type(output(), "saved manual text");
+      await tick();
+
+      readme = { ...twoRegions, segments: [{ kind: "text", lines: ["# changed v2"] }, { kind: "conflict", current: ["a"], incoming: ["b"], base: null }] };
+      await session.queryClient.invalidateQueries({ queryKey: ["conflict", "/r", "README.md"] });
+      await tick();
+      expect(host.querySelector(".mt-out .note")?.textContent).toContain("changed on disk");
+
+      readme = { ...twoRegions, segments: [{ kind: "text", lines: ["# changed v3"] }, { kind: "conflict", current: ["c"], incoming: ["d"], base: null }] };
+      await session.queryClient.invalidateQueries({ queryKey: ["conflict", "/r", "README.md"] });
+      await tick();
+
+      setFile("NOTES.md");
+      await tick();
+      await tick();
+      expect(buttonNamed(host, "Restore my text")).toBeUndefined();
+
+      setFile("README.md");
+      await tick();
+      await tick();
+      expect(host.querySelector(".mt-out .note")?.textContent).toContain("changed on disk");
+      buttonNamed(host, "Restore my text")?.click();
+      await tick();
+      expect(output()?.value).toBe("saved manual text");
     });
   });
 

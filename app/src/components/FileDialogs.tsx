@@ -71,9 +71,9 @@ export function CreateFileDialog(props: { submit: (name: string) => Promise<stri
   );
 }
 
-const titles: Record<FilePurpose, string> = { delete: "Delete file", view: "View file", edit: "Edit file" };
+const titles: Record<FilePurpose, string> = { delete: "Delete file", view: "View file", edit: "Edit file", history: "File history", blame: "Blame" };
 
-const actions: Record<FilePurpose, string> = { delete: "Continue", view: "View", edit: "Edit" };
+const actions: Record<FilePurpose, string> = { delete: "Continue", view: "View", edit: "Edit", history: "Open history", blame: "Open blame" };
 
 export function FilePickerDialog(props: { purpose: FilePurpose; files: readonly string[]; onChoose: (file: string) => void; onClose: () => void }) {
   const [file, setFile] = createSignal("");
@@ -93,7 +93,7 @@ export function FilePickerDialog(props: { purpose: FilePurpose; files: readonly 
             <span class="field-label">File</span>
             <Select label="File" value={file()} placeholder="Choose a file…" options={props.files.map((entry) => ({ value: entry, label: entry }))} onChange={setFile} />
           </div>
-          <p class="field-note">Tracked and untracked files in the working tree; ignored files are not listed.</p>
+          <p class="field-note">{props.purpose === "history" || props.purpose === "blame" ? "Tracked files in this repository." : "Tracked and untracked files in the working tree; ignored files are not listed."}</p>
         </Show>
         <div class="foot">
           <button type="button" class="btn" onClick={props.onClose}>

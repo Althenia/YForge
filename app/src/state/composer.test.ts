@@ -389,3 +389,69 @@ describe("committing as", () => {
     expect(commitIdentityLabel({ active: "gone", profiles: [] })).toBeUndefined();
   });
 });
+
+describe("isolated commit, amend, and stash drafts (S50)", () => {
+  it("keeps commit, amend, and stash drafts separate across toggles and tab switches", async () => {
+    mockIPC(() => ({ sha: "abc", summary: "HEAD subject", description: "HEAD body", pushed: false }));
+    const { composer, action } = commitFixture(1);
+
+    composer.setSummary("Feature work");
+    composer.setDescription("Commit body");
+    composer.setStashTitle("Parked work");
+    composer.setStashDescription("Stash body");
+
+    await action.toggleAmend(true);
+    expect([composer.amend(), composer.summary(), composer.description()]).toEqual([true, "HEAD subject", "HEAD body"]);
+
+    composer.setSummary("HEAD subject (fixed)");
+    composer.setDescription("HEAD body (fixed)");
+    composer.setTab("stash");
+    expect([composer.stashTitle(), composer.stashDescription()]).toEqual(["Parked work", "Stash body"]);
+
+    await action.toggleAmend(false);
+    expect([composer.amend(), composer.summary(), composer.description()]).toEqual([false, "Feature work", "Commit body"]);
+
+    await action.toggleAmend(true);
+    expect([composer.amend(), composer.summary(), composer.description()]).toEqual([true, "HEAD subject (fixed)", "HEAD body (fixed)"]);
+  });
+
+  it("clears only the submitted mode's draft on commit and amend", async () => {
+    mockIPC((cmd) => {
+      if (cmd === "amend_info") return { sha: "abc", summary: "Old", description: "Old body", pushed: false };
+      if (cmd === "commit") return "c0ffee";
+      return { root: "/r", head: { kind: "branch", name: "main", sha: "c0ffee" }, upstream: null };
+    });
+    const { composer, action } = commitFixture(1);
+
+    composer.setSummary("Next commit");
+    composer.setDescription("Next body");
+    composer.setStashTitle("Keep stash");
+    await action.toggleAmend(true);
+    composer.setSummary("Amended subject");
+    await action.submit();
+
+    expect([composer.amend(), composer.summary(), composer.description(), composer.stashTitle()]).toEqual([false, "Next commit", "Next body", "Keep stash"]);
+
+    await action.toggleAmend(true);
+    expect([composer.summary(), composer.description()]).toEqual(["Old", "Old body"]);
+  });
+
+  it("preserves a non-empty commit draft when HEAD moves during an edited amend", async () => {
+    mockIPC(() => ({ sha: "abc", summary: "Old subject", description: "Old body", pushed: false }));
+    const { composer, action } = commitFixture(1);
+    const [head, setHead] = createSignal<string | undefined>("abc");
+    const dispose = createRoot((done) => {
+      followHead(composer, head);
+      return done;
+    });
+    composer.setSummary("Commit draft");
+    composer.setDescription("Commit body");
+    await action.toggleAmend(true);
+    composer.setSummary("Edited amend");
+
+    setHead("def");
+
+    expect([composer.amend(), composer.summary(), composer.description()]).toEqual([false, "Commit draft", "Commit body"]);
+    dispose();
+  });
+});

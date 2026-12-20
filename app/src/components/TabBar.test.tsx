@@ -5,6 +5,7 @@ import type { ProfileList } from "../ipc/bindings/ProfileList";
 import type { TabGroup } from "../ipc/bindings/TabGroup";
 import { GROUPS_CANNOT_NEST } from "../state/tabs";
 import { repoKeys } from "../state/queryKeys";
+import { defaultAppUiPrefs } from "../state/appUiPrefs";
 import { defaultSettings } from "../state/settingsModel";
 import { TabBar } from "./TabBar";
 import { buttonNamed, flush, mountWithApp, type } from "./testkit";
@@ -28,6 +29,7 @@ async function mountBar({ tabs = ["/work/sample"], mains = {}, groups = [], acti
   mockIPC(
     (cmd, args) => {
       calls.push({ cmd, args: (args ?? {}) as Record<string, unknown> });
+      if (cmd === "app_ui_prefs_load") return defaultAppUiPrefs;
       if (cmd === "settings_load") return defaultSettings;
       if (cmd === "settings_save") {
         if (failSettings()) throw { kind: "internal", message: "Settings could not be written: disk full", output: null };
@@ -814,5 +816,49 @@ describe("tab bar with many tabs (S45)", () => {
 
     expect(seen.at(-1)).toBe(host.querySelectorAll('[role="tab"]')[49]?.closest(".tab"));
     delete (Element.prototype as unknown as Record<string, unknown>).scrollIntoView;
+  });
+});
+
+describe("v4 header mark, search trigger, and trailing controls", () => {
+  it("leads with the YForge mark and wordmark on the Launchpad button and keeps the search trigger in the tab bar", async () => {
+    const { host, app } = await mountBar({ tabs: ["/work/sample"] });
+
+    const launchpad = host.querySelector<HTMLButtonElement>('button.brand-btn[aria-label="Launchpad"]');
+    expect(launchpad).not.toBeNull();
+    expect(launchpad?.querySelector("img.brand-mark")).not.toBeNull();
+    expect(launchpad?.textContent).toContain("YForge");
+
+    const search = host.querySelector<HTMLButtonElement>('button.tabbar-search[aria-label="Open the command palette"]');
+    expect(search).not.toBeNull();
+    expect(search?.textContent).toContain("Search or run a command");
+    expect(search?.textContent).toContain("⌘K");
+    expect(app.paletteOpen()).toBe(false);
+
+    search?.click();
+    await flush();
+    expect(app.paletteOpen()).toBe(true);
+  });
+
+  it("toggles sidebar, inspector, and terminal from the header controls when a repository is active", async () => {
+    const { host, app } = await mountBar({ tabs: ["/work/sample"] });
+
+    const sidebar = host.querySelector<HTMLButtonElement>('button[aria-label="Toggle sidebar"]');
+    const inspector = host.querySelector<HTMLButtonElement>('button[aria-label="Toggle inspector"]');
+    const terminal = host.querySelector<HTMLButtonElement>('button[aria-label="Terminal"]');
+    expect(sidebar?.getAttribute("aria-pressed")).toBe("true");
+    expect(inspector?.getAttribute("aria-pressed")).toBe("true");
+    expect(terminal?.getAttribute("aria-pressed")).toBe("false");
+
+    sidebar?.click();
+    inspector?.click();
+    terminal?.click();
+    await flush();
+
+    expect(app.sidebarHidden()).toBe(true);
+    expect(app.inspectorHidden()).toBe(true);
+    expect(app.terminals.placement("/work/sample")).toBe("bottom");
+    expect(sidebar?.getAttribute("aria-pressed")).toBe("false");
+    expect(inspector?.getAttribute("aria-pressed")).toBe("false");
+    expect(terminal?.getAttribute("aria-pressed")).toBe("true");
   });
 });

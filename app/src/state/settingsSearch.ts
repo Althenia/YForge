@@ -14,6 +14,8 @@ export const SETTINGS_INDEX: readonly SettingEntry[] = [
   { id: "language-servers", section: "tools", group: "External tools", title: "Language servers", note: "Installed commands for LSP diagnostics and editing tools, configured per file extension." },
   { id: "cli", section: "general", group: "Command line", title: "Command line", note: "Install the yforge command in ~/.local/bin so yforge <path> opens a repository." },
   { id: "profiles", section: "general", group: "Profiles", title: "Profiles", note: "Named author identities: add, rename, delete, or switch profile; each keeps its own open tabs." },
+  { id: "shortcuts", section: "general", group: "General", title: "Keyboard shortcuts", note: "View keyboard shortcuts and command palette bindings." },
+  { id: "updates", section: "general", group: "General", title: "Version & updates", note: "Check for new YForge versions and read release notes." },
   { id: "identity-name", section: "git", group: "Identity", title: "Name", note: "Written on commits in every repository." },
   { id: "identity-email", section: "git", group: "Identity", title: "Email", note: "Written on commits in every repository." },
   { id: "default-branch", section: "git", group: "Defaults", title: "Default branch", note: "Name of the first branch in repositories you create." },
@@ -35,6 +37,7 @@ export const SETTINGS_INDEX: readonly SettingEntry[] = [
   { id: "repo-jira", section: "repository", group: "Jira & Issue Tracking", title: "Repository Jira binding", note: "Bind this repository to a connected Jira site, project keys, default board, branch template, and auto-transition." },
   { id: "theme", section: "appearance", group: "Appearance", title: "Theme", note: "Choose a named theme, or follow the system." },
   { id: "density", section: "appearance", group: "Appearance", title: "Density", note: "Compact or default graph lanes." },
+  { id: "reduced-motion", section: "appearance", group: "Appearance", title: "Reduced motion", note: "Follows the macOS Reduce Motion setting for instant transitions." },
   { id: "ai-sent", section: "ai", group: "What is sent", title: "What is sent", note: "What leaves this Mac when you press an AI button, and to whom." },
   { id: "ai-providers", section: "ai", group: "Providers", title: "Providers", note: "OpenAI, OpenRouter, Claude Code, and other providers: API keys and sign-in." },
   ...FEATURE_ORDER.map((feature) => ({ id: `ai-${feature}`, section: "ai", group: "Per-feature settings", title: FEATURE_TITLES[feature], note: FEATURE_BLURBS[feature] })),
@@ -45,6 +48,7 @@ export const SETTINGS_INDEX: readonly SettingEntry[] = [
   { id: "usage", section: "privacy", group: "Usage data", title: "Record usage data", note: "Record operations on this Mac only; nothing leaves it." },
   { id: "crashes", section: "privacy", group: "Crash reports", title: "Crash reports", note: "Crash reports kept on this Mac: export or clear." },
   { id: "activity-history", section: "privacy", group: "Activity history", title: "Activity history", note: "The Activity drawer's history kept on this Mac: clear it." },
+  { id: "diagnostic-logs", section: "privacy", group: "Diagnostic logs", title: "Diagnostic logs", note: "Inspect local application and Git diagnostic logs stored on this Mac." },
 ];
 
 const sectionLabel = (id: string): string => SETTINGS_SECTIONS.find((section) => section.id === id)?.label ?? id;

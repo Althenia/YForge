@@ -72,8 +72,11 @@ export const amendDraft = (current: Draft, info: Pick<AmendInfo, "summary" | "de
 
 export function createComposer() {
   const field = createStoreFields<{
-    summary: string;
-    description: string;
+    commitSummary: string;
+    commitDescription: string;
+    amendSummary: string;
+    amendDescription: string;
+    amendSha: string | undefined;
     amend: boolean;
     pushed: boolean;
     prefill: Draft | undefined;
@@ -86,8 +89,11 @@ export function createComposer() {
     stashing: boolean;
     skipHooks: readonly OptionalHook[];
   }>({
-    summary: "",
-    description: "",
+    commitSummary: "",
+    commitDescription: "",
+    amendSummary: "",
+    amendDescription: "",
+    amendSha: undefined,
     amend: false,
     pushed: false,
     prefill: undefined,
@@ -100,8 +106,11 @@ export function createComposer() {
     stashing: false,
     skipHooks: [],
   });
-  const [summary, setSummary] = field("summary");
-  const [description, setDescription] = field("description");
+  const [commitSummary, setCommitSummary] = field("commitSummary");
+  const [commitDescription, setCommitDescription] = field("commitDescription");
+  const [amendSummary, setAmendSummary] = field("amendSummary");
+  const [amendDescription, setAmendDescription] = field("amendDescription");
+  const [amendSha, setAmendSha] = field("amendSha");
   const [amend, setAmend] = field("amend");
   const [pushed, setPushed] = field("pushed");
   const [prefill, setPrefill] = field("prefill");
@@ -113,11 +122,25 @@ export function createComposer() {
   const [stashUntracked, setStashUntracked] = field("stashUntracked");
   const [stashing, setStashing] = field("stashing");
   const [skipHooks, setSkipHooks] = field("skipHooks");
+  const summary = () => (amend() ? amendSummary() : commitSummary());
+  const setSummary = (value: string) => (amend() ? setAmendSummary(value) : setCommitSummary(value));
+  const description = () => (amend() ? amendDescription() : commitDescription());
+  const setDescription = (value: string) => (amend() ? setAmendDescription(value) : setCommitDescription(value));
   return {
     summary,
     setSummary,
     description,
     setDescription,
+    commitSummary,
+    setCommitSummary,
+    commitDescription,
+    setCommitDescription,
+    amendSummary,
+    setAmendSummary,
+    amendDescription,
+    setAmendDescription,
+    amendSha,
+    setAmendSha,
     amend,
     setAmend,
     pushed,
@@ -153,10 +176,19 @@ export function followHead(composer: Composer, headSha: Accessor<string | undefi
       () => {
         if (!composer.amend()) return;
         const prefill = composer.prefill();
-        if (prefill !== undefined && composer.summary() === prefill.summary && composer.description() === prefill.description) {
-          composer.setSummary("");
-          composer.setDescription("");
+        const editedSummary = composer.amendSummary();
+        const editedDescription = composer.amendDescription();
+        const untouched = prefill !== undefined && editedSummary === prefill.summary && editedDescription === prefill.description;
+        if (untouched) {
+          composer.setAmendSummary("");
+          composer.setAmendDescription("");
+        } else if (composer.commitSummary().trim() === "" && composer.commitDescription().trim() === "") {
+          composer.setCommitSummary(editedSummary);
+          composer.setCommitDescription(editedDescription);
+          composer.setAmendSummary("");
+          composer.setAmendDescription("");
         }
+        composer.setAmendSha(undefined);
         composer.setPrefill(undefined);
         composer.setAmend(false);
         composer.setPushed(false);
@@ -189,6 +221,7 @@ export function createCommitAction(deps: {
     composer.setBusy(true);
     composer.setFailure(undefined);
     const summary = composer.summary();
+    const description = composer.description();
     const amend = composer.amend();
     const skipHooks = composer.skipHooks().map((hook) => hook.name);
     let sha: string;
@@ -196,7 +229,7 @@ export function createCommitAction(deps: {
       sha = await deps.track(
         amend ? "Amending" : "Committing",
         async () => {
-          const created = await client.commit(session.path, summary, composer.description(), amend, skipHooks);
+          const created = await client.commit(session.path, summary, description, amend, skipHooks);
           await session.refresh();
           return created;
         },
@@ -209,11 +242,17 @@ export function createCommitAction(deps: {
       composer.setSkipHooks([]);
       composer.setBusy(false);
     }
-    composer.setSummary("");
-    composer.setDescription("");
-    composer.setAmend(false);
-    composer.setPushed(false);
-    composer.setPrefill(undefined);
+    if (amend) {
+      composer.setAmendSummary("");
+      composer.setAmendDescription("");
+      composer.setAmendSha(undefined);
+      composer.setAmend(false);
+      composer.setPushed(false);
+      composer.setPrefill(undefined);
+    } else {
+      composer.setCommitSummary("");
+      composer.setCommitDescription("");
+    }
     deps.onCommitted(sha);
     if (!options.push) return;
     try {
@@ -233,11 +272,15 @@ export function createCommitAction(deps: {
     }
     try {
       const info = await session.read(["amend"], () => client.amendInfo(session.path));
-      const current = { summary: composer.summary(), description: composer.description() };
+      const sameHead = composer.amendSha() === info.sha;
+      const current = sameHead
+        ? { summary: composer.amendSummary(), description: composer.amendDescription() }
+        : { summary: "", description: "" };
       const draft = amendDraft(current, info);
-      composer.setSummary(draft.summary);
-      composer.setDescription(draft.description);
-      composer.setPrefill(draft === current ? undefined : draft);
+      composer.setAmendSummary(draft.summary);
+      composer.setAmendDescription(draft.description);
+      composer.setAmendSha(info.sha);
+      composer.setPrefill(draft === current && sameHead ? composer.prefill() : draft);
       composer.setPushed(info.pushed);
       composer.setAmend(true);
     } catch (failure) {

@@ -218,6 +218,15 @@ export function createGraphStore(
   }
 
   return {
+    locateBranch: async (name: string) => {
+      const started = epoch;
+      try {
+        const index = await client.graphRefRow(path, name, visibility());
+        if (!disposed && started === epoch && index != null) ensure(index, index + 1);
+      } catch (failure) {
+        if (!disposed && started === epoch) setError(asIpcError(failure));
+      }
+    },
     generation: () => layout().generation,
     total: () => layout().total,
     rows: () => layout().rows,

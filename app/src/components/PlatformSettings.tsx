@@ -14,6 +14,7 @@ import { platformConnectionsOptions } from "../state/platformQueries";
 import { platformKeys } from "../state/queryKeys";
 import { useQuery } from "../state/query";
 import { createSettled } from "../state/settled";
+import { settingAnchor } from "../state/settingsSearch";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { CopyField } from "./SignInPanel";
 import { DialogFrame } from "./DialogFrame";
@@ -365,7 +366,7 @@ export function PlatformSettings(props: { initialDialog?: PlatformDialogStart })
     <>
       <h2>Platforms</h2>
       <p class="setting-note">Connect GitHub, GitLab, or Bitbucket to list, create, and merge pull requests for repositories cloned from that host. Tokens are stored unencrypted in the YForge database, so anyone who can read it or its backups can read them; Git itself keeps using your SSH keys and credentials.</p>
-      <div class="provider-head-row">
+      <div class="provider-head-row" id={settingAnchor("platform-connections")} tabindex={-1}>
         <h3>Connections</h3>
         <button type="button" class="btn" onClick={() => setDialog({ kind: "add" })}>
           <Icon name="plus" />

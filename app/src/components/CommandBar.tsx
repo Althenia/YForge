@@ -123,7 +123,6 @@ export function CommandBar(props: {
   pullMode?: PullMode;
   onUndo: () => void;
   onRedo: () => void;
-  onPalette: () => void;
   onSearch: () => void;
   searchLabel?: string;
 }) {
@@ -186,14 +185,7 @@ export function CommandBar(props: {
           <Icon name="chevron" />
         </button>
       </span>
-      <button type="button" class="cmd" aria-label="Open the command palette" onClick={props.onPalette}>
-        <Icon name="search" />
-        <span class="cmd-text">Search commits, branches, or run a command</span>
-        <span class="kbd">{SHORTCUTS.palette}</span>
-      </button>
-      <button type="button" class="icon-btn" {...tip(props.searchLabel ?? "Search commits", SHORTCUTS.search)} onClick={props.onSearch}>
-        <Icon name="search" />
-      </button>
+      <span class="bar-div" aria-hidden="true" />
       <Split
         icon="fetch"
         label="Fetch"
@@ -253,6 +245,7 @@ export function CommandBar(props: {
           onMenu={(event) => props.actions.openPushTo(below(event.currentTarget))}
         />
       </Show>
+      <span class="bar-div" aria-hidden="true" />
       <Tool
         icon="branch"
         label="Branch"
@@ -270,6 +263,7 @@ export function CommandBar(props: {
         reason={stashReason()}
         onClick={(event) => props.actions.openStashForm(below(event.currentTarget))}
       />
+      <span class="spacer" />
       <Tool
         icon="undo"
         label="Undo"
@@ -290,6 +284,10 @@ export function CommandBar(props: {
         reason={props.redo.kind === "available" ? (labelled() ? props.redo.scope : undefined) : props.redo.reason}
         onClick={props.onRedo}
       />
+      <span class="bar-div" aria-hidden="true" />
+      <button type="button" class="icon-btn" {...tip(props.searchLabel ?? "Search commits", SHORTCUTS.search)} onClick={props.onSearch}>
+        <Icon name="search" />
+      </button>
     </div>
   );
 }

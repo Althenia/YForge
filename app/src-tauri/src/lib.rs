@@ -11,7 +11,7 @@ mod terminal;
 mod tracking;
 pub mod update;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::OsString;
 use std::future::Future;
 use std::path::{Path, PathBuf};
@@ -529,6 +529,15 @@ async fn repo_graph(
 }
 
 #[tauri::command]
+async fn graph_ref_row(
+    path: String,
+    name: String,
+    visibility: GraphVisibility,
+) -> Result<Option<u32>, ErrorPayload> {
+    blocking(move || yforge_core::graph_ref_row(Path::new(&path), &name, &visibility)).await
+}
+
+#[tauri::command]
 async fn search_commits(
     path: String,
     query: String,
@@ -562,6 +571,16 @@ async fn diff_file(
         blocking(move || yforge_core::diff_file(Path::new(&path), &file, area, ignore)).await;
     log_outcome("diff_file", &result, |diff| {
         format!("hunks={} binary={}", diff.hunks.len(), diff.binary)
+    });
+    result
+}
+
+#[tauri::command]
+async fn diff_numstat(path: String) -> Result<BTreeMap<String, [u32; 2]>, ErrorPayload> {
+    log::debug!("diff_numstat path={path}");
+    let result = blocking(move || yforge_core::diff_numstat(Path::new(&path))).await;
+    log_outcome("diff_numstat", &result, |meters| {
+        format!("files={}", meters.len())
     });
     result
 }
@@ -7007,8 +7026,10 @@ fn register_parts<R: Runtime>(
             launch_path,
             repo_open,
             repo_graph,
+            graph_ref_row,
             search_commits,
             diff_file,
+            diff_numstat,
             stage_files,
             unstage_files,
             stage_all,

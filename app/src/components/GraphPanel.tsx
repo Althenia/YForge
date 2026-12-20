@@ -12,10 +12,19 @@ import {
   graphColumnSizing,
   graphFeatures,
   OPTIONAL_COLUMNS,
+  visibleOptionalColumns,
   type OptionalColumn,
   type ResizableColumn,
 } from "../graph/columns";
 import { createGraphStore, PAGE_SIZE } from "../graph/graphStore";
+import {
+  authorSignatureKey,
+  buildFilteredGraph,
+  collectAuthorSignatures,
+  HISTORY_FILTER_CHOICES,
+  type AuthorSignatureFilter,
+  type HistoryFilterMode,
+} from "../graph/historyFilter";
 import { useNow } from "../state/clock";
 import { createPendingIndicator } from "../state/pending";
 import { pullOfGroup, type PullLookup } from "../state/platformModel";
@@ -59,7 +68,7 @@ const anchorBelow = (element: Element): Anchor => {
   return { left: rect.left, top: rect.bottom + 4 };
 };
 
-function ExtraCell(props: { column: OptionalColumn; row: GraphRow; width: number; now: number }) {
+function ExtraCell(props: { column: OptionalColumn; row: GraphRow; width: number; now: number; onFilterAuthor: (author: AuthorSignatureFilter) => void }) {
   const text = () => {
     const { row } = props;
     if (props.column === "author") return row.author === null ? "" : props.width <= SHORT_AUTHOR_WIDTH ? row.author.initials : row.author.name;
@@ -68,13 +77,36 @@ function ExtraCell(props: { column: OptionalColumn; row: GraphRow; width: number
   };
   const title = () => {
     const { row } = props;
-    if (props.column === "author") return row.author?.name;
+    if (props.column === "author") return row.author === null ? undefined : authorSignatureKey(row.author);
     return props.column === "date" && row.time !== null ? formatAbsolute(row.time) : undefined;
   };
+  const authorOf = () => (props.column === "author" ? props.row.author : null);
   return (
-    <span class="gcell" classList={{ mono: props.column === "sha" }} style={{ width: `${props.width}px` }} title={title()} aria-hidden="true">
-      {text()}
-    </span>
+    <Show
+      when={authorOf()}
+      fallback={
+        <span class="gcell" data-column={props.column} classList={{ mono: props.column === "sha" }} style={{ width: `${props.width}px` }} title={title()} aria-hidden="true">
+          {text()}
+        </span>
+      }
+    >
+      {(author) => (
+        <span class="gcell" data-column="author" style={{ width: `${props.width}px` }} title={title()}>
+          <button
+            type="button"
+            class="gauthor-btn"
+            tabindex="-1"
+            title={`Filter by ${authorSignatureKey(author())}`}
+            onClick={(event) => {
+              event.stopPropagation();
+              props.onFilterAuthor({ name: author().name, email: author().email });
+            }}
+          >
+            {text()}
+          </button>
+        </span>
+      )}
+    </Show>
   );
 }
 
@@ -99,6 +131,7 @@ function RowView(props: {
   onMenu: (index: number, event: MouseEvent) => void;
   onOverflow: (index: number, anchor: Anchor) => void;
   onHighlight: (sha: string | undefined) => void;
+  onFilterAuthor: (author: AuthorSignatureFilter) => void;
   tagDropAt: (x: number, y: number) => CommitHit | undefined;
   chips: IssueChipState;
   decorate: (group: LabelGroup) => JSX.Element;
@@ -188,7 +221,7 @@ function RowView(props: {
       </div>
       <Show when={props.extras.length > 0}>
         <div class="gextra">
-          <For each={props.extras}>{(column) => <ExtraCell column={column} row={props.row} width={props.sizes[column] ?? 0} now={props.now} />}</For>
+          <For each={props.extras}>{(column) => <ExtraCell column={column} row={props.row} width={props.sizes[column] ?? 0} now={props.now} onFilterAuthor={props.onFilterAuthor} />}</For>
         </div>
       </Show>
     </div>
@@ -252,9 +285,10 @@ function LaneArt(props: {
         {(placed) => (
           <path
             class={`edge ${laneClass(placed.edge.lane, geometry())}`}
-            classList={{ faded: props.faded(placed.row) }}
+            classList={{ faded: props.faded(placed.row), folded: placed.folded === true }}
+            data-folded={placed.folded ? "true" : undefined}
             d={edgePath(placed, geometry(), props.firstRow, props.endRow)}
-            stroke-dasharray={dotted(placed.kind)}
+            stroke-dasharray={placed.folded ? "4 3" : dotted(placed.kind)}
             stroke-width={geometry().line}
           />
         )}
@@ -341,6 +375,10 @@ export function GraphPanel(props: {
   searching: boolean;
   focus: FocusTarget | undefined;
   uiPrefs: RepoUiPrefsStore;
+  historyMode?: HistoryFilterMode;
+  onHistoryModeChange?: (mode: HistoryFilterMode) => void;
+  authorFilter?: AuthorSignatureFilter | null;
+  onAuthorFilterChange?: (author: AuthorSignatureFilter | null) => void;
   onSelect: (selection: Selection) => void;
   onRevealHead: () => void;
   onSettled?: () => void;
@@ -360,6 +398,51 @@ export function GraphPanel(props: {
   const [overflow, setOverflow] = createSignal<{ index: number; anchor: Anchor } | undefined>();
   const [hover, setHover] = createSignal<string | undefined>();
   const [pinned, setPinned] = createSignal<string | undefined>();
+  const [localHistoryMode, setLocalHistoryMode] = createSignal<HistoryFilterMode>("all");
+  const [localAuthorFilter, setLocalAuthorFilter] = createSignal<AuthorSignatureFilter | null>(null);
+  const [filterScope, setFilterScope] = createSignal(PAGE_SIZE);
+
+  const historyMode = () => props.historyMode ?? localHistoryMode();
+  const setHistoryMode = (mode: HistoryFilterMode) => {
+    setLocalHistoryMode(mode);
+    props.onHistoryModeChange?.(mode);
+  };
+  const authorFilter = () => (props.authorFilter !== undefined ? props.authorFilter : localAuthorFilter());
+  const setAuthorFilter = (next: AuthorSignatureFilter | null) => {
+    setLocalAuthorFilter(next);
+    props.onAuthorFilterChange?.(next);
+  };
+  const toggleAuthorFilter = (author: AuthorSignatureFilter) => {
+    const current = authorFilter();
+    if (current !== null && current.name === author.name && current.email === author.email) {
+      setAuthorFilter(null);
+    } else {
+      setAuthorFilter(author);
+    }
+  };
+  const clearFilters = () => {
+    setHistoryMode("all");
+    setAuthorFilter(null);
+  };
+  const filtering = () => historyMode() !== "all" || authorFilter() !== null;
+  const scopedEnd = () => (store.total() > 0 ? Math.min(store.total(), filterScope()) : filterScope());
+  const loadMoreFiltered = () => setFilterScope((current) => Math.min(current + PAGE_SIZE, store.total()));
+  const headSha = () => (props.snapshot.head.kind === "branch" || props.snapshot.head.kind === "detached" ? props.snapshot.head.sha : null);
+  const authorSignatures = createMemo(() => settingsAnchor() ? collectAuthorSignatures(store.rows()) : []);
+  const filtered = createMemo(() =>
+    filtering()
+      ? buildFilteredGraph(store.rows(), {
+          mode: historyMode(),
+          headSha: headSha(),
+          author: authorFilter(),
+          scopeEnd: scopedEnd(),
+          total: store.total(),
+        })
+      : undefined,
+  );
+  const displayTotal = () => filtered()?.indices.length ?? store.total();
+  const displayRows = () => filtered()?.rows ?? store.rows();
+  const hasFoldedEdges = createMemo(() => filtered()?.edges.some((edge) => edge.folded === true) === true);
 
   const savedSizes = () => {
     const drag = preview();
@@ -368,7 +451,7 @@ export function GraphPanel(props: {
 
   const virtualizer = createVirtualizer({
     get count() {
-      return store.total();
+      return displayTotal();
     },
     getScrollElement: () => scroller ?? null,
     estimateSize: () => props.geometry.row,
@@ -380,10 +463,14 @@ export function GraphPanel(props: {
     const last = visible.at(-1);
     return { first: visible[0]?.index ?? 0, end: last === undefined ? 0 : last.index + 1 };
   });
-  const edges = createMemo(() => visibleEdges(store.edges().values(), range().first, range().end));
+  const edges = createMemo(() => {
+    const active = filtered();
+    return visibleEdges(active ? active.edges : store.edges().values(), range().first, range().end);
+  });
   const activeLanes = createMemo(() => {
     let lanes = 1;
-    for (const item of items()) lanes = Math.max(lanes, (store.rows().get(item.index)?.column ?? 0) + 1);
+    const rows = displayRows();
+    for (const item of items()) lanes = Math.max(lanes, (rows.get(item.index)?.column ?? 0) + 1);
     const { first, end } = range();
     for (const placed of edges()) {
       lanes = Math.max(lanes, placed.edge.lane + 1);
@@ -401,10 +488,14 @@ export function GraphPanel(props: {
     onCleanup(() => observer.disconnect());
   });
 
+  const effectiveVisibility = createMemo(() =>
+    visibleOptionalColumns(columnVisibility(props.uiPrefs.prefs()), savedSizes(), props.geometry, activeLanes(), panelWidth(), wide()),
+  );
+
   const availableGraphWidth = () => {
     if (panelWidth() === 0) return 2000;
     const saved = savedSizes();
-    const visible = columnVisibility(props.uiPrefs.prefs());
+    const visible = effectiveVisibility();
     const optionalWidth = wide()
       ? OPTIONAL_COLUMNS.reduce((total, id) => total + (visible[id] ? saved[id] ?? defaultColumnSize(id, props.geometry) : 0), 0)
       : 0;
@@ -420,7 +511,7 @@ export function GraphPanel(props: {
         return graphColumnSizing(props.geometry, activeLanes(), savedSizes(), availableGraphWidth());
       },
       get columnVisibility() {
-        return wide() ? columnVisibility(props.uiPrefs.prefs()) : { author: false, date: false, sha: false };
+        return effectiveVisibility();
       },
     },
   });
@@ -461,20 +552,20 @@ export function GraphPanel(props: {
     </>
   );
   createViewSwap(() => scroller, () => (store.total() > 0 ? `rows:${store.generation()}` : waiting() ? "skeleton" : undefined));
-  const chips = createIssueChips(() => items().flatMap((item) => store.rows().get(item.index) ?? []).map(rowText));
+  const chips = createIssueChips(() => items().flatMap((item) => displayRows().get(item.index) ?? []).map(rowText));
 
-  const selected = createMemo(() => indexOfSelection(store.rows(), props.selection));
+  const selected = createMemo(() => indexOfSelection(displayRows(), props.selection));
   const chosen = createMemo(() => new Set(selectedShas(props.selection)));
   const highlighted = () => pinned() ?? hover();
   const reach = createMemo(() => {
-    const rows = store.rows();
+    const rows = displayRows();
     const tip = highlighted();
     const start = tip === undefined ? undefined : indexOfSha(rows, tip);
     return tip === undefined || start === undefined ? undefined : reachFrom(rows, (row) => row.sha === tip, start);
   });
   const faded = (index: number): boolean => {
     const current = reach();
-    const kind = store.rows().get(index)?.kind;
+    const kind = displayRows().get(index)?.kind;
     if (current === undefined || kind === "changes" || kind === "clean_changes") return false;
     return index < current.start || (index < current.covered && !current.reachable.has(index));
   };
@@ -488,8 +579,38 @@ export function GraphPanel(props: {
 
   createEffect(() => {
     const { first, end } = range();
-    store.show(first, Math.max(end, first + 1));
+    if (filtering()) {
+      store.show(0, Math.max(scopedEnd(), 1));
+    } else {
+      store.show(first, Math.max(end, first + 1));
+    }
   });
+
+  createEffect(
+    on(
+      () => [historyMode(), authorFilter()?.name ?? "", authorFilter()?.email ?? ""] as const,
+      () => {
+        setFilterScope(PAGE_SIZE);
+        setOverflow(undefined);
+        setHover(undefined);
+        setPinned(undefined);
+        if (scroller !== undefined) scroller.scrollTop = 0;
+        virtualizer.scrollToOffset(0);
+      },
+      { defer: true },
+    ),
+  );
+
+  createEffect(
+    on(
+      () => (props.selection?.kind === "commit" ? props.selection.sha : undefined),
+      (sha) => {
+        if (sha === undefined || !filtering()) return;
+        if (indexOfSha(displayRows(), sha) === undefined) clearFilters();
+      },
+      { defer: true },
+    ),
+  );
 
   createEffect(on(selected, (index) => {
     if (props.covered) coveredSelection = index;
@@ -497,7 +618,7 @@ export function GraphPanel(props: {
   }));
 
   const select = (index: number) => {
-    const row = store.rows().get(index);
+    const row = displayRows().get(index);
     const next = row === undefined ? undefined : selectionOfRow(row);
     if (next !== undefined) props.onSelect(next);
   };
@@ -506,26 +627,31 @@ export function GraphPanel(props: {
 
   const extend = (index: number) => {
     const anchor = anchorOf();
-    const next = anchor === undefined ? undefined : rangeSelection(store.rows(), anchor, index);
+    const next = anchor === undefined ? undefined : rangeSelection(displayRows(), anchor, index);
     if (next === undefined) select(index);
     else props.onSelect(next);
   };
 
   const afterLoad = (index: number, run: (index: number) => void) => {
     if (index < 0) return;
-    if (store.rows().get(index) !== undefined) run(index);
+    if (displayRows().get(index) !== undefined) run(index);
+    else if (filtering()) return;
     else void store.load(index, index + 1).then(() => run(index));
   };
 
   const choose = (index: number, event: MouseEvent) => {
     if (event.metaKey || event.ctrlKey) {
-      const next = toggleSelection(store.rows(), props.selection, index);
+      const next = toggleSelection(displayRows(), props.selection, index);
       if (next !== undefined) props.onSelect(next);
       return;
     }
     const anchor = anchorOf();
-    const anchorIndex = anchor === undefined ? undefined : indexOfSha(store.rows(), anchor);
+    const anchorIndex = anchor === undefined ? undefined : indexOfSha(displayRows(), anchor);
     if (event.shiftKey && anchorIndex !== undefined) {
+      if (filtering()) {
+        extend(index);
+        return;
+      }
       void store.load(Math.min(anchorIndex, index), Math.max(anchorIndex, index) + 1).then(() => extend(index));
       return;
     }
@@ -533,14 +659,14 @@ export function GraphPanel(props: {
   };
 
   const openMenu = (index: number, event: MouseEvent) => {
-    const row = store.rows().get(index);
+    const row = displayRows().get(index);
     if (row === undefined || row.sha === null || row.kind === "stash") return;
     event.preventDefault();
     const inSelection = chosen().has(row.sha);
     if (!inSelection) select(index);
     const shas = inSelection ? selectedShas(props.selection) : [row.sha];
     const commits = shas.flatMap((sha) => {
-      const found = store.rows().get(indexOfSha(store.rows(), sha) ?? -1);
+      const found = displayRows().get(indexOfSha(displayRows(), sha) ?? -1);
       return found === undefined ? [] : [{ sha, parents: found.parents }];
     });
     props.actions.openCommitMenu(row.sha, row.kind === "merge", { left: event.clientX, top: event.clientY }, shas, {
@@ -551,7 +677,7 @@ export function GraphPanel(props: {
   };
 
   const hiddenGroups = (index: number) => {
-    const row = store.rows().get(index);
+    const row = displayRows().get(index);
     return row === undefined ? [] : rowLabels(groupRefs(row.refs, props.snapshot.remotes)).more;
   };
 
@@ -565,7 +691,7 @@ export function GraphPanel(props: {
 
   const overflowRow = createMemo(() => {
     const open = overflow();
-    const row = open === undefined ? undefined : store.rows().get(open.index);
+    const row = open === undefined ? undefined : displayRows().get(open.index);
     return open === undefined || row === undefined || row.sha === null ? undefined : { anchor: open.anchor, sha: row.sha, groups: hiddenGroups(open.index) };
   });
 
@@ -576,32 +702,55 @@ export function GraphPanel(props: {
   };
 
   let handledFocus = -1;
+  let clearedFocusNonce = -1;
+  let locatedNonce = -1;
   createEffect(() => {
     const target = props.focus;
     if (target === undefined || handledFocus === target.nonce) return;
     let index = target.index;
     if (index === undefined) {
-      for (const [row, value] of store.rows()) {
-        if (value.refs.some((ref) => ref.name === target.ref)) {
+      for (const [row, value] of displayRows()) {
+        if (value.refs.some((ref) => ref.kind !== "tag" && ref.name === target.ref)) {
           index = row;
           break;
         }
       }
       if (index === undefined) {
-        store.ensure(0, store.total() > 0 ? store.total() : PAGE_SIZE);
-        if (store.total() > 0 && store.rows().size >= store.total()) handledFocus = target.nonce;
+        if (filtering() && clearedFocusNonce !== target.nonce) {
+          clearedFocusNonce = target.nonce;
+          clearFilters();
+          return;
+        }
+        if (!store.settled()) return;
+        if (store.rows().size >= store.total()) handledFocus = target.nonce;
+        else if (target.ref && locatedNonce !== target.nonce) {
+          locatedNonce = target.nonce;
+          void store.locateBranch(target.ref);
+        }
         return;
       }
+    } else if (filtering()) {
+      const mapped = filtered()?.indices.indexOf(index) ?? -1;
+      if (mapped < 0) {
+        if (clearedFocusNonce !== target.nonce) {
+          clearedFocusNonce = target.nonce;
+          clearFilters();
+          return;
+        }
+        handledFocus = target.nonce;
+        return;
+      }
+      index = mapped;
     }
-    store.ensure(index, index + 1);
-    if (store.rows().get(index) === undefined) return;
+    if (!filtering()) store.ensure(index, index + 1);
+    if (displayRows().get(index) === undefined) return;
     handledFocus = target.nonce;
     virtualizer.scrollToIndex(index, { align: "center" });
     if (target.select !== false) select(index);
   });
 
   const onKeyDown = (event: KeyboardEvent) => {
-    const last = store.total() - 1;
+    const last = displayTotal() - 1;
     if (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey)) {
       const row = document.querySelector<HTMLElement>(`#graph-row-${selected()}`);
       if (row !== null) {
@@ -626,7 +775,7 @@ export function GraphPanel(props: {
       afterLoad(last, select);
     } else if (event.key === " ") {
       const index = selected();
-      const next = index === undefined ? undefined : toggleSelection(store.rows(), props.selection, index);
+      const next = index === undefined ? undefined : toggleSelection(displayRows(), props.selection, index);
       if (next !== undefined) {
         event.preventDefault();
         props.onSelect(next);
@@ -644,7 +793,7 @@ export function GraphPanel(props: {
       }
     } else if (event.key === "b" || event.key === "B") {
       const index = selected();
-      const row = index === undefined ? undefined : store.rows().get(index);
+      const row = index === undefined ? undefined : displayRows().get(index);
       if (row?.sha != null && row.refs.some((ref) => ref.kind !== "tag")) {
         event.preventDefault();
         setPinned(pinned() === row.sha ? undefined : row.sha);
@@ -677,7 +826,7 @@ export function GraphPanel(props: {
 
   return (
     <section
-      class="panel graph"
+      class="panel graph has-rail-bar"
       ref={panel}
       classList={{ covered: props.covered, searching: props.searching }}
       inert={props.covered}
@@ -686,6 +835,55 @@ export function GraphPanel(props: {
       style={{ "--graph-w": `${graphWidth()}px`, "--ref-w": `${sizeOf("refs")}px`, "--extra-w": `${extraWidth()}px` }}
     >
       <PendingLine pending={store.loading()} label="Loading commits" />
+      <div class="rail-bar" role="toolbar" aria-label="History filters">
+        <div class="rail-modes" role="group" aria-label="History view">
+          <For each={HISTORY_FILTER_CHOICES}>
+            {(choice) => (
+              <button
+                type="button"
+                class="rail-mode"
+                aria-pressed={historyMode() === choice.mode}
+                onClick={() => setHistoryMode(choice.mode)}
+              >
+                {choice.label}
+              </button>
+            )}
+          </For>
+        </div>
+        <Show when={authorFilter()}>
+          {(author) => (
+            <span class="rail-chip" title={authorSignatureKey(author())}>
+              <span class="rail-chip-label">{author().name}</span>
+              <button type="button" class="icon-btn dense" aria-label="Clear author filter" onClick={() => setAuthorFilter(null)}>
+                <Icon name="close" size={14} />
+              </button>
+            </span>
+          )}
+        </Show>
+        <div class="rail-meta">
+          <Show when={hasFoldedEdges()}>
+            <span class="rail-folded-note">
+              <span class="rail-folded-sample" aria-hidden="true" />
+              Folded ancestry
+            </span>
+          </Show>
+          <Show when={filtering()}>
+            <span class="rail-count">
+              {filtered()?.hasMore
+                ? `${displayTotal()} in first ${filtered()?.scannedCount ?? 0} of ${store.total()}`
+                : `${displayTotal()} / ${store.total()}`}
+            </span>
+            <Show when={filtered()?.hasMore}>
+              <button type="button" class="btn sm" onClick={loadMoreFiltered}>
+                Load more
+              </button>
+            </Show>
+            <button type="button" class="btn sm" onClick={clearFilters}>
+              Clear filters
+            </button>
+          </Show>
+        </div>
+      </div>
       <div class="ghead" style={{ "grid-template-columns": headerColumns() }}>
         <span class="gh">
           Branch / Tag
@@ -732,9 +930,28 @@ export function GraphPanel(props: {
           </div>
         </Show>
         <div class="gspacer" style={{ height: `${virtualizer.getTotalSize()}px` }}>
+          <Show when={filtering() && displayTotal() === 0 && !store.loading()}>
+            <div class="rail-empty" role="status">
+              <span>
+                {filtered()?.hasMore
+                  ? `No matching commits in first ${filtered()?.scannedCount ?? 0} of ${store.total()}`
+                  : "No matching commits"}
+              </span>
+              <div class="hrow">
+                <Show when={filtered()?.hasMore}>
+                  <button type="button" class="btn sm" onClick={loadMoreFiltered}>
+                    Load more
+                  </button>
+                </Show>
+                <button type="button" class="btn sm" onClick={clearFilters}>
+                  Clear filters
+                </button>
+              </div>
+            </div>
+          </Show>
           <For each={items()}>
             {(item) => (
-              <Show when={store.rows().get(item.index)} fallback={<PlaceholderRow index={item.index} geometry={props.geometry} skeleton={waiting()} />}>
+              <Show when={displayRows().get(item.index)} fallback={<PlaceholderRow index={item.index} geometry={props.geometry} skeleton={waiting()} />}>
                 {(row) => (
                   <RowView
                     index={item.index}
@@ -743,18 +960,19 @@ export function GraphPanel(props: {
                     messageLeft={messageLeft()}
                     extras={extras()}
                     sizes={sizes()}
-                    total={store.total()}
+                    total={displayTotal()}
                     remotes={props.snapshot.remotes}
                     actions={props.actions}
                     now={now()}
                     selected={selected() === item.index || (row().sha !== null && row().kind !== "stash" && chosen().has(row().sha as string))}
                     incoming={row().sha !== null && props.incoming.has(row().sha as string)}
                     conflicted={props.snapshot.counts.conflicted > 0}
-                    dimmed={props.dimmed(item.index) || faded(item.index)}
+                    dimmed={props.dimmed(filtered()?.indices[item.index] ?? item.index) || faded(item.index)}
                     onSelect={choose}
                     onMenu={openMenu}
                     onOverflow={(index, anchor) => setOverflow({ index, anchor })}
                     onHighlight={setHover}
+                    onFilterAuthor={toggleAuthorFilter}
                     tagDropAt={tagDropAt}
                     chips={chips}
                     decorate={decorate}
@@ -764,7 +982,7 @@ export function GraphPanel(props: {
               </Show>
             )}
           </For>
-          <LaneArt geometry={view()} avatarsOn={avatarsOn} firstRow={range().first} endRow={range().end} rows={store.rows()} edges={edges()} width={messageLeft()} faded={faded} />
+          <LaneArt geometry={view()} avatarsOn={avatarsOn} firstRow={range().first} endRow={range().end} rows={displayRows()} edges={edges()} width={messageLeft()} faded={faded} />
         </div>
       </div>
       <Show when={summary()}>
@@ -793,7 +1011,18 @@ export function GraphPanel(props: {
         )}
       </Show>
       <Show when={settingsAnchor()}>
-        {(anchor) => <GraphSettings anchor={anchor()} prefs={props.uiPrefs} onClose={() => setSettingsAnchor(undefined)} />}
+        {(anchor) => (
+          <GraphSettings
+            anchor={anchor()}
+            prefs={props.uiPrefs}
+            historyMode={historyMode()}
+            onHistoryModeChange={setHistoryMode}
+            authors={authorSignatures()}
+            authorFilter={authorFilter()}
+            onAuthorFilterChange={setAuthorFilter}
+            onClose={() => setSettingsAnchor(undefined)}
+          />
+        )}
       </Show>
       <Show when={overflowRow()}>
         {(open) => <RefOverflow anchor={open().anchor} sha={open().sha} groups={open().groups} actions={props.actions} onHighlight={setHover} onClose={closeOverflow} tagDropAt={tagDropAt} decorate={decorate} />}

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { BlameRun } from "../ipc/bindings/BlameRun";
 import type { FileRevision } from "../ipc/bindings/FileRevision";
-import { blameRows, pickRevision, REVERT_WHITESPACE_REASON, revertReason, stepRevision } from "./fileHistory";
+import { blameLineInfo, blameRows, clampLine, pickRevision, REVERT_WHITESPACE_REASON, revertReason, stepLine, stepRevision } from "./fileHistory";
 
 const revision = (sha: string, path = "src/util.js"): FileRevision => ({
   sha: sha.repeat(40),
@@ -69,5 +69,41 @@ describe("revertReason", () => {
   it("blocks Revert hunk while Ignore whitespace hides changes, because the hunk would not match the commit", () => {
     expect(revertReason(true)).toBe(REVERT_WHITESPACE_REASON);
     expect(revertReason(false)).toBeUndefined();
+  });
+});
+
+describe("clampLine and stepLine", () => {
+  it("clamps 1-based line numbers into the file range and returns undefined for empty files", () => {
+    expect(clampLine(0, 5)).toBe(1);
+    expect(clampLine(3.9, 5)).toBe(3);
+    expect(clampLine(9, 5)).toBe(5);
+    expect(clampLine(1, 0)).toBeUndefined();
+  });
+
+  it("steps between blame lines with ArrowDown, ArrowUp, Home, and End", () => {
+    expect(stepLine(undefined, 3, "ArrowDown")).toBe(1);
+    expect(stepLine(1, 3, "ArrowDown")).toBe(2);
+    expect(stepLine(3, 3, "ArrowDown")).toBe(3);
+    expect(stepLine(2, 3, "ArrowUp")).toBe(1);
+    expect(stepLine(1, 3, "ArrowUp")).toBe(1);
+    expect(stepLine(2, 3, "Home")).toBe(1);
+    expect(stepLine(2, 3, "End")).toBe(3);
+    expect(stepLine(2, 3, "Enter")).toBeUndefined();
+    expect(stepLine(1, 0, "ArrowDown")).toBeUndefined();
+  });
+});
+
+describe("blameLineInfo", () => {
+  const runs: BlameRun[] = [
+    { sha: "a".repeat(40), short: "aaaaaaa", author: "Yui Lin", email: "yui@example.com", time: 1, summary: "Init", start: 1, lines: ["first", "second"] },
+    { sha: "b".repeat(40), short: "bbbbbbb", author: "Arjun Patel", email: "arjun@example.com", time: 2, summary: "Update", start: 3, lines: ["third"] },
+  ];
+
+  it("returns the line text and originating blame run for a 1-based line", () => {
+    const rows = blameRows(runs);
+    expect(blameLineInfo(runs, rows, 3)).toEqual({ line: 3, text: "third", run: runs[1] });
+    expect(blameLineInfo(runs, rows, 1)).toEqual({ line: 1, text: "first", run: runs[0] });
+    expect(blameLineInfo(runs, rows, 4)).toBeUndefined();
+    expect(blameLineInfo(runs, rows, undefined)).toBeUndefined();
   });
 });

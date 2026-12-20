@@ -3,6 +3,52 @@ import type { DiffTarget } from "./diffModel";
 
 export type FileViewTarget = { file: string; rev: string; source: string; fragment?: string };
 
+export const WORKTREE_REVISION = ":worktree";
+
+export type EditorDraftKey = { repoPath: string; file: string; revision?: string };
+
+export type ScopedEditorDraft = { text: string; saved: string };
+
+export function normalizeRevision(revision?: string): string {
+  return revision !== undefined && revision.length > 0 ? revision : WORKTREE_REVISION;
+}
+
+export function isWorktreeRevision(revision?: string): boolean {
+  return normalizeRevision(revision) === WORKTREE_REVISION;
+}
+
+export function editorDraftKey(target: EditorDraftKey): string {
+  return JSON.stringify([target.repoPath, target.file, normalizeRevision(target.revision)]);
+}
+
+export function createEditorDraftStore() {
+  const entries = new Map<string, ScopedEditorDraft>();
+  return {
+    get: (target: EditorDraftKey): ScopedEditorDraft | undefined => entries.get(editorDraftKey(target)),
+    set: (target: EditorDraftKey, draft: ScopedEditorDraft): void => {
+      entries.set(editorDraftKey(target), draft);
+    },
+    delete: (target: EditorDraftKey): void => {
+      entries.delete(editorDraftKey(target));
+    },
+    hasDirty: (target: EditorDraftKey): boolean => {
+      const entry = entries.get(editorDraftKey(target));
+      return entry !== undefined && entry.text !== entry.saved;
+    },
+    clearRepo: (repoPath: string): void => {
+      const prefix = `${JSON.stringify([repoPath]).slice(0, -1)},`;
+      for (const key of [...entries.keys()]) {
+        if (key.startsWith(prefix)) entries.delete(key);
+      }
+    },
+    clear: (): void => entries.clear(),
+  };
+}
+
+export type EditorDraftStore = ReturnType<typeof createEditorDraftStore>;
+
+export const editorDrafts = createEditorDraftStore();
+
 export function previewKind(file: string): "image" | "markdown" | "html" | undefined {
   const extension = file.split(".").at(-1)?.toLowerCase();
   if (["png", "jpg", "jpeg", "gif", "webp", "avif", "svg"].includes(extension ?? "")) return "image";

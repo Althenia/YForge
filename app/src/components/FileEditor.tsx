@@ -5,7 +5,7 @@ import { EditorView, keymap, lineNumbers } from "@codemirror/view";
 import { vim } from "@replit/codemirror-vim";
 import { createEffect, createSignal, onCleanup, onMount, Show } from "solid-js";
 import { discardEditsCopy, type EditingFile, type EditorDraft } from "../state/fileOps";
-import { formatBytes } from "../state/fileView";
+import { editorDraftKey, editorDrafts, formatBytes, isWorktreeRevision, normalizeRevision, type EditorDraftStore } from "../state/fileView";
 import { useFindRegistry } from "../state/find";
 import { createLspSession } from "../state/lsp";
 import { ConfirmDialog } from "./ConfirmDialog";
@@ -19,12 +19,26 @@ export function FileEditor(props: {
   draft: EditorDraft | undefined;
   onDraft: (draft: EditorDraft) => void;
   repoPath: string;
+  revision?: string;
+  drafts?: EditorDraftStore;
   servers: Readonly<Record<string, string>>;
   save: (file: string, text: string, eol: string) => Promise<boolean>;
   onClose: () => void;
 }) {
-  const [text, setText] = createSignal(props.draft?.text ?? normalized(props.target.text));
-  const [saved, setSaved] = createSignal(props.draft?.saved ?? normalized(props.target.text));
+  const store = () => props.drafts ?? editorDrafts;
+  const effectiveRevision = () => normalizeRevision(props.revision);
+  const readOnlyRevision = () => !isWorktreeRevision(effectiveRevision());
+  const draftTarget = () => ({ repoPath: props.repoPath, file: props.target.file, revision: effectiveRevision() });
+  const resolveDraft = (targetKey: { repoPath: string; file: string; revision: string }, baseText: string): EditorDraft => {
+    const stored = isWorktreeRevision(targetKey.revision) ? undefined : store().get(targetKey);
+    if (stored !== undefined) return stored;
+    if (isWorktreeRevision(targetKey.revision) && props.draft !== undefined) return props.draft;
+    return { text: baseText, saved: baseText };
+  };
+  let activeKeyId = editorDraftKey(draftTarget());
+  const initialDraft = resolveDraft(draftTarget(), normalized(props.target.text));
+  const [text, setText] = createSignal(initialDraft.text);
+  const [saved, setSaved] = createSignal(initialDraft.saved);
   const [saving, setSaving] = createSignal(false);
   const [failure, setFailure] = createSignal<string>();
   const [confirming, setConfirming] = createSignal(false);
@@ -77,7 +91,28 @@ export function FileEditor(props: {
     onCleanup(() => view?.destroy());
   });
 
-  createEffect(() => props.onDraft({ text: text(), saved: saved() }));
+  createEffect(() => {
+    const next = draftTarget();
+    const nextKeyId = editorDraftKey(next);
+    if (nextKeyId === activeKeyId) return;
+    activeKeyId = nextKeyId;
+    const resolved = resolveDraft(next, normalized(props.target.text));
+    setText(resolved.text);
+    setSaved(resolved.saved);
+    setFailure(undefined);
+    if (view !== undefined && view.state.doc.toString() !== resolved.text) {
+      view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: resolved.text } });
+    }
+  });
+
+  createEffect(() => {
+    const currentText = text();
+    const currentSaved = saved();
+    const key = draftTarget();
+    if (isWorktreeRevision(key.revision)) props.onDraft({ text: currentText, saved: currentSaved });
+    else if (currentText === currentSaved) store().delete(key);
+    else store().set(key, { text: currentText, saved: currentSaved });
+  });
 
   createEffect(() => {
     const enabled = vimMode();
@@ -90,10 +125,13 @@ export function FileEditor(props: {
   });
 
   const dirty = () => text() !== saved();
-  const saveReason = () => (dirty() ? undefined : "There are no unsaved changes");
+  const saveReason = () => {
+    if (readOnlyRevision()) return "Revision drafts cannot overwrite the working file";
+    return dirty() ? undefined : "There are no unsaved changes";
+  };
 
   async function save(): Promise<void> {
-    if (!dirty() || saving()) return;
+    if (readOnlyRevision() || !dirty() || saving()) return;
     const content = text();
     setSaving(true);
     setFailure(undefined);
@@ -140,6 +178,9 @@ export function FileEditor(props: {
             </span>
           </nav>
           <span class="spacer" />
+          <Show when={readOnlyRevision()}>
+            <span class="chip ref feditor-rev-chip">Draft · {effectiveRevision().slice(0, 7)}</span>
+          </Show>
           <Show when={dirty()}>
             <span class="chip" role="status">
               Unsaved changes
@@ -163,6 +204,9 @@ export function FileEditor(props: {
             <Icon name="check" size={14} />
             {saving() ? "Saving…" : "Save"}
           </button>
+          <Show when={readOnlyRevision() && dirty()}>
+            <button type="button" class="btn sm" onClick={props.onClose} data-tip="Keep this draft until the repository tab closes">Keep draft</button>
+          </Show>
           <button type="button" class="btn sm" disabled={saving()} {...tip("Close the editor", "Esc", "Close")} onClick={close}>
             <Icon name="close" size={14} />
             Close
@@ -184,6 +228,7 @@ export function FileEditor(props: {
         <ConfirmDialog
           copy={discardEditsCopy(props.target.file)}
           onConfirm={() => {
+            store().delete(draftTarget());
             setConfirming(false);
             props.onClose();
           }}

@@ -12,19 +12,32 @@ export function ActionMenu(props: { label: string; items: MenuItem[]; open: bool
 
   const close = () => {
     props.onOpenChange(false);
-    trigger?.closest<HTMLElement>(".frow")?.focus();
+    (trigger?.closest<HTMLElement>(".frow") ?? trigger)?.focus();
   };
 
   createEffect(() => {
     if (!props.open || trigger === undefined) return;
     const rect = trigger.getBoundingClientRect();
-    setPosition({ top: rect.bottom + 4, right: window.innerWidth - rect.right });
-    queueMicrotask(() => menu?.querySelector<HTMLElement>('[role="menuitem"]')?.focus());
+    setPosition({ top: rect.bottom + 4, right: Math.max(8, window.innerWidth - rect.right) });
+    queueMicrotask(() => {
+      if (menu !== undefined) {
+        const size = menu.getBoundingClientRect();
+        const top = Math.max(8, Math.min(rect.bottom + 4, window.innerHeight - size.height - 8));
+        const right = Math.max(8, Math.min(window.innerWidth - rect.right, window.innerWidth - size.width - 8));
+        setPosition({ top, right });
+      }
+      menu?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
+    });
     const dismiss = (event: PointerEvent) => {
       if (event.target instanceof Node && !menu?.contains(event.target) && !trigger?.contains(event.target)) props.onOpenChange(false);
     };
+    const onResize = () => props.onOpenChange(false);
     document.addEventListener("pointerdown", dismiss, true);
-    onCleanup(() => document.removeEventListener("pointerdown", dismiss, true));
+    window.addEventListener("resize", onResize);
+    onCleanup(() => {
+      document.removeEventListener("pointerdown", dismiss, true);
+      window.removeEventListener("resize", onResize);
+    });
   });
 
   const onKeyDown = (event: KeyboardEvent) => {
@@ -33,7 +46,10 @@ export function ActionMenu(props: { label: string; items: MenuItem[]; open: bool
     const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
     if (step !== undefined) {
       event.preventDefault();
-      items[(at + step + items.length) % items.length]?.focus();
+      if (items.length > 0) items[(at + step + items.length) % items.length]?.focus();
+    } else if (event.key === "Home" || event.key === "End") {
+      event.preventDefault();
+      if (items.length > 0) items[event.key === "Home" ? 0 : items.length - 1]?.focus();
     } else if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
@@ -61,7 +77,15 @@ export function ActionMenu(props: { label: string; items: MenuItem[]; open: bool
         <Icon name="more" />
       </button>
       <Show when={props.open}>
-        <div class="menu" role="menu" aria-label={props.label} ref={menu} style={{ top: `${position().top}px`, right: `${position().right}px` }} onKeyDown={onKeyDown}>
+        <div
+          class="menu"
+          role="menu"
+          aria-label={props.label}
+          ref={menu}
+          style={{ top: `${position().top}px`, right: `${position().right}px` }}
+          onKeyDown={onKeyDown}
+          onContextMenu={(event) => event.preventDefault()}
+        >
           <For each={props.items}>
             {(item) => (
               <button

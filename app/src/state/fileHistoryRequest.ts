@@ -1,6 +1,6 @@
 import { createSignal } from "solid-js";
 
-export type FileHistoryRequest = { file: string; sha?: string; view?: "diff" | "blame" };
+export type FileHistoryRequest = { file: string; sha?: string; view?: "file" | "diff" | "blame"; line?: number };
 
 const [pending, setPending] = createSignal<FileHistoryRequest | undefined>();
 

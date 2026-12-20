@@ -398,6 +398,31 @@ describe("recompose view", () => {
     expect(host.querySelectorAll(".rgroup")).toHaveLength(0);
   });
 
+  it("states that nothing is sent to the AI provider until Propose is pressed", async () => {
+    const { host } = await mount();
+
+    expect(host.textContent).toContain("Nothing is sent to the AI provider until you press Propose");
+  });
+
+  it("explains why Propose is disabled when there is no base selected", async () => {
+    const { host } = await mount({ snapshot: snapshot({ upstream: null }) });
+    const wand = proposeButton(host);
+
+    expect(wand?.getAttribute("aria-disabled")).toBe("true");
+    expect(wand?.getAttribute("aria-label")).toBe("Propose a grouping of these changes into commits. Choose a base first");
+  });
+
+  it("notes files whose hunks were omitted by the core", async () => {
+    const reason = "The diff of big.sql is 3000000 bytes, over the 2097152 byte limit.";
+    const { host } = await mount({
+      preview: preview({
+        files: [{ path: "big.sql", status: "modified", binary: false, whole_file_only: true, hunks_omitted: reason, hunks: [] }],
+      }),
+    });
+
+    expect(host.textContent).toContain(reason);
+  });
+
   it("shows a refusal from the core and stays open", async () => {
     const { host, propose, apply, closed } = await mount({ apply: { reject: { kind: "local_changes", message: "the working tree has changes", output: null } } });
     await propose();

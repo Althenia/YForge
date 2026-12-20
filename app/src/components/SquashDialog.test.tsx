@@ -87,12 +87,33 @@ describe("squash dialog", () => {
     expect(host.querySelector(".note.attention")?.textContent).toContain("2 of these commits are already on origin/main. Rewriting them means the next push needs a force push.");
   });
 
-  it("refuses a blank message and a dirty working tree, each with its reason", async () => {
+  it("previews the resulting commit with the edited subject, combined SHAs, and commit count", async () => {
+    const { host, message } = await mount(["ccccccc3", "bbbbbbb2"]);
+    const preview = () => host.querySelector('[aria-label="Resulting history"]')?.textContent ?? "";
+
+    expect(preview()).toContain("Resulting history");
+    expect(preview()).toContain("Second");
+    expect(preview()).toContain("bbbbbbb + ccccccc");
+    expect(preview()).toContain("1 commit");
+
+    type(message() as unknown as HTMLInputElement, "Combined summary\n\nMore detail");
+    await flush();
+    expect(preview()).toContain("Combined summary");
+    expect(preview()).not.toContain("More detail");
+  });
+
+  it("refuses a blank message, a NUL character, and a dirty working tree, each with its reason", async () => {
     const { host, message, squash } = await mount(["ccccccc3", "bbbbbbb2"]);
     type(message() as unknown as HTMLInputElement, "   ");
     await flush();
     expect(squash()?.disabled).toBe(true);
     expect(host.querySelector(".foot .reason")?.textContent).toBe("Enter a message");
+    expect(host.querySelector('[aria-label="Resulting history"]')?.textContent).toContain("Enter a message");
+
+    type(message() as unknown as HTMLInputElement, "bad\0message");
+    await flush();
+    expect(squash()?.disabled).toBe(true);
+    expect(host.querySelector(".foot .reason")?.textContent).toBe("The message cannot contain a NUL character");
     dispose?.();
     document.body.innerHTML = "";
 

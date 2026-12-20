@@ -71,6 +71,24 @@ describe("recovery view", () => {
     expect(closed).toHaveBeenCalledOnce();
   });
 
+  it("switches tabs with ArrowRight, ArrowLeft, Home, and End with a roving tabindex", async () => {
+    const { host } = mount();
+    await flush();
+    const tabs = () => [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+
+    expect(tabs().map((tab) => tab.tabIndex)).toEqual([0, -1, -1]);
+    tabs()[0]?.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
+    await flush();
+    expect(tabs().map((tab) => tab.getAttribute("aria-selected"))).toEqual(["false", "true", "false"]);
+    expect(tabs().map((tab) => tab.tabIndex)).toEqual([-1, 0, -1]);
+    tabs()[1]?.dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true, cancelable: true }));
+    await flush();
+    expect(tabs().map((tab) => tab.getAttribute("aria-selected"))).toEqual(["false", "false", "true"]);
+    tabs()[2]?.dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true, cancelable: true }));
+    await flush();
+    expect(tabs().map((tab) => tab.getAttribute("aria-selected"))).toEqual(["true", "false", "false"]);
+  });
+
   describe("reflog", () => {
     it("ages a reflog entry's time as the clock ticks", async () => {
       vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
@@ -242,8 +260,10 @@ describe("recovery view", () => {
 
       const scan = calls.find((call) => call.cmd === "lost_commits");
       expect(calls.find((call) => call.cmd === "operation_cancel")?.args).toEqual({ id: scan?.args.id });
-      release([]);
+      release([lost("c".repeat(40))]);
       await flush();
+      expect(host.textContent).toContain("Scan cancelled. Nothing changed.");
+      expect(rows(host, "Lost commits")).toHaveLength(0);
     });
 
     it("says when nothing was found and when the scan was cancelled", async () => {

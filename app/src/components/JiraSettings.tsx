@@ -12,6 +12,7 @@ import { connectionSubtitle, JIRA_KINDS, jiraFields, jiraKindCard, jiraProblems,
 import { platformFailure, type PlatformFailure } from "../state/platformModel";
 import { useQuery } from "../state/query";
 import { createSettled } from "../state/settled";
+import { settingAnchor } from "../state/settingsSearch";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { Icon } from "./Icon";
 import { CopyField } from "./SignInPanel";
@@ -544,7 +545,7 @@ export function JiraSettings() {
 
   return (
     <div class="jira-settings-stack">
-      <div class="provider-head-row">
+      <div class="provider-head-row" id={settingAnchor("jira")} tabindex={-1}>
         <h2>Jira</h2>
       </div>
 

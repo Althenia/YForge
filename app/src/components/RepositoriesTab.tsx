@@ -1,4 +1,4 @@
-import { createMemo, createSignal, For, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
 import { client } from "../ipc/client";
 import { useApp } from "../state/app";
 import { useNow } from "../state/clock";
@@ -73,17 +73,25 @@ export function FolderControls(props: { repos: RepositoriesState; path: string }
   );
 }
 
+type RepoTabContext = { query: string; sort: RepoSort; activePath: string | undefined };
+const repoTabContext = new WeakMap<object, RepoTabContext>();
+
 /// The Launchpad's Repositories tab (S41, S46): folder chips, a table grouped by folder, and the selected row's actions.
 export function RepositoriesTab(props: { repos: RepositoriesState; onAddFolder: () => void }) {
   const app = useApp();
+  const saved = repoTabContext.get(app.profileScope());
   const now = useNow();
-  const [query, setQuery] = createSignal("");
-  const [sort, setSort] = createSignal<RepoSort>("recent");
+  const [query, setQuery] = createSignal(saved?.query ?? "");
+  const [sort, setSort] = createSignal<RepoSort>(saved?.sort ?? "recent");
   const [selected, setSelected] = createSignal<Set<string>>(new Set());
-  const [activePath, setActivePath] = createSignal<string | undefined>();
+  const [activePath, setActivePath] = createSignal<string | undefined>(saved?.activePath);
   const [anchorPath, setAnchorPath] = createSignal<string | undefined>();
   const [selectionTouched, setSelectionTouched] = createSignal(false);
   let list: HTMLDivElement | undefined;
+
+  createEffect(() => {
+    repoTabContext.set(app.profileScope(), { query: query(), sort: sort(), activePath: activePath() });
+  });
 
   const rows = createMemo(() => sortRepositories(filterRepositories(repositoryRows(props.repos.repos(), props.repos.statuses(), app.aliases()), query()), sort()));
   const groups = createMemo(() => groupRepositories(rows(), props.repos.folders()));
@@ -122,6 +130,18 @@ export function RepositoriesTab(props: { repos: RepositoriesState; onAddFolder: 
     } else if (event.key === "Enter") {
       event.preventDefault();
       open(current());
+    } else if (event.key === " ") {
+      const row = current();
+      if (row !== undefined) {
+        event.preventDefault();
+        setSelectionTouched(true);
+        setSelected((existing) => {
+          const next = new Set(existing);
+          if (next.has(row.path)) next.delete(row.path);
+          else next.add(row.path);
+          return next;
+        });
+      }
     }
   };
 
@@ -159,7 +179,20 @@ export function RepositoriesTab(props: { repos: RepositoriesState; onAddFolder: 
       <div class="lp-tools">
         <label class="input">
           <Icon name="search" />
-          <input type="text" aria-label="Search repositories" placeholder="Search names, paths, and branches" spellcheck={false} value={query()} onInput={(event) => setQuery(event.currentTarget.value)} />
+          <input
+            type="text"
+            aria-label="Search repositories"
+            placeholder="Search names, paths, and branches"
+            spellcheck={false}
+            value={query()}
+            onInput={(event) => setQuery(event.currentTarget.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Escape" && query() !== "") {
+                event.preventDefault();
+                setQuery("");
+              }
+            }}
+          />
         </label>
         <Select label="Sort repositories" value={sort()} options={SORT_CHOICES} onChange={(value) => setSort(value as RepoSort)} />
       </div>
@@ -194,7 +227,15 @@ export function RepositoriesTab(props: { repos: RepositoriesState; onAddFolder: 
       <Show
         when={ordered().length > 0}
         fallback={
-          <Show when={!props.repos.loading()}>
+          <Show
+            when={!props.repos.loading()}
+            fallback={
+              <div class="lp-empty-box" role="status" aria-busy="true">
+                <div class="connected-pending-bar" aria-hidden="true" />
+                <span>Reading repositories…</span>
+              </div>
+            }
+          >
             <div class="lp-empty-box" role="status">
               <Show
                 when={query().trim() !== ""}

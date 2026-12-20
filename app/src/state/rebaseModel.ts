@@ -86,7 +86,7 @@ export function stepsOf(rows: readonly RebaseRow[], messageOf: MessageOf): Rebas
 
 export type Validation = { problems: string[]; rowProblems: Record<string, string>; changed: boolean; dropsAll: boolean; canApply: boolean };
 
-const messageProblem = (message: string): string | undefined => (message.trim() === "" ? "Enter a message" : message.includes("\0") ? "The message cannot contain a NUL character" : undefined);
+export const messageProblem = (message: string): string | undefined => (message.trim() === "" ? "Enter a message" : message.includes("\0") ? "The message cannot contain a NUL character" : undefined);
 
 export function validate(rows: readonly RebaseRow[], plan: RebasePlan, messageOf: MessageOf): Validation {
   const problems: string[] = [];

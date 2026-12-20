@@ -168,6 +168,27 @@ fn resolving_with_leftover_markers_writes_nothing() {
 }
 
 #[test]
+fn resolving_with_indented_conflict_markers_writes_nothing() {
+    let repo = merge_conflict("base\n", "topic\n", "main\n");
+    let before = repo.read("a.txt");
+
+    for content in [
+        "  <<<<<<< HEAD\n  x\n  =======\n  y\n  >>>>>>> topic\n",
+        "\t<<<<<<< HEAD\nkept\n",
+        "  ||||||| base\nkept\n",
+        "  >>>>>>> topic\n",
+    ] {
+        let error = conflict_resolve(&repo.path, "a.txt", content).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::ConflictMarkers, "{content:?}");
+        assert_eq!(repo.read("a.txt"), before, "{content:?}");
+    }
+    assert_eq!(repo_snapshot(&repo.path).unwrap().counts.conflicted, 1);
+
+    conflict_resolve(&repo.path, "a.txt", "Title\n=======\nbody\n").unwrap();
+    assert_eq!(repo.read("a.txt"), "Title\n=======\nbody\n");
+}
+
+#[test]
 fn only_conflicted_files_can_be_read_resolved_or_reset() {
     let repo = merge_conflict("base\n", "topic\n", "main\n");
     repo.write("other.txt", "keep\n");

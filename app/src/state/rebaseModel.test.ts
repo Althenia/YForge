@@ -4,6 +4,7 @@ import type { RebaseResult } from "../ipc/bindings/RebaseResult";
 import {
   dirtyReason,
   editableMessages,
+  messageProblem,
   moveRow,
   moveRowTo,
   outcomeNotice,
@@ -99,6 +100,12 @@ describe("validation mirrors the core", () => {
   it("accepts an unchanged list but reports nothing to apply", () => {
     const result = validate(rowsOf(plan()), plan(), messageOf);
     expect(result).toMatchObject({ problems: [], rowProblems: {}, changed: false, canApply: false });
+  });
+
+  it("refuses a blank message and a NUL character, and accepts ordinary text", () => {
+    expect(messageProblem("   ")).toBe("Enter a message");
+    expect(messageProblem("bad\0msg")).toBe("The message cannot contain a NUL character");
+    expect(messageProblem("Good subject")).toBeUndefined();
   });
 
   it("refuses a squash or fixup with no earlier kept commit", () => {

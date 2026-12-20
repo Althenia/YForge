@@ -147,6 +147,8 @@ export function Select(props: {
       event.preventDefault();
       event.stopPropagation();
       close(true);
+    } else if (event.key === "Tab") {
+      close(false);
     }
   };
 
@@ -199,7 +201,13 @@ export function Select(props: {
         <Icon name="chevron" size={16} />
       </button>
       <Show when={open()}>
-        <div class="popover select-list" ref={element} style={{ left: `${position().left}px`, top: `${position().top}px`, "--select-anchor": `${position().width}px` }} onKeyDown={onKeyDown}>
+        <div
+          class="popover select-list"
+          ref={element}
+          style={{ left: `${position().left}px`, top: `${position().top}px`, "--select-anchor": `${position().width}px` }}
+          onKeyDown={onKeyDown}
+          onContextMenu={(event) => event.preventDefault()}
+        >
           <Show when={searchable()}>
             <label class="input select-search">
               <Icon name="search" size={14} />

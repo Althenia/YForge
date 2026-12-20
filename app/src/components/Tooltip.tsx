@@ -22,8 +22,10 @@ export function TooltipHost() {
   let pointerFocus = false;
 
   const show = (target: HTMLElement) => {
+    const action = target.dataset.tip ?? "";
+    if (action === "") return;
     owner = target;
-    setShown({ action: target.dataset.tip ?? "", shortcut: target.dataset.shortcut, anchor: target.getBoundingClientRect() });
+    setShown({ action, shortcut: target.dataset.shortcut, anchor: target.getBoundingClientRect() });
   };
 
   const hoverDelay = createDebouncer(show, { wait: HOVER_DELAY_MS });

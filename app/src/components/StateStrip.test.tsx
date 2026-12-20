@@ -401,3 +401,38 @@ describe("operation pill and result chip (S73)", () => {
     expect(rule(".op-pill", css.slice(reduced))).toContain("animation: none;");
   });
 });
+
+describe("v4 status strip unique staged counts and HEAD sha", () => {
+  it("counts a partially staged file once in total files and once in staged without duplicating", () => {
+    const { host } = mount({
+      shape: snapshot({
+        counts: { modified: 1, added: 0, deleted: 0, renamed: 0, untracked: 1, conflicted: 0 },
+        files: [
+          { path: "src/app.ts", original_path: null, area: "staged", status: "modified" },
+          { path: "src/app.ts", original_path: null, area: "unstaged", status: "modified" },
+          { path: "src/new.ts", original_path: null, area: "untracked", status: "untracked" },
+        ],
+      }),
+    });
+
+    const chip = button(host, /Changes/);
+    expect(chip.querySelector(".changes-summary")?.textContent?.replace(/\s+/g, " ").trim()).toBe("2 files · 1 staged");
+    expect([...chip.querySelectorAll(".st")].map((badge) => badge.getAttribute("aria-label"))).toEqual(["Modified: 1", "Untracked: 1"]);
+  });
+
+  it("uses singular file wording for a single partially staged file and shows the short HEAD sha", () => {
+    const { host } = mount({
+      shape: snapshot({
+        head: { kind: "branch", name: "main", sha: "1c267e8b4345315a106e9ada72dc7aed36ca5eb7" },
+        counts: { modified: 1, added: 0, deleted: 0, renamed: 0, untracked: 0, conflicted: 0 },
+        files: [
+          { path: "src/app.ts", original_path: null, area: "staged", status: "modified" },
+          { path: "src/app.ts", original_path: null, area: "unstaged", status: "modified" },
+        ],
+      }),
+    });
+
+    expect(button(host, /Changes/).querySelector(".changes-summary")?.textContent?.replace(/\s+/g, " ").trim()).toBe("1 file · 1 staged");
+    expect(host.querySelector(".head-sha")?.textContent?.trim()).toBe("1c267e8");
+  });
+});

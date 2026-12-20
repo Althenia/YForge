@@ -8,23 +8,32 @@ import { columnVisibility, columnWidths, createRepoUiPrefs, defaultUiPrefs, hidd
 afterEach(() => clearMocks());
 
 describe("repository interface preferences", () => {
-  it("starts with only the default columns, no collapsed folders, and every branch visible", () => {
+  it("starts with Author and Date visible by default, no collapsed folders, and every branch visible", () => {
     expect(defaultUiPrefs).toEqual({ columns: [], collapsed_folders: [], branch_visibility: { kind: "all" } });
-    expect(columnVisibility(defaultUiPrefs)).toEqual({ author: false, date: false, sha: false });
+    expect(columnVisibility(defaultUiPrefs)).toEqual({ author: true, date: true, sha: false });
     expect(columnWidths(defaultUiPrefs)).toEqual({});
   });
 
-  it("shows, hides, and resizes a column, and never hides the Branch / Tag column", () => {
-    const shown = withColumn(defaultUiPrefs, "author", { visible: true });
-    const sized = withColumn(withColumn(shown, "author", { width: 150 }), "refs", { width: 210, visible: false });
+  it("shows, hides, and resizes a column, respects saved false, and never hides the Branch / Tag column", () => {
+    const sized = withColumn(withColumn(defaultUiPrefs, "author", { width: 150 }), "refs", { width: 210, visible: false });
 
     expect(sized.columns).toEqual([
       { column: "author", visible: true, width: 150 },
       { column: "refs", visible: true, width: 210 },
     ]);
-    expect(columnVisibility(sized)).toEqual({ author: true, date: false, sha: false });
+    expect(columnVisibility(sized)).toEqual({ author: true, date: true, sha: false });
     expect(columnWidths(sized)).toEqual({ author: 150, refs: 210 });
-    expect(withColumn(sized, "author", { visible: false }).columns[0]).toEqual({ column: "author", visible: false, width: 150 });
+
+    const hidden = withColumn(sized, "author", { visible: false });
+    expect(hidden.columns[0]).toEqual({ column: "author", visible: false, width: 150 });
+    expect(columnVisibility(hidden)).toEqual({ author: false, date: true, sha: false });
+    expect(columnWidths(hidden)).toEqual({ author: 150, refs: 210 });
+
+    const hiddenDate = withColumn(hidden, "date", { visible: false });
+    expect(columnVisibility(hiddenDate)).toEqual({ author: false, date: false, sha: false });
+
+    const restored = withColumn(hidden, "author", { visible: true });
+    expect(columnVisibility(restored)).toEqual({ author: true, date: true, sha: false });
   });
 
   it("keeps a resized graph column visible in repository preferences", () => {

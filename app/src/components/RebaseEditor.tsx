@@ -141,8 +141,15 @@ export function RebaseEditor(props: { session: RepoSession; base: string; from: 
   };
 
   const move = (sha: string, delta: -1 | 1) => {
+    if (apply.isPending) return;
     setRows(moveRow(rows(), sha, delta));
     focusRow(sha);
+  };
+
+  const resetRows = () => {
+    const current = loaded();
+    if (current === undefined || apply.isPending) return;
+    setRows(rowsOf(current));
   };
 
   const dropTarget = (x: number, y: number): DropAt | undefined => {
@@ -153,10 +160,12 @@ export function RebaseEditor(props: { session: RepoSession; base: string; from: 
   };
 
   const startDrag = (event: PointerEvent, sha: string) => {
+    if (apply.isPending) return;
     beginPointerDrag<DropAt>(event, {
       hit: dropTarget,
       mark: setDropAt,
       drop: (target) => {
+        if (apply.isPending) return;
         const from = positions().get(sha) ?? 0;
         const insertion = target.index + (target.after ? 1 : 0);
         setRows(moveRowTo(rows(), sha, insertion > from ? insertion - 1 : insertion));
@@ -169,7 +178,11 @@ export function RebaseEditor(props: { session: RepoSession; base: string; from: 
     const row = event.target instanceof Element ? event.target.closest<HTMLElement>(".rrow") : null;
     const sha = row?.dataset.sha;
     if (row === null || sha === undefined || isTyping(event.target)) return;
-    if (event.altKey && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
+    if (!event.altKey && !event.metaKey && !event.ctrlKey && (event.key === "Home" || event.key === "End")) {
+      event.preventDefault();
+      const target = event.key === "Home" ? order()[0] : order()[order().length - 1];
+      if (target !== undefined) focusRow(target);
+    } else if (event.altKey && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
       event.preventDefault();
       move(sha, event.key === "ArrowUp" ? -1 : 1);
     } else if (!event.altKey && !event.metaKey && !event.ctrlKey && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
@@ -177,6 +190,7 @@ export function RebaseEditor(props: { session: RepoSession; base: string; from: 
       const next = order()[(positions().get(sha) ?? 0) + (event.key === "ArrowUp" ? -1 : 1)];
       if (next !== undefined) focusRow(next);
     } else if (!event.altKey && !event.metaKey && !event.ctrlKey && KEY_ACTIONS[event.key.toLowerCase()] !== undefined) {
+      if (apply.isPending) return;
       event.preventDefault();
       setRows(setAction(rows(), sha, KEY_ACTIONS[event.key.toLowerCase()] as RebaseAction));
     }
@@ -201,6 +215,10 @@ export function RebaseEditor(props: { session: RepoSession; base: string; from: 
         <span class="mono">{short(props.base)}..HEAD</span>
         <Show when={loaded()}>{(current) => <span class="dim">{current().commits.length} {current().commits.length === 1 ? "commit" : "commits"}</span>}</Show>
         <span class="spacer" />
+        <button type="button" class="btn sm" disabled={!check()?.changed || apply.isPending} title={apply.isPending ? "Rewriting…" : !check()?.changed ? "Nothing changed" : undefined} onClick={resetRows}>
+          <Icon name="undo" size={14} />
+          Reset
+        </button>
         <button type="button" class="btn sm" onClick={props.onClose}>
           Back to graph
         </button>
@@ -243,7 +261,7 @@ export function RebaseEditor(props: { session: RepoSession; base: string; from: 
             if (sha !== undefined) setTabStop(sha);
           }}
         >
-          <VirtualRows as="ol" class="rlist" attrs={{ "aria-label": "Commits, newest first" }} items={order()} scroller={() => body} estimate={fileRowHeight()} gap={spacingPx("1")} keepIndex={stopIndex()} reveal={reveal()} measured findText={(sha) => `${short(sha)}${byId().get(sha)?.summary ?? ""}`}>
+          <VirtualRows as="ol" class="rlist" attrs={{ "aria-label": "Commits, newest first" }} items={order()} scroller={() => body} estimate={fileRowHeight()} gap={spacingPx("1")} keepIndex={stopIndex()} reveal={reveal()} measured findText={(sha) => `${short(sha)} ${byId().get(sha)?.summary ?? ""}`}>
             {(sha, virtual) => {
               const row = () => byId().get(sha) as RebaseRow;
               return (
@@ -258,7 +276,7 @@ export function RebaseEditor(props: { session: RepoSession; base: string; from: 
                   ref={(element) => mountRow(sha, element, virtual.measure)}
                   style={virtual.style}
                 >
-                  <button type="button" class="icon-btn dense rgrip" tabindex="-1" {...tip("Drag to reorder", "⌥↑ ⌥↓", `Drag ${row().summary} to reorder`)} onPointerDown={(event) => startDrag(event, sha)}>
+                  <button type="button" class="icon-btn dense rgrip" tabindex="-1" disabled={apply.isPending} {...tip("Drag to reorder", "⌥↑ ⌥↓", `Drag ${row().summary} to reorder`)} onPointerDown={(event) => startDrag(event, sha)}>
                     <Icon name="grip" />
                   </button>
                   <span class="rsha ref">{short(sha)}</span>
@@ -274,13 +292,15 @@ export function RebaseEditor(props: { session: RepoSession; base: string; from: 
                   <Select
                     label={`Action for ${row().summary}`}
                     value={row().action}
+                    disabled={apply.isPending}
+                    disabledReason={apply.isPending ? "Rewriting…" : undefined}
                     options={REBASE_ACTIONS.map((entry) => ({ value: entry.id, label: entry.label }))}
                     onChange={(value) => setRows(setAction(rows(), sha, value as RebaseAction))}
                   />
-                  <button type="button" class="icon-btn dense" disabled={virtual.index === 0} title={virtual.index === 0 ? "Already the newest commit" : undefined} {...tip("Move up", "⌥↑", `Move ${row().summary} up`)} onClick={() => move(sha, -1)}>
+                  <button type="button" class="icon-btn dense" disabled={apply.isPending || virtual.index === 0} title={apply.isPending ? "Rewriting…" : virtual.index === 0 ? "Already the newest commit" : undefined} {...tip("Move up", "⌥↑", `Move ${row().summary} up`)} onClick={() => move(sha, -1)}>
                     <Icon name="previous" />
                   </button>
-                  <button type="button" class="icon-btn dense" disabled={virtual.index === order().length - 1} title={virtual.index === order().length - 1 ? "Already the oldest commit" : undefined} {...tip("Move down", "⌥↓", `Move ${row().summary} down`)} onClick={() => move(sha, 1)}>
+                  <button type="button" class="icon-btn dense" disabled={apply.isPending || virtual.index === order().length - 1} title={apply.isPending ? "Rewriting…" : virtual.index === order().length - 1 ? "Already the oldest commit" : undefined} {...tip("Move down", "⌥↓", `Move ${row().summary} down`)} onClick={() => move(sha, 1)}>
                     <Icon name="next" />
                   </button>
                   <Show when={editors()[sha] !== undefined}>
@@ -301,7 +321,10 @@ export function RebaseEditor(props: { session: RepoSession; base: string; from: 
         </div>
         <section class="rpreview" aria-label="Resulting history">
           <h4>Resulting history · {preview().commits.length} {preview().commits.length === 1 ? "commit" : "commits"}</h4>
-          <VirtualRows as="ol" items={preview().commits} scroller={() => body} estimate={fileRowHeight()} gap={spacingPx("1")} measured findText={(commit) => `${commit.subject}${commit.from.map(short).join(" + ")}`}>
+          <Show when={preview().commits.length === 0 && loaded() !== undefined}>
+            <p class="setting-note">No commits remain after {short(props.base)}.</p>
+          </Show>
+          <VirtualRows as="ol" items={preview().commits} scroller={() => body} estimate={fileRowHeight()} gap={spacingPx("1")} measured findText={(commit) => `${commit.subject} ${commit.from.map(short).join(" + ")}`}>
             {(commit, virtual) => (
               <li ref={virtual.measure} style={virtual.style}>
                 <Icon name={commit.kind === "combined" ? "squash" : commit.kind === "reworded" ? "edit" : "commit"} />
@@ -321,7 +344,7 @@ export function RebaseEditor(props: { session: RepoSession; base: string; from: 
           </VirtualRows>
           <Show when={preview().dropped.length > 0}>
             <h4>Dropped ({preview().dropped.length})</h4>
-            <VirtualRows as="ul" class="rdropped" items={preview().dropped} scroller={() => body} estimate={fileRowHeight()} gap={spacingPx("1")} measured findText={(row) => `${row.summary}${short(row.sha)}`}>
+            <VirtualRows as="ul" class="rdropped" items={preview().dropped} scroller={() => body} estimate={fileRowHeight()} gap={spacingPx("1")} measured findText={(row) => `${row.summary} ${short(row.sha)}`}>
               {(row, virtual) => (
                 <li ref={virtual.measure} style={virtual.style}>
                   <Icon name="trash" />

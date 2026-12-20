@@ -1,4 +1,4 @@
-import { createMemo, createSignal, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, Show } from "solid-js";
 import { client } from "../ipc/client";
 import { useApp } from "../state/app";
 import type { ActivityEntry } from "../ipc/bindings/ActivityEntry";
@@ -15,9 +15,13 @@ import { listRowHeight, spacingPx, VirtualRows } from "./VirtualRows";
 
 type Row = { kind: "entry"; entry: ActivityEntry; earlier: boolean } | { kind: "earlier-heading" };
 
+type ActivityDrawerContext = { everything: boolean; expanded: ReadonlyMap<string, boolean> };
+const activityContext = new WeakMap<object, ActivityDrawerContext>();
+
 export function ActivityDrawer(props: { repo: string | undefined; onUndo: (id: number) => void }) {
   const app = useApp();
-  const [everything, setEverything] = createSignal(false);
+  const saved = activityContext.get(app.profileScope());
+  const [everything, setEverything] = createSignal(saved?.everything ?? false);
   const [clearing, setClearing] = createSignal(false);
   const [clearFailure, setClearFailure] = createSignal<string>();
   const clear = async () => {
@@ -39,7 +43,10 @@ export function ActivityDrawer(props: { repo: string | undefined; onUndo: (id: n
     ...(earlier().length > 0 ? [{ kind: "earlier-heading" } satisfies Row] : []),
     ...earlier().map((entry): Row => ({ kind: "entry", entry, earlier: true })),
   ]);
-  const [expanded, setExpanded] = createSignal<ReadonlyMap<string, boolean>>(new Map());
+  const [expanded, setExpanded] = createSignal<ReadonlyMap<string, boolean>>(saved?.expanded ?? new Map());
+  createEffect(() => {
+    activityContext.set(app.profileScope(), { everything: everything(), expanded: expanded() });
+  });
   const expansionKey = (entry: ActivityEntry, earlierSession: boolean) => `${earlierSession ? "earlier" : "session"}:${entry.id}`;
   let scroller: HTMLDivElement | undefined;
   const identity = useQuery(() => ({ queryKey: props.repo === undefined ? appKeys.identity : repoKeys.identity(props.repo), queryFn: () => client.identityRead(props.repo ?? null) }));
@@ -49,7 +56,18 @@ export function ActivityDrawer(props: { repo: string | undefined; onUndo: (id: n
     return state?.kind === "available" ? state.entry.id : undefined;
   };
   return (
-    <section class="drawer" id="activity-drawer" role="region" aria-label="Activity">
+    <section
+      class="drawer"
+      id="activity-drawer"
+      role="region"
+      aria-label="Activity"
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && !event.defaultPrevented) {
+          event.preventDefault();
+          app.closeDrawer();
+        }
+      }}
+    >
       <div class="drawer-head">
         <h2>
           <Icon name="activity" />
@@ -70,6 +88,10 @@ export function ActivityDrawer(props: { repo: string | undefined; onUndo: (id: n
           </label>
         </Show>
         <span class="spacer" />
+        <button type="button" class="btn sm" onClick={() => app.openSettings("privacy")}>
+          <Icon name="settings" size={14} />
+          Diagnostics
+        </button>
         <button type="button" class="btn sm" disabled={clearing()} aria-busy={clearing()} onClick={() => void clear()}>
           <Icon name="trash" size={14} />
           {clearing() ? "Clearing…" : "Clear"}
@@ -78,9 +100,12 @@ export function ActivityDrawer(props: { repo: string | undefined; onUndo: (id: n
           <Icon name="close" size={14} />
         </button>
       </div>
+      <Show when={clearing() || history.fetchingMore()}>
+        <div class="connected-pending-bar" aria-hidden="true" />
+      </Show>
       <Show when={clearing()}><p class="field-note" role="status"><span class="busy-spinner" aria-hidden="true" />Clearing activity…</p></Show>
       <Show when={clearFailure()}>{(text) => <p class="field-note error" role="alert">{text()}</p>}</Show>
-      <div class="act-list" ref={scroller}>
+      <div class="act-list" ref={scroller} aria-busy={clearing() || history.fetchingMore()}>
         <Show when={rows().length > 0} fallback={<p class="setting-note act-empty">No operations yet in this session</p>}>
           <VirtualRows as="ul" class="act-rows" items={rows()} scroller={() => scroller} estimate={listRowHeight()} gap={spacingPx("1")} measured>
             {(row, virtual) =>
@@ -106,8 +131,8 @@ export function ActivityDrawer(props: { repo: string | undefined; onUndo: (id: n
         <Show when={history.failure()}>{(text) => <p class="field-note error" role="alert">{text()}</p>}</Show>
         <Show when={!everything() && history.hasMore()}>
           <div>
-            <button type="button" class="btn sm" disabled={history.fetchingMore()} onClick={history.loadMore}>
-              Show older
+            <button type="button" class="btn sm" disabled={history.fetchingMore()} aria-busy={history.fetchingMore()} onClick={history.loadMore}>
+              {history.fetchingMore() ? "Loading older…" : "Show older"}
             </button>
           </div>
         </Show>

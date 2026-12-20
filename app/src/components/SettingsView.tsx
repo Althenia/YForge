@@ -1,7 +1,7 @@
 import { createForm } from "@tanstack/solid-form";
 import { useMutation, useQueryClient } from "@tanstack/solid-query";
 import { useQuery } from "../state/query";
-import { createEffect, createMemo, createSignal, For, Match, Show, Switch } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Match, onCleanup, Show, Switch } from "solid-js";
 import type { AppSettings } from "../ipc/bindings/AppSettings";
 import type { CliInstall } from "../ipc/bindings/CliInstall";
 import type { ConfigValue } from "../ipc/bindings/ConfigValue";
@@ -37,6 +37,31 @@ import { SettingRow } from "./SettingRow";
 import { Select } from "./Select";
 import { SigningSettings } from "./SigningSettings";
 import { TextSetting } from "./TextSetting";
+import { tip } from "./Tooltip";
+
+const THEME_SWATCHES: ReadonlyArray<{ value: AppSettings["theme"]; label: string; sample: string }> = [
+  { value: "dark", label: "YForge Dark", sample: "dark" },
+  { value: "light", label: "YForge Light", sample: "light" },
+  { value: "system", label: "System", sample: "system" },
+];
+
+function onTabListKeyDown(event: KeyboardEvent, container: HTMLElement | undefined, onSelect: (index: number) => void): void {
+  if (container === undefined) return;
+  const items = [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+  if (items.length === 0) return;
+  const current = items.indexOf(event.target as HTMLButtonElement);
+  let next = -1;
+  if (event.key === "ArrowRight") next = current < 0 ? 0 : (current + 1) % items.length;
+  else if (event.key === "ArrowLeft") next = current < 0 ? items.length - 1 : (current - 1 + items.length) % items.length;
+  else if (event.key === "Home") next = 0;
+  else if (event.key === "End") next = items.length - 1;
+  if (next < 0) return;
+  event.preventDefault();
+  onSelect(next);
+  const target = items[next];
+  target?.focus();
+  target?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+}
 
 const message = (failure: unknown): string => (failure instanceof Error ? failure.message : String(failure));
 
@@ -432,6 +457,11 @@ const pullOptions = pullModes.map((entry) => ({ value: entry.mode, label: pullMo
 
 export function SettingsView(props: { section: string }) {
   const app = useApp();
+  const media = window.matchMedia?.("(prefers-reduced-motion: reduce)");
+  const [prefersReducedMotion, setReducedMotion] = createSignal(media?.matches ?? false);
+  const updateMotion = () => setReducedMotion(media?.matches ?? false);
+  media?.addEventListener?.("change", updateMotion);
+  onCleanup(() => media?.removeEventListener?.("change", updateMotion));
   const [failure, setFailure] = createSignal<string | undefined>();
   const [jiraRepoScope, setJiraRepoScope] = createSignal(false);
   createEffect(() => {
@@ -511,17 +541,51 @@ export function SettingsView(props: { section: string }) {
   const results = createMemo(() => searchSettings(query()));
   const searching = () => query().trim() !== "";
   const counts = createMemo(() => matchCounts(results()));
+  const sectionMatchCount = (id: string): number => {
+    let total = counts()[id] ?? 0;
+    if (repository() !== undefined) {
+      if (id === "git") total += results().filter((entry) => entry.section === "repository" && entry.id !== "repo-jira").length;
+      if (id === "jira") total += results().filter((entry) => entry.id === "repo-jira").length;
+    }
+    return total;
+  };
   const [pending, setPending] = createSignal<SettingEntry | undefined>();
+  let searchInput: HTMLInputElement | undefined;
+  let tabsEl: HTMLDivElement | undefined;
+  let scopeEl: HTMLDivElement | undefined;
+  let resultsEl: HTMLUListElement | undefined;
+  const clearSearch = (refocus = true) => {
+    setQuery("");
+    if (refocus) searchInput?.focus();
+  };
   const choose = (entry: SettingEntry) => {
     setQuery("");
     setJiraRepoScope(false);
     setPending(entry);
     app.openSettings(entry.section);
   };
+  const onResultKeyDown = (event: KeyboardEvent, index: number) => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      clearSearch(true);
+      return;
+    }
+    const items = [...(resultsEl?.querySelectorAll<HTMLButtonElement>(".setting-result") ?? [])];
+    if (items.length === 0) return;
+    let next = -1;
+    if (event.key === "ArrowDown") next = (index + 1) % items.length;
+    else if (event.key === "ArrowUp") next = (index - 1 + items.length) % items.length;
+    else if (event.key === "Home") next = 0;
+    else if (event.key === "End") next = items.length - 1;
+    if (next < 0) return;
+    event.preventDefault();
+    items[next]?.focus();
+  };
   createEffect(() => {
     const entry = pending();
     if (entry === undefined || props.section !== entry.section || searching()) return;
-    setTimeout(() => {
+    const focus = setTimeout(() => {
       setPending(undefined);
       const target = document.getElementById(settingAnchor(entry.id)) ?? headingOf(entry.group);
       if (target === null) return;
@@ -529,6 +593,7 @@ export function SettingsView(props: { section: string }) {
       target.focus();
       target.scrollIntoView?.({ block: "nearest" });
     });
+    onCleanup(() => clearTimeout(focus));
   });
 
   return (
@@ -537,6 +602,9 @@ export function SettingsView(props: { section: string }) {
         <label class="input settings-search">
           <Icon name="search" />
           <input
+            ref={(el) => {
+              searchInput = el;
+            }}
             type="text"
             aria-label="Search settings"
             placeholder="Search all settings, for example “fetch” or “folder”"
@@ -547,32 +615,61 @@ export function SettingsView(props: { section: string }) {
               if (event.key === "Escape" && query() !== "") {
                 event.preventDefault();
                 event.stopPropagation();
-                setQuery("");
+                clearSearch(true);
+              } else if (event.key === "ArrowDown" && searching() && results().length > 0) {
+                event.preventDefault();
+                resultsEl?.querySelector<HTMLButtonElement>(".setting-result")?.focus();
               }
             }}
           />
+          <Show when={query() !== ""}>
+            <button type="button" class="icon-btn dense settings-search-clear" {...tip("Clear search")} onClick={() => clearSearch(true)}>
+              <Icon name="close" size={14} />
+            </button>
+          </Show>
         </label>
-        <div class="settings-tabs" role="tablist" aria-label="Settings sections">
+        <div
+          ref={(el) => {
+            tabsEl = el;
+          }}
+          class="settings-tabs"
+          role="tablist"
+          aria-label="Settings sections"
+          onKeyDown={(event) =>
+            onTabListKeyDown(event, tabsEl, (index) => {
+              const target = navigation[index];
+              if (target === undefined) return;
+              setQuery("");
+              setJiraRepoScope(false);
+              app.openSettings(target.id);
+            })
+          }
+        >
           <For each={navigation}>
-            {(entry) => (
-              <button
-                type="button"
-                role="tab"
-                aria-selected={!searching() && section() === entry.id}
-                classList={{ on: !searching() && section() === entry.id, dim: searching() && (counts()[entry.id] ?? 0) === 0 }}
-                onClick={() => {
-                  setQuery("");
-                  setJiraRepoScope(false);
-                  app.openSettings(entry.id);
-                }}
-              >
-                <Icon name={entry.icon} />
-                {entry.label}
-                <Show when={searching() && (counts()[entry.id] ?? 0) > 0}>
-                  <b class="count">{counts()[entry.id]}</b>
-                </Show>
-              </button>
-            )}
+            {(entry, index) => {
+              const matchCount = () => sectionMatchCount(entry.id);
+              const active = () => !searching() && section() === entry.id;
+              return (
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={active()}
+                  tabindex={active() || (searching() && index() === 0) ? 0 : -1}
+                  classList={{ on: active(), dim: searching() && matchCount() === 0 }}
+                  onClick={() => {
+                    setQuery("");
+                    setJiraRepoScope(false);
+                    app.openSettings(entry.id);
+                  }}
+                >
+                  <Icon name={entry.icon} />
+                  {entry.label}
+                  <Show when={searching() && matchCount() > 0}>
+                    <b class="count">{matchCount()}</b>
+                  </Show>
+                </button>
+              );
+            }}
           </For>
         </div>
       </div>
@@ -581,11 +678,29 @@ export function SettingsView(props: { section: string }) {
           <p class="setting-note" role="status">
             {results().length === 0 ? `No setting matches “${query().trim()}”. Try “fetch”, “branch”, “AI”, or “folder”.` : `${results().length} ${results().length === 1 ? "setting matches" : "settings match"} “${query().trim()}”`}
           </p>
-          <ul class="setting-results" aria-label="Matching settings">
+          <Show when={results().length === 0}>
+            <div class="settings-empty-actions">
+              <button type="button" class="btn sm" onClick={() => clearSearch(true)}>
+                Clear search
+              </button>
+            </div>
+          </Show>
+          <ul
+            ref={(el) => {
+              resultsEl = el;
+            }}
+            class="setting-results"
+            aria-label="Matching settings"
+          >
             <For each={results()}>
-              {(entry) => (
+              {(entry, index) => (
                 <li>
-                  <button type="button" class="setting-result" onClick={() => choose(entry)}>
+                  <button
+                    type="button"
+                    class="setting-result"
+                    onClick={() => choose(entry)}
+                    onKeyDown={(event) => onResultKeyDown(event, index())}
+                  >
                     <span class="setting-crumb">{crumb(entry)}</span>
                     <span class="setting-title">{entry.title}</span>
                     <span class="setting-note">{entry.note}</span>
@@ -596,13 +711,26 @@ export function SettingsView(props: { section: string }) {
           </ul>
         </Show>
         <Show when={!searching()}>
-          <div class="settings-scope" role="tablist" aria-label="Settings scope">
-            <button type="button" role="tab" aria-selected={scope() === "all"} classList={{ on: scope() === "all" }} onClick={openAllScope}>
+          <div
+            ref={(el) => {
+              scopeEl = el;
+            }}
+            class="settings-scope"
+            role="tablist"
+            aria-label="Settings scope"
+            onKeyDown={(event) =>
+              onTabListKeyDown(event, scopeEl, (index) => {
+                if (index === 0) openAllScope();
+                else if (index === 1 && repository() !== undefined) openRepositoryScope();
+              })
+            }
+          >
+            <button type="button" role="tab" aria-selected={scope() === "all"} tabindex={scope() === "all" ? 0 : -1} classList={{ on: scope() === "all" }} onClick={openAllScope}>
               All repositories
             </button>
             <Show when={repository()}>
               {(path) => (
-                <button type="button" role="tab" aria-selected={scope() === "repository"} classList={{ on: scope() === "repository" }} onClick={openRepositoryScope}>
+                <button type="button" role="tab" aria-selected={scope() === "repository"} tabindex={scope() === "repository" ? 0 : -1} classList={{ on: scope() === "repository" }} onClick={openRepositoryScope}>
                   This repository: {basename(path())}
                 </button>
               )}
@@ -685,6 +813,18 @@ export function SettingsView(props: { section: string }) {
             <h2>General</h2>
             <p class="setting-note">Applies to every repository.</p>
             <CommandLineInstall />
+            <SettingRow id="shortcuts" title="Keyboard shortcuts" note="Find commands and keyboard shortcuts across the workspace.">
+              <button type="button" class="btn sm" onClick={() => app.paletteContext().app.openShortcuts()}>
+                <Icon name="settings" size={14} />
+                View shortcuts
+              </button>
+            </SettingRow>
+            <SettingRow id="updates" title="Version & updates" note="Check for new YForge releases and read release notes.">
+              <button type="button" class="btn sm" onClick={() => app.checkForUpdate()}>
+                <Icon name="history" size={14} />
+                Check for updates
+              </button>
+            </SettingRow>
             <ProfilesSettings />
           </Match>
           <Match when={section() === "git"}>
@@ -751,6 +891,43 @@ export function SettingsView(props: { section: string }) {
             <SettingRow id="density" title="Density" note="Compact graph lanes are 10px apart; default lanes are 22px.">
               <Segmented label="Density" value={settings().density} options={[{ value: "compact", label: "Compact" }, { value: "default", label: "Default" }]} onChange={(value) => void change({ density: value })} />
             </SettingRow>
+            <SettingRow
+              id="reduced-motion"
+              title="Reduced motion"
+              note="Follows macOS Reduce Motion (System Settings › Accessibility › Display). Transitions stay within 120–240ms and turn off when Reduce Motion is active."
+            >
+              <span class="status-chip" classList={{ info: prefersReducedMotion() }}>
+                {prefersReducedMotion() ? "Active (system)" : "Off (system)"}
+              </span>
+            </SettingRow>
+            <div class="theme-swatches" role="group" aria-label="Theme presets">
+              <For each={THEME_SWATCHES}>
+                {(swatch) => {
+                  const selected = () => settings().theme === swatch.value;
+                  return (
+                    <button
+                      type="button"
+                      class="theme-swatch"
+                      classList={{ current: selected() }}
+                      aria-pressed={selected()}
+                      onClick={() => void change({ theme: swatch.value })}
+                    >
+                      <span class={`theme-sample theme-sample-${swatch.sample}`} aria-hidden="true">
+                        <span class="theme-sample-nav" />
+                        <span class="theme-sample-main" />
+                        <span class="theme-sample-side" />
+                      </span>
+                      <span class="theme-swatch-foot">
+                        <strong>{swatch.label}</strong>
+                        <Show when={selected()}>
+                          <Icon name="check" size={14} />
+                        </Show>
+                      </span>
+                    </button>
+                  );
+                }}
+              </For>
+            </div>
           </Match>
         </Switch>
         <Show when={failure()}>{(text) => <p class="field-note error" role="alert">{text()}</p>}</Show>

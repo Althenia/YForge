@@ -355,3 +355,41 @@
   font: var(--font-ui-micro);
   color: var(--colors-text-muted);
 }
+
+.line-meter {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--spacing-1);
+}
+
+.line-meter-track {
+  position: relative;
+  width: 28px;
+  height: 4px;
+  overflow: hidden;
+  border-radius: var(--rounded-pill);
+  background: var(--colors-surface-3);
+}
+
+.line-meter-fill {
+  display: block;
+  width: 100%;
+  height: 100%;
+  transform-origin: left center;
+  background: var(--colors-accent);
+  transition: transform var(--motion-quick) var(--ease-standard);
+}
+
+.line-meter-text {
+  font: var(--font-ui-micro);
+  font-family: var(--typography-ref-font-family);
+  font-variant-numeric: tabular-nums;
+  color: var(--colors-text-muted);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .line-meter-fill {
+    transition: none;
+  }
+}

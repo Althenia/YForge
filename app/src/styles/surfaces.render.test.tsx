@@ -78,11 +78,17 @@ describe("solid surfaces told apart by tone (S14)", () => {
   });
   it("keeps the centered command field within its approved width while breadcrumb labels can truncate", () => {
     const css = read("app.css");
-    const block = css.slice(css.indexOf(".commandbar .cmd {"), css.indexOf("}", css.indexOf(".commandbar .cmd {")));
-    expect(block).toContain("max-width: var(--command-w);");
-    expect(block).toContain("min-width: var(--controls-hit-min);");
+    const chrome = read("chrome.css");
+    const block = chrome.match(/\.bar\.tabbar \.tabbar-search \{[^}]+\}/)?.[0];
+    expect(block).toContain("max-width: var(--layout-command-field);");
+    expect(block).toContain("min-width: var(--layout-command-field-min);");
     expect(css).toContain(".commandbar .crumb-repo,");
     expect(css).toContain(".commandbar .branch-name {");
+  });
+  it("uses the brand panel duration only for non-graph reveals with motion enabled", () => {
+    const css = read("app.css");
+    expect(css).toContain("--motion-base: 180ms;");
+    expect(css).toMatch(/@media \(prefers-reduced-motion: no-preference\)\s*\{\s*\.center > \.panel:not\(\.graph\)[^{]*\{\s*animation: panel-enter var\(--motion-base\)/);
   });
   it("gives busy action buttons visible motion with a reduced-motion static state", () => {
     const css = read("app.css");

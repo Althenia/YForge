@@ -396,6 +396,22 @@ describe("select search", () => {
     expect(options(host)).toHaveLength(0);
     dispose();
   });
+
+  it("closes on Tab and suppresses native context menu on the listbox popover", async () => {
+    const { host, dispose } = mount({ value: "main" });
+    await open(host);
+
+    const popover = host.querySelector<HTMLElement>(".select-list");
+    const ctx = new MouseEvent("contextmenu", { bubbles: true, cancelable: true });
+    popover?.dispatchEvent(ctx);
+    expect(ctx.defaultPrevented).toBe(true);
+
+    press(options(host)[0] as HTMLElement, "Tab");
+    await flush();
+    expect(trigger(host)?.getAttribute("aria-expanded")).toBe("false");
+    expect(options(host)).toHaveLength(0);
+    dispose();
+  });
 });
 
 describe("owned select with thousands of options", () => {

@@ -103,6 +103,7 @@ describe("typed IPC client", () => {
 
     await client.diffFile("/r", "a.txt", "staged");
     await client.diffFile("/r", "a.txt", "unstaged", true);
+    await client.diffNumstat("/r");
     await client.stageFiles("/r", ["a.txt"]);
     await client.unstageFiles("/r", ["a.txt"]);
     await client.stageAll("/r");
@@ -128,6 +129,7 @@ describe("typed IPC client", () => {
     expect(calls).toEqual([
       { cmd: "diff_file", args: { path: "/r", file: "a.txt", area: "staged" } },
       { cmd: "diff_file", args: { path: "/r", file: "a.txt", area: "unstaged", ignoreWhitespace: true } },
+      { cmd: "diff_numstat", args: { path: "/r" } },
       { cmd: "stage_files", args: { path: "/r", files: ["a.txt"] } },
       { cmd: "unstage_files", args: { path: "/r", files: ["a.txt"] } },
       { cmd: "stage_all", args: { path: "/r" } },

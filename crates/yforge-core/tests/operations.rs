@@ -78,6 +78,26 @@ fn mark_resolved_refuses_files_that_still_contain_conflict_markers() {
 }
 
 #[test]
+fn mark_resolved_refuses_indented_and_partial_conflict_markers() {
+    let repo = merge_conflict();
+    for content in [
+        "  <<<<<<< HEAD\n  ours\n  =======\n  theirs\n  >>>>>>> topic\n",
+        "\t<<<<<<< HEAD\nkept\n",
+        "  ||||||| base\nkept\n",
+        "  >>>>>>> topic\n",
+    ] {
+        repo.write("a.txt", content);
+        let error = mark_resolved(&repo.path, &["a.txt".to_owned()]).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::ConflictMarkers, "{content:?}");
+        assert_eq!(repo_snapshot(&repo.path).unwrap().counts.conflicted, 1);
+    }
+
+    repo.write("a.txt", "Title\n=======\nbody\n");
+    mark_resolved(&repo.path, &["a.txt".to_owned()]).unwrap();
+    assert_eq!(repo_snapshot(&repo.path).unwrap().counts.conflicted, 0);
+}
+
+#[test]
 fn mark_resolved_stages_a_clean_file_and_lists_it_as_resolved() {
     let repo = merge_conflict();
 

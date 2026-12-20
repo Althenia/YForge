@@ -57,7 +57,7 @@ function install(extra: (call: Call) => unknown = () => undefined) {
     if (cmd === "session_load") return { tabs: ["/r"], active: 0, groups: [] };
     if (cmd === "launch_path") return "/nowhere";
     if (cmd === "repo_open") throw { kind: "not_a_repository", message: "not a repository", output: null };
-    if (cmd === "activity_list" || cmd === "recents_list") return [];
+    if (["activity_list", "recents_list", "activity_history", "crash_list", "usage_list"].includes(cmd)) return [];
     if (cmd === "identity_read") {
       return call.args.path === null
         ? { name: { value: "Global Yui", source: "global" }, email: { value: null, source: "unset" } }
@@ -1176,5 +1176,137 @@ describe("carded repository settings & scope-aware Jira navigation (S86)", () =>
     buttonNamed(host, "Remove binding")?.click();
     await flush(40);
     expect(calls.some((call) => call.cmd === "jira_repo_binding_remove" && call.args.repoPath === "/r")).toBe(true);
+  });
+});
+
+describe("v4 settings sections, keyboard accessibility, and focus (26-37)", () => {
+  it("opens keyboard shortcuts and updates dialogs from General", async () => {
+    const { host, app } = await open("general");
+
+    expect(app.shortcutsOpen()).toBe(false);
+    buttonNamed(host, "View shortcuts")?.click();
+    await flush();
+    expect(app.shortcutsOpen()).toBe(true);
+
+    expect(app.updateDialogOpen()).toBe(false);
+    buttonNamed(host, "Check for updates")?.click();
+    await flush();
+    expect(app.updateDialogOpen()).toBe(true);
+  });
+
+  it("renders quick theme preview swatches synced with the Theme select and shows Reduced motion in Appearance", async () => {
+    const { host, calls } = await open("appearance");
+    const group = host.querySelector('[role="group"][aria-label="Theme presets"]');
+    expect(group).not.toBeNull();
+    const swatches = [...(group?.querySelectorAll<HTMLButtonElement>("button.theme-swatch") ?? [])];
+    expect(swatches.map((button) => button.textContent?.trim())).toEqual(["YForge Dark", "YForge Light", "System"]);
+    expect(swatches[2]?.getAttribute("aria-pressed")).toBe("true");
+
+    swatches[0]?.click();
+    await flush();
+    expect(savedSettings(calls).at(-1)?.theme).toBe("dark");
+    expect(swatches[0]?.getAttribute("aria-pressed")).toBe("true");
+    expect(host.querySelector('button[aria-label="Theme"]')?.textContent).toContain("YForge Dark");
+    expect(host.querySelector("#setting-reduced-motion")?.textContent).toContain("Reduced motion");
+  });
+
+  it("clears search from the inline clear control and empty-state button, returning focus to search", async () => {
+    const { host } = await openRouted("general");
+    const input = search(host) as HTMLInputElement;
+
+    type(input, "zzz");
+    await flush();
+    const clearInline = host.querySelector<HTMLButtonElement>('.settings-search button[aria-label="Clear search"]');
+    expect(clearInline).not.toBeNull();
+    expect(clearInline?.dataset.tip).toBe("Clear search");
+    buttonNamed(host, "Clear search")?.click();
+    await flush();
+
+    expect(input.value).toBe("");
+    expect(document.activeElement).toBe(input);
+
+    type(input, "pull");
+    await flush();
+    host.querySelector<HTMLButtonElement>('.settings-search button[aria-label="Clear search"]')?.click();
+    await flush();
+    expect(input.value).toBe("");
+    expect(document.activeElement).toBe(input);
+  });
+
+  it("rolls repository-scoped matches into Git and Jira tab counts when a repository is open", async () => {
+    const { host, app } = await openRouted("general");
+    await app.boot();
+    await flush();
+
+    type(search(host), "lfs");
+    await flush();
+    expect(tabs(host).find((tab) => tab.textContent?.startsWith("Git") && !tab.textContent.startsWith("Git hosts"))?.querySelector(".count")?.textContent).toBe("1");
+
+    type(search(host), "branch template");
+    await flush();
+    expect(tabs(host).find((tab) => tab.textContent?.startsWith("Jira"))?.querySelector(".count")?.textContent).toBe("1");
+  });
+
+  it("supports ArrowLeft, ArrowRight, Home, End keyboard navigation across section tabs and scope tabs, and ArrowDown into search results", async () => {
+    const { host, app } = await openRouted("general");
+    await app.boot();
+    await flush();
+
+    const sectionTabs = tabs(host);
+    sectionTabs[0]?.focus();
+    sectionTabs[0]?.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+    await flush();
+    expect(tabs(host)[1]?.getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(tabs(host)[1]);
+
+    tabs(host)[1]?.dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true }));
+    await flush();
+    expect(tabs(host).at(-1)?.getAttribute("aria-selected")).toBe("true");
+
+    tabs(host).at(-1)?.dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true }));
+    await flush();
+    expect(tabs(host)[0]?.getAttribute("aria-selected")).toBe("true");
+
+    const scopeTabs = [...host.querySelectorAll<HTMLButtonElement>('.settings-scope [role="tab"]')];
+    scopeTabs[0]?.focus();
+    scopeTabs[0]?.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+    await flush();
+    expect(host.querySelectorAll<HTMLButtonElement>('.settings-scope [role="tab"]')[1]?.getAttribute("aria-selected")).toBe("true");
+
+    const input = search(host) as HTMLInputElement;
+    type(input, "ssh");
+    await flush();
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    await flush();
+    const results = [...host.querySelectorAll<HTMLButtonElement>(".setting-result")];
+    expect(document.activeElement).toBe(results[0]);
+
+    results[0]?.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    await flush();
+    expect(document.activeElement).toBe(results[1]);
+
+    results[1]?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await flush();
+    expect(input.value).toBe("");
+    expect(document.activeElement).toBe(input);
+  });
+
+  it("moves focus to exact setting anchors across AI, Platforms, Jira, Git hosts, and Privacy", async () => {
+    const { host } = await openRouted("general");
+
+    for (const [term, expectedId] of [
+      ["what is sent", "setting-ai-sent"],
+      ["platform connections", "setting-platform-connections"],
+      ["jira cloud", "setting-jira"],
+      ["host identities", "setting-git-hosts"],
+      ["gravatar", "setting-gravatar"],
+      ["crash reports", "setting-crashes"],
+    ] as const) {
+      type(search(host), term);
+      await flush();
+      host.querySelector<HTMLButtonElement>(".setting-result")?.click();
+      await flush(80);
+      expect(document.activeElement?.id).toBe(expectedId);
+    }
   });
 });

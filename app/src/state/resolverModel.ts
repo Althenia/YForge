@@ -160,7 +160,7 @@ export function editedBoundaries(before: string, after: string, boundaries: numb
   });
 }
 
-const MARKER = /^(?:<{7}|\|{7}|={7}|>{7})(?: |$)/;
+const MARKER = /^\s*(?:<{7}|\|{7}|={7}|>{7})(?: |$)/;
 
 export const markerCount = (text: string): number => text.split("\n").filter((line) => MARKER.test(line)).length;
 

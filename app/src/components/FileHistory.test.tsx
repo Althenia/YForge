@@ -293,6 +293,66 @@ describe("file history views", () => {
     await flush(80);
     expect(highlighted()).toEqual(["const a = 1;", ""]);
   });
+
+  it("shows renamed paths in the revision list and supports line navigation in Blame", async () => {
+    const { host, viewed } = mount({ file: "src/util.js", view: "blame" });
+    await flush(80);
+
+    const renameOption = [...host.querySelectorAll<HTMLElement>('.hlist [role="option"]')].find((option) => option.textContent?.includes("Add shout helper"));
+    expect(renameOption?.querySelector(".hrename")?.textContent).toBe("src/old.js");
+
+    const rows = [...host.querySelectorAll<HTMLElement>(".blame .fline")];
+    rows[2]?.click();
+    await flush();
+
+    const bar = host.querySelector('[aria-label="Blame line details"]');
+    expect(bar?.textContent).toContain("Line 3");
+    expect(bar?.textContent).toContain("bbbbbbb");
+    expect(bar?.textContent).toContain("Export shout helper");
+
+    named(host, "Previous line")?.click();
+    await flush();
+    expect(host.querySelector('[aria-label="Blame line details"]')?.textContent).toContain("Line 2");
+    expect(host.querySelector('[aria-label="Blame line details"]')?.textContent).toContain("aaaaaaa");
+
+    const jump = host.querySelector<HTMLInputElement>('input[aria-label="Go to line"]');
+    if (jump) {
+      jump.value = "3";
+      jump.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+    await flush();
+    expect(host.querySelector('[aria-label="Blame line details"]')?.textContent).toContain("Line 3");
+
+    [...(bar?.querySelectorAll<HTMLButtonElement>("button") ?? [])].find((btn) => btn.textContent?.includes("View file"))?.click();
+    expect(viewed).toHaveBeenCalledExactlyOnceWith({ file: "src/util.js", rev: "b".repeat(40), source: "bbbbbbb" });
+
+    [...(bar?.querySelectorAll<HTMLButtonElement>("button") ?? [])].find((btn) => btn.textContent?.includes("Blame at"))?.click();
+    await flush(80);
+    expect(activeOption(host)?.textContent).toContain("Export shout helper");
+    expect(pressed(host, "View")).toEqual(["Blame"]);
+  });
+
+  it("opens the pre-rename path for a line last touched before a file move", async () => {
+    const { host, viewed } = mount({ file: "src/util.js", view: "blame", line: 1 });
+    await flush(60);
+    const buttons = host.querySelectorAll<HTMLButtonElement>(".blame-line-actions button");
+    [...buttons].find((button) => button.textContent?.includes("View file"))!.click();
+    expect(viewed).toHaveBeenCalledWith({ file: "src/old.js", rev: "a".repeat(40), source: "aaaaaaa" });
+  });
+
+  it("initializes blame line selection from request.line and switches to diff from the blame bar", async () => {
+    const { host } = mount({ file: "src/util.js", view: "blame", line: 3 });
+    await flush(80);
+
+    const bar = host.querySelector('[aria-label="Blame line details"]');
+    expect(bar?.textContent).toContain("Line 3");
+    expect(bar?.textContent).toContain("bbbbbbb");
+
+    [...(bar?.querySelectorAll<HTMLButtonElement>("button") ?? [])].find((btn) => btn.textContent?.includes("View diff"))?.click();
+    await flush(80);
+    expect(pressed(host, "View")).toEqual(["Diff"]);
+    expect(activeOption(host)?.textContent).toContain("Export shout helper");
+  });
 });
 
 describe("file history blame refresh", () => {

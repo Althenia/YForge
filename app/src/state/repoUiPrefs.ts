@@ -10,8 +10,15 @@ import { repoKeys } from "./queryKeys";
 
 export const defaultUiPrefs: RepoUiPrefs = { columns: [], collapsed_folders: [], branch_visibility: { kind: "all" } };
 
+export const DEFAULT_VISIBLE_COLUMNS: ReadonlySet<OptionalColumn> = new Set(["author", "date"]);
+
 export function columnVisibility(prefs: RepoUiPrefs): Record<OptionalColumn, boolean> {
-  return Object.fromEntries(OPTIONAL_COLUMNS.map((id) => [id, prefs.columns.find((entry) => entry.column === id)?.visible === true])) as Record<OptionalColumn, boolean>;
+  return Object.fromEntries(
+    OPTIONAL_COLUMNS.map((id) => {
+      const entry = prefs.columns.find((candidate) => candidate.column === id);
+      return [id, entry === undefined ? DEFAULT_VISIBLE_COLUMNS.has(id) : entry.visible];
+    }),
+  ) as Record<OptionalColumn, boolean>;
 }
 
 export function columnWidths(prefs: RepoUiPrefs): Partial<Record<ResizableColumn, number>> {
@@ -20,7 +27,7 @@ export function columnWidths(prefs: RepoUiPrefs): Partial<Record<ResizableColumn
 
 export function withColumn(prefs: RepoUiPrefs, id: GraphColumn, change: { visible?: boolean; width?: number }): RepoUiPrefs {
   const current = prefs.columns.find((entry) => entry.column === id);
-  const visible = id === "refs" || id === "graph" ? true : (change.visible ?? current?.visible ?? false);
+  const visible = id === "refs" || id === "graph" ? true : (change.visible ?? current?.visible ?? DEFAULT_VISIBLE_COLUMNS.has(id));
   const width = change.width ?? current?.width;
   const next = { column: id, visible, ...(width == null ? {} : { width }) };
   return { ...prefs, columns: current === undefined ? [...prefs.columns, next] : prefs.columns.map((entry) => (entry === current ? next : entry)) };

@@ -74,7 +74,7 @@ export function ContextMenu(props: { menu: MenuState; onClose: () => void }) {
   });
 
   const restoreFocus = () => {
-    if (opener instanceof HTMLElement) opener.focus();
+    if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
   };
 
   const select = (id: string) => {

@@ -52,7 +52,16 @@ export function Delta(props: { file: Pick<CommitFile, "additions" | "deletions">
   );
 }
 
-function Person(props: { label: string; who: Signature; badge?: boolean }) {
+function coAuthors(body: string) {
+  const lines = body.trimEnd().split(/\r?\n\s*\r?\n/).at(-1)?.split(/\r?\n/) ?? [];
+  if (lines.some((line) => !/^(?:[\w-]+:|[ \t])/.test(line))) return [];
+  return lines.flatMap((line) => {
+    const match = /^Co-authored-by:\s*([^<>]+?)\s*<([^<>\s]+)>\s*$/i.exec(line);
+    return match?.[1]?.trim() && match[2] ? [{ name: match[1].trim(), email: match[2] }] : [];
+  });
+}
+
+function Person(props: { label: string; who: Pick<Signature, "name" | "email">; badge?: boolean }) {
   return (
     <div class="mrow">
       <span class="k">{props.label}</span>
@@ -358,6 +367,7 @@ export function CommitInspector(props: {
                 </div>
                 <Person label="Author" who={commit().author} badge />
                 <Person label="Committer" who={commit().committer} />
+                <For each={coAuthors(commit().body)}>{(who) => <Person label="Co-author" who={who} />}</For>
                 <div class="mrow">
                   <span class="k">Date</span>
                   <span class="v" title={formatAbsolute(commit().committer.time)}>

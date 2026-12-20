@@ -11,14 +11,14 @@
 
 - **Approval:** Owner-approved 2026-10-11, S65; retain all graph colors, type, geometry, and expanding-column rules.
 - **Reading:** `ui-body` 15px, `title` 18px/600/1.4, `ui-strong` 14px/22/600 for commit summaries in `text` ink; Markdown follows `ui-body`.
-- **Panels:** Desktop 260px sidebar and 380px inspector; medium 220px/340px; 8px gaps, 10px radii, opaque existing role colors, no panel shadow. Headers use `controls.panel-header` 40px and 16px inline insets with 13px/600 section labels.
+- **Panels:** Approved v4 fluid sidebar 215–260px and inspector 320–380px; 9px gaps, 10px radii, opaque existing role colors, no panel shadow. Headers use `controls.panel-header` 40px and 16px inline insets with 13px/600 section labels.
 - **Sidebar:** `controls.row-list` 32px in rows and virtual estimates; 36px section headers, 12px section gaps, minimum 24×20px field-backed count pills; 12px tree indent with 4px guide clearance. Retain counts in accessible names; omit repeated unselected folder counts. Compact uses a 48px owned object-glyph rail opening the same sidebar as an elevated overlay, with Close and Escape returning focus to the opener.
 - **Inspector:** 16px reading insets, 13px metadata, `controls.row-detail` 28px minimum rows, 24px author badges outside the graph. At minimum width use a 380px overlay, initially closed; selection or Inspector opens it, Close or Escape returns focus to Inspector without losing content.
 - **Launchpad:** Top-aligned with 20px top inset; `controls.row-repository` 42px minimum rows, 14px table text, 32px action buttons. Preserve real content and allow multiline rows to grow rather than clip.
 
 ## State strip (with operation banner)
 
-- **Purpose and non-goals:** Answers the seven orientation questions in one 44px row of 32px worded chips; it hosts operation controls while Git is mid-operation. It is not a notification area and not a toolbar.
+- **Purpose and non-goals:** Answers the seven orientation questions in one 40px bottom row of 32px worded chips; it hosts operation controls while Git is mid-operation. It is not a notification area and not a toolbar.
 - **Anatomy:**
 
   | Part | Token(s) |
@@ -27,7 +27,7 @@
   | Chip group | One pill (`chip` surface) of three flat segment buttons that gain `material.control-hover` at hover: HEAD, branch and upstream, ahead and behind |
   | HEAD segment | `head-junction` glyph (a 12px lane disc inside a 1.5px ring, 2px clear of the disc) + "HEAD" + ref in `ref` role, `text`; detached reads "HEAD detached at 1a2b3c4" with the warning glyph in `attention-ink`. Click reveals HEAD in the graph (⌘⇧H) |
   | Branch segment | "→" + upstream in `ref` role, or "no upstream". Click opens the branch menu: every local branch (the checked-out one marked with the check glyph and disabled with its reason), then Set upstream… and, when one exists, Unset upstream |
-  | Sync segment | ↑ N ahead in `status-added` ink, ↓ N behind in `text-muted`, followed by "· Pull"; tabular figures; diverged adds the word "diverged"; "—" with a tooltip when unknown. Click opens the Pull menu. Divergence alone does not disable Push: pressing Push opens the existing force-push-with-lease confirmation directly, listing the remote commits to replace and the lease, with Cancel as default focus and a danger confirm. Cancel changes nothing; confirm runs the force push. No diverged strip notice |
+  | Sync segment | ↑ N ahead in `status-added` ink, ↓ N behind in `text-muted`, followed by "· Pull"; tabular figures; diverged adds the word "diverged"; "—" with a tooltip when unknown. Click opens the Pull menu. Push always attempts normal push first; follow S22 for an authoritative rejection |
   | Changes chip | `changes` glyph (16px, 6px gap) + "Changes" + named status icons and counts in `status-*` inks from the shared S3 mapping (S15: icon and label) |
   | Remote freshness chip | A button. `chip-success` (accent-tint / accent-ink) with the check glyph while fresh; the warning state uses `attention-ink` + warning icon. Click fetches now; disabled with its reason while offline, syncing, or mid-operation |
   | Offline chip | `chip-attention` with the warning glyph and the word "Offline"; while it shows, Fetch, Pull, Push, and Push to… are disabled with the reason "You are offline" |
@@ -73,7 +73,7 @@
   | Lane band and strip | Opaque lane-color tint fades horizontally into canvas across the graph column (into selection fill when selected); `controls.graph-lane-strip` remains at the message column's start on the inner band, at 60% opacity |
   | Message | 12px after the lane strip. Summary in `graph-text`, then the first nonblank body line inline in `graph-text-body` (`graph-row-body`); Changes and stash messages in `graph-text-body`, stash in italic |
   | Time pill | `graph-time-pill` (pill) at the message column's right edge, 8px above the first row of each relative-time bucket |
-  | Optional columns | Author (name, or initials at 40px and narrower), Date / Time (relative age, absolute time in the tooltip), and SHA (7 characters, `ref` role) in `graph-text-body`, right-aligned before the settings square; widths from `layout.graph-author-column`, `-date-column`, and `-sha-column` |
+  | Optional columns | Author and Date visible by default where space permits unless explicitly hidden; Author (name, or initials at 40px and narrower), Date / Time (relative age, absolute time in the tooltip), and SHA (7 characters, `ref` role) in `graph-text-body`, right-aligned before the settings square; widths from `layout.graph-author-column`, `-date-column`, and `-sha-column` |
   | Clean working-tree row | The core's Changes row when nothing changed: the dotted ring in HEAD's lane and the italic message "Working tree clean"; selecting it opens the Changes inspector |
   | Selection summary | A `selection`-filled row below the list: "N commits selected", the newest and oldest short ids in `ref` role, and a Clear icon button (Esc) |
   | Selection | `graph-row-selected` plus the lane strip at full opacity (S6) |

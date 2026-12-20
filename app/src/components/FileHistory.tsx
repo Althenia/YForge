@@ -1,5 +1,5 @@
 import { keepPreviousData } from "@tanstack/solid-query";
-import { createEffect, createMemo, For, on, onMount, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, on, onMount, Show } from "solid-js";
 import type { BlameRun } from "../ipc/bindings/BlameRun";
 import type { DiffHunk } from "../ipc/bindings/DiffHunk";
 import type { FileRevision } from "../ipc/bindings/FileRevision";
@@ -9,7 +9,7 @@ import { useNow } from "../state/clock";
 import { createDiffController } from "../state/diffController";
 import { diffModes, type DiffTarget } from "../state/diffModel";
 import type { DiffPrefs } from "../state/diffPrefs";
-import { blameRows, createFileHistory, deletedNotice, historyViews, revertedNotice, revertReason, type FileHistoryState } from "../state/fileHistory";
+import { blameLineInfo, blameRows, clampLine, createFileHistory, deletedNotice, historyViews, revertedNotice, revertReason, stepLine, type FileHistoryState } from "../state/fileHistory";
 import type { FileHistoryRequest } from "../state/fileHistoryRequest";
 import { fileViewError, type FileViewTarget } from "../state/fileView";
 import { useQuery } from "../state/query";
@@ -119,7 +119,15 @@ function HistoryFile(props: { session: RepoSession; state: FileHistoryState; rev
   );
 }
 
-function HistoryBlame(props: { session: RepoSession; state: FileHistoryState; revision: () => FileRevision; onPick: (sha: string) => void }) {
+function HistoryBlame(props: {
+  session: RepoSession;
+  state: FileHistoryState;
+  revision: () => FileRevision;
+  initialLine?: number;
+  onPick: (sha: string) => void;
+  onViewFile: (target: FileViewTarget) => void;
+  onEditFile?: (target: FileViewTarget) => void;
+}) {
   const path = props.session.path;
   const now = useNow();
   const deleted = () => props.revision().status === "deleted";
@@ -132,7 +140,38 @@ function HistoryBlame(props: { session: RepoSession; state: FileHistoryState; re
   const runs = (): BlameRun[] => (blame.error == null && !deleted() ? (blame.data ?? []) : []);
   const rows = createMemo(() => blameRows(runs()));
   const lines = createMemo(() => rows().map((row) => row.text));
+  const [selectedLine, setSelectedLine] = createSignal<number | undefined>(props.initialLine);
   let body: HTMLDivElement | undefined;
+
+  createEffect(() => {
+    const total = rows().length;
+    const current = selectedLine();
+    if (total === 0 || current === undefined) return;
+    const clamped = clampLine(current, total);
+    if (clamped !== current) setSelectedLine(clamped);
+  });
+
+  const activeInfo = createMemo(() => blameLineInfo(runs(), rows(), selectedLine()));
+
+  const sourceAt = (run: BlameRun): FileViewTarget => ({
+    file: props.state.revisions().find((revision) => revision.sha === run.sha)?.path ?? props.revision().path,
+    rev: run.sha,
+    source: run.short,
+  });
+  const [reveal, setReveal] = createSignal<{ index: number; nonce: number }>();
+  const selectLine = (line: number) => {
+    const next = clampLine(line, rows().length);
+    if (next === undefined) return;
+    setSelectedLine(next);
+    setReveal((previous) => ({ index: next - 1, nonce: (previous?.nonce ?? 0) + 1 }));
+  };
+
+  const stepBlameLine = (key: string) => {
+    const next = stepLine(selectedLine(), rows().length, key);
+    if (next === undefined) return false;
+    selectLine(next);
+    return true;
+  };
 
   const gutter = (index: number) => {
     const row = rows()[index];
@@ -141,7 +180,14 @@ function HistoryBlame(props: { session: RepoSession; state: FileHistoryState; re
       <span class="bgut" classList={{ alt: (row?.run ?? 0) % 2 === 1 }} data-find-skip>
         <Show when={row?.first === true && run}>
           {(entry) => (
-            <button type="button" {...tip(`${entry().summary} · ${entry().short}`, undefined, `Select ${entry().short} by ${entry().author}`)} onClick={() => props.onPick(entry().sha)}>
+            <button
+              type="button"
+              {...tip(`${entry().summary} · ${entry().short}`, undefined, `Select ${entry().short} by ${entry().author}`)}
+              onClick={(event) => {
+                event.stopPropagation();
+                props.onPick(entry().sha);
+              }}
+            >
               <span class="mono">{entry().short}</span>
               <span class="bauthor">{entry().author}</span>
               <span class="bage">{relativeAge(entry().time, now())} ago</span>
@@ -156,8 +202,81 @@ function HistoryBlame(props: { session: RepoSession; state: FileHistoryState; re
     <div class="hpane" aria-busy={blame.isFetching}>
       <div class="dtool" role="toolbar" aria-label="History options">
         <ViewSwitch state={props.state} />
+        <Show when={rows().length > 0}>
+          <span class="blame-nav" role="group" aria-label="Line navigation">
+            <button type="button" class="icon-btn dense" {...tip("Previous line", "↑")} onClick={() => stepBlameLine("ArrowUp")}>
+              <Icon name="previous" />
+            </button>
+            <button type="button" class="icon-btn dense" {...tip("Next line", "↓")} onClick={() => stepBlameLine("ArrowDown")}>
+              <Icon name="next" />
+            </button>
+            <input
+              type="number"
+              class="blame-jump"
+              min={1}
+              max={rows().length}
+              aria-label="Go to line"
+              placeholder="Line"
+              value={selectedLine() ?? ""}
+              onChange={(event) => {
+                const parsed = Number.parseInt(event.currentTarget.value, 10);
+                if (Number.isFinite(parsed)) selectLine(parsed);
+              }}
+            />
+          </span>
+        </Show>
       </div>
-      <div class="dbody blame" ref={body}>
+      <Show when={activeInfo()}>
+        {(info) => (
+          <div class="blame-line-bar" role="region" aria-label="Blame line details">
+            <span class="mono">Line {info().line}</span>
+            <span class="mono">{info().run.short}</span>
+            <span class="blame-line-meta">
+              {info().run.author} · {relativeAge(info().run.time, now())} ago · {info().run.summary}
+            </span>
+            <span class="blame-line-actions">
+              <button type="button" class="btn sm" onClick={() => props.onPick(info().run.sha)}>
+                Blame at {info().run.short}
+              </button>
+              <button
+                type="button"
+                class="btn sm"
+                onClick={() => {
+                  props.onPick(info().run.sha);
+                  props.state.setView("diff");
+                }}
+              >
+                View diff
+              </button>
+              <button
+                type="button"
+                class="btn sm"
+                onClick={() => props.onViewFile(sourceAt(info().run))}
+              >
+                View file
+              </button>
+              <Show when={props.onEditFile !== undefined}>
+                <button
+                  type="button"
+                  class="btn sm"
+                  onClick={() => props.onEditFile?.(sourceAt(info().run))}
+                >
+                  Edit draft
+                </button>
+              </Show>
+            </span>
+          </div>
+        )}
+      </Show>
+      <div
+        class="dbody blame"
+        ref={body}
+        tabindex="0"
+        onKeyDown={(event) => {
+          if (event.metaKey || event.ctrlKey || event.altKey) return;
+          if (stepBlameLine(event.key)) event.preventDefault();
+        }}
+      >
         <Show when={deleted()}>
           <div class="empty">{deletedNotice(props.revision().path, props.revision().short)}</div>
         </Show>
@@ -169,14 +288,32 @@ function HistoryBlame(props: { session: RepoSession; state: FileHistoryState; re
           )}
         </Show>
         <Show when={lines().length > 0}>
-          <FileLines file={props.revision().path} lines={lines()} report={props.session.report} scroller={() => body} gutter={gutter} highlight={(index) => runs()[rows()[index]?.run ?? -1]?.sha === props.state.selected()?.sha} />
+          <FileLines
+            file={props.revision().path}
+            lines={lines()}
+            report={props.session.report}
+            scroller={() => body}
+            gutter={gutter}
+            highlight={(index) => runs()[rows()[index]?.run ?? -1]?.sha === props.state.selected()?.sha}
+            activeLine={(index) => selectedLine() === index + 1}
+            reveal={reveal()}
+            onSelectLine={selectLine}
+          />
         </Show>
       </div>
     </div>
   );
 }
 
-export function FileHistory(props: { session: RepoSession; request: FileHistoryRequest; prefs: DiffPrefs; onClose: () => void; onSelectCommit: (sha: string) => void; onViewFile: (target: FileViewTarget) => void }) {
+export function FileHistory(props: {
+  session: RepoSession;
+  request: FileHistoryRequest;
+  prefs: DiffPrefs;
+  onClose: () => void;
+  onSelectCommit: (sha: string) => void;
+  onViewFile: (target: FileViewTarget) => void;
+  onEditFile?: (target: FileViewTarget) => void;
+}) {
   const state = createFileHistory(props.session, props.request);
   const now = useNow();
   let list: HTMLDivElement | undefined;
@@ -224,6 +361,11 @@ export function FileHistory(props: { session: RepoSession; request: FileHistoryR
           </span>
         </nav>
         <span class="spacer" />
+        <Show when={props.onEditFile && state.selected()}>{(revision) => (
+          <button type="button" class="btn sm" disabled={revision().status === "deleted"} onClick={() => props.onEditFile?.({ file: revision().path, rev: revision().sha, source: revision().short })}>
+            <Icon name="edit" />Edit draft
+          </button>
+        )}</Show>
         <button type="button" class="icon-btn dense" {...tip("Close file history", "Esc")} onClick={props.onClose}>
           <Icon name="close" />
         </button>
@@ -253,6 +395,9 @@ export function FileHistory(props: { session: RepoSession; request: FileHistoryR
                   <span class="hmeta">
                     {revision.author} · {relativeAge(revision.time, now())} ago
                   </span>
+                  <Show when={revision.path !== props.request.file}>
+                    <span class="hrename mono">{revision.path}</span>
+                  </Show>
                 </span>
                 <span class="mono hsha">{revision.short}</span>
               </div>
@@ -278,7 +423,15 @@ export function FileHistory(props: { session: RepoSession; request: FileHistoryR
               <HistoryFile session={props.session} state={state} revision={() => state.selected() as FileRevision} onViewFile={props.onViewFile} />
             </Show>
             <Show when={state.view() === "blame"}>
-              <HistoryBlame session={props.session} state={state} revision={() => state.selected() as FileRevision} onPick={pick} />
+              <HistoryBlame
+                session={props.session}
+                state={state}
+                revision={() => state.selected() as FileRevision}
+                initialLine={props.request.line}
+                onPick={pick}
+                onViewFile={props.onViewFile}
+                onEditFile={props.onEditFile}
+              />
             </Show>
           </Show>
         </div>

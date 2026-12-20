@@ -102,7 +102,19 @@ export function RecomposeView(props: { session: RepoSession; base: string | unde
     () => ({ mutationFn: (groups: RecomposeGroup[]) => client.recomposeApply(path, baseRef() as string, groups) }),
     () => props.session.queryClient,
   );
-  const proposeBlock = () => (apply.isPending ? "Recomposing…" : loaded() === undefined ? "Loading the changes…" : catalog().length === 0 ? "There are no changes in this range" : undefined);
+  const proposeBlock = () =>
+    apply.isPending
+      ? "Recomposing…"
+      : baseRef() === undefined
+        ? "Choose a base first"
+        : preview.error != null
+          ? "The changes could not be read"
+          : loaded() === undefined
+            ? "Loading the changes…"
+            : catalog().length === 0
+              ? "There are no changes in this range"
+              : undefined;
+  const omittedFiles = createMemo(() => catalog().filter((file) => file.omitted !== null));
 
   async function propose(): Promise<void> {
     if (planKey() === undefined || proposeBlock() !== undefined) return;
@@ -266,6 +278,11 @@ export function RecomposeView(props: { session: RepoSession; base: string | unde
             <Icon name="warning" /> The base or the commits changed, so the earlier proposal was discarded. Propose again.
           </div>
         </Show>
+        <Show when={omittedFiles().length > 0}>
+          <div class="note attention" role="status">
+            <For each={omittedFiles()}>{(file) => <span>{file.omitted} </span>}</For>
+          </div>
+        </Show>
         <Show when={plan()?.withheld.length}>
           <div class="note attention" role="status">
             Withheld from the provider because they look like secrets: {fileList(plan()?.withheld ?? [])}. Review where they belong.
@@ -279,7 +296,7 @@ export function RecomposeView(props: { session: RepoSession; base: string | unde
               <p class="setting-note">
                 {baseRef() === undefined
                   ? "There is no upstream. Choose a base commit to recompose from."
-                  : "No plan yet. Press the wand to have the AI group the changes after the base into new commits. You review the plan before anything is rewritten."}
+                  : "No plan yet. Press the wand to have the AI group the changes after the base into new commits. Nothing is sent to the AI provider until you press Propose, and you review the plan before anything is rewritten."}
               </p>
             }
           >

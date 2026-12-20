@@ -1,4 +1,5 @@
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
+import { createSignal, Show } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { JiraAssignableUser } from "../ipc/bindings/JiraAssignableUser";
 import type { JiraConnection } from "../ipc/bindings/JiraConnection";
@@ -385,5 +386,60 @@ describe("Jira issue inspector", () => {
     buttonNamed(host, "Refresh")?.click();
     await flush();
     expect(calls.some((entry) => entry.cmd === "jira_issue_get" && (entry.args as { refresh: boolean }).refresh === true)).toBe(true);
+  });
+
+  it("submits a comment with Ctrl+Enter and retries failed issue detail fetches", async () => {
+    let attempts = 0;
+    const calls: Array<{ cmd: string; args: unknown }> = [];
+    mockIPC((cmd, args) => {
+      calls.push({ cmd, args });
+      if (cmd === "jira_issue_get") {
+        attempts += 1;
+        if (attempts === 1) throw { kind: "network", message: "Jira host unreachable", output: null };
+        return fullIssue();
+      }
+      if (cmd === "jira_issue_transitions") return [];
+      if (cmd === "jira_outbox_list") return [];
+      if (cmd === "jira_comment_add") return fullIssue();
+      return null;
+    });
+
+    const { host } = mount(issue());
+    await vi.waitFor(() => expect(host.textContent).toContain("Jira host unreachable"));
+
+    buttonNamed(host, "Retry")?.click();
+    await vi.waitFor(() => expect(host.textContent).toContain("Acceptance"));
+
+    const input = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Add comment"]')!;
+    type(input, "Keyboard submit note");
+    await flush();
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true }));
+    await vi.waitFor(() => expect(calls.some((entry) => entry.cmd === "jira_comment_add")).toBe(true));
+  });
+
+  it("preserves an unsent comment draft across unmount and remount for the same issue", async () => {
+    mockIPC((cmd) => {
+      if (cmd === "jira_issue_get") return fullIssue();
+      if (cmd === "jira_issue_transitions") return [];
+      if (cmd === "jira_outbox_list") return [];
+      return null;
+    });
+
+    const [visible, setVisible] = createSignal(true);
+    const view = mountWithApp(() => (
+      <Show when={visible()}>
+        <JiraIssueInspector issueKey="ABC-155" issue={issue()} connection={connection} onOpen={vi.fn()} />
+      </Show>
+    ));
+    dispose = view.dispose;
+
+    await vi.waitFor(() => expect(view.host.querySelector('textarea[aria-label="Add comment"]')).not.toBeNull());
+    type(view.host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Add comment"]')!, "Draft surviving settings");
+    await flush();
+
+    setVisible(false);
+    await flush();
+    setVisible(true);
+    await vi.waitFor(() => expect(view.host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Add comment"]')?.value).toBe("Draft surviving settings"));
   });
 });

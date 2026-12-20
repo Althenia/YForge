@@ -2,6 +2,7 @@ use std::fs;
 use std::path::Path;
 
 use crate::branch::{self, classify_local_changes};
+use crate::conflict::{self, Marker};
 use crate::error::CoreError;
 use crate::git;
 use crate::model::{
@@ -286,17 +287,12 @@ pub fn operation_abort(path: &Path) -> Result<(), CoreError> {
 }
 
 pub(crate) fn has_conflict_markers(text: &str) -> bool {
-    let mut awaiting = 0;
-    for line in text.lines() {
-        let line = line.trim_end();
-        awaiting = match awaiting {
-            0 if line == "<<<<<<<" || line.starts_with("<<<<<<< ") => 1,
-            1 if line == "=======" => 2,
-            2 if line == ">>>>>>>" || line.starts_with(">>>>>>> ") => return true,
-            other => other,
-        };
-    }
-    false
+    text.lines().any(|line| {
+        matches!(
+            conflict::marker(line.trim()),
+            Some(Marker::Start | Marker::Base | Marker::End)
+        )
+    })
 }
 
 pub(crate) fn require_conflicted(root: &Path, files: &[String]) -> Result<(), CoreError> {
@@ -342,10 +338,21 @@ mod tests {
     }
 
     #[test]
+    fn detects_indented_and_partial_conflict_markers() {
+        for text in [
+            "  <<<<<<< HEAD\n  ours\n  =======\n  theirs\n  >>>>>>> origin/main\n",
+            "\t<<<<<<< HEAD\nunterminated\n",
+            "  ||||||| base\nkept\n",
+            "  >>>>>>> origin/main\n",
+            ">>>>>>> b\n=======\n<<<<<<< a\n",
+        ] {
+            assert!(has_conflict_markers(text), "{text:?}");
+        }
+    }
+
+    #[test]
     fn ignores_text_that_only_resembles_markers() {
         assert!(!has_conflict_markers("Title\n=======\nbody\n"));
-        assert!(!has_conflict_markers("<<<<<<< HEAD\nunterminated\n"));
         assert!(!has_conflict_markers("<<<<<<<x\n=======\n>>>>>>>x\n"));
-        assert!(!has_conflict_markers(">>>>>>> b\n=======\n<<<<<<< a\n"));
     }
 }

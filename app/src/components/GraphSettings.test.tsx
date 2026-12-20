@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { RepoUiPrefs } from "../ipc/bindings/RepoUiPrefs";
 import { GraphSettings } from "./GraphSettings";
-import { buttonNamed, flush, mountWithApp, testUiPrefs } from "./testkit";
+import { buttonNamed, choose, flush, mountWithApp, testUiPrefs } from "./testkit";
 
 let dispose: (() => void) | undefined;
 
@@ -73,4 +73,42 @@ describe("graph settings with hidden refs", () => {
     expect(document.querySelector('[aria-label="Hidden in the graph"]')).toBeNull();
     expect(buttonNamed(document, "Show all")).toBeUndefined();
   });
+
+  it("shows Author and Date checked by default and persists reversible toggles", async () => {
+    const prefs = mount({ columns: [], collapsed_folders: [], branch_visibility: { kind: "all" } });
+    await flush();
+
+    const checkbox = (label: string) =>
+      [...document.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find((input) => input.parentElement?.textContent?.trim() === label) as HTMLInputElement;
+
+    expect(checkbox("Author").checked).toBe(true);
+    expect(checkbox("Date / Time").checked).toBe(true);
+    expect(checkbox("SHA").checked).toBe(false);
+
+    checkbox("Author").click();
+    await flush();
+    expect(prefs.prefs().columns).toContainEqual({ column: "author", visible: false });
+    expect(checkbox("Author").checked).toBe(false);
+
+    checkbox("Author").click();
+    await flush();
+    expect(prefs.prefs().columns).toContainEqual({ column: "author", visible: true });
+    expect(checkbox("Author").checked).toBe(true);
+
+    buttonNamed(document, "Reset columns")?.click();
+    await flush();
+    expect(prefs.prefs().columns).toEqual([]);
+    expect(checkbox("Author").checked).toBe(true);
+    expect(checkbox("Date / Time").checked).toBe(true);
+    expect(checkbox("SHA").checked).toBe(false);
+  });
+});
+
+it("filters exact same-name signatures with the owned author picker", async () => {
+  const authors = ["one@local", "two@local"].map((email) => ({ name: "Jo", email, count: 1 }));
+  const selected: unknown[] = [];
+  const mounted = mountWithApp(() => <GraphSettings anchor={{ left: 0, top: 0 }} prefs={testUiPrefs(hidden)} onClose={() => undefined} authors={authors} onAuthorFilterChange={(author) => selected.push(author)} />);
+  dispose = mounted.dispose;
+  await choose(mounted.host, "Filter by author signature", "Jo <two@local>");
+  expect(selected).toEqual([{ name: "Jo", email: "two@local" }]);
 });

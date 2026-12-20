@@ -252,8 +252,8 @@ describe("icon-driven controls (S15)", () => {
       ["Worktrees", "svg"],
       ["Tags", "svg"],
       ["Stashes", "svg"],
-      ["Submodules", "svg"],
       ["Hooks", "svg"],
+      ["Submodules", "svg"],
       ["Recovery", "svg"],
     ]);
     const inspector = [...host.querySelectorAll(".inspector .lhead-title")].map((header) => header.firstElementChild?.tagName);
@@ -367,12 +367,12 @@ describe("icon-driven controls (S15)", () => {
 
     actions?.openRecompose(undefined);
     await flush(40);
-    expect(host.querySelector('[aria-label="Recompose"]')).not.toBeNull();
+    expect(host.querySelector('.center [aria-label="Recompose"]')).not.toBeNull();
     expect(host.querySelector(".graph")?.classList.contains("covered")).toBe(true);
 
     actions?.closeHistory();
     await flush(40);
-    expect(host.querySelector('[aria-label="Recompose"]')).toBeNull();
+    expect(host.querySelector('.center [aria-label="Recompose"]')).toBeNull();
     expect(host.querySelector(".graph")?.classList.contains("covered")).toBe(false);
   });
 

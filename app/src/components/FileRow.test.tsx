@@ -23,3 +23,52 @@ describe("file status icons", () => {
     expect(host.querySelector("li")?.getAttribute("aria-label")).toBe(`${word} file.ts`);
   });
 });
+
+describe("per-file staged-line meter (S50)", () => {
+  it("renders an accessible meter with ratio and text when real counts are provided", () => {
+    const host = document.createElement("ul");
+    document.body.append(host);
+    dispose = render(
+      () => (
+        <FileRow
+          rowId="unstaged:app.css"
+          path="app.css"
+          originalPath={null}
+          status="modified"
+          selected={false}
+          partial
+          meter={{ staged: 3, total: 12 }}
+          tabStop
+          onFocusRow={() => undefined}
+          virtual={{ index: 0, measure: () => undefined, style: {} }}
+        />
+      ),
+      host,
+    );
+    const meter = host.querySelector('[role="meter"]');
+    expect(meter).not.toBeNull();
+    expect(meter?.getAttribute("aria-valuemin")).toBe("0");
+    expect(meter?.getAttribute("aria-valuemax")).toBe("12");
+    expect(meter?.getAttribute("aria-valuenow")).toBe("3");
+    expect(meter?.getAttribute("aria-label")).toBe("3 of 12 lines staged");
+    expect(meter?.getAttribute("data-tip")).toBe("3 of 12 lines staged");
+    expect(meter?.querySelector(".line-meter-text")?.textContent).toBe("3/12");
+    expect(meter?.querySelector<HTMLElement>(".line-meter-fill")?.style.transform).toBe("scaleX(0.25)");
+    expect(host.querySelector("li")?.getAttribute("aria-label")).toBe("Modified app.css, partially staged, 3 of 12 lines staged");
+  });
+
+  it("omits the meter when counts are unavailable or total is zero", () => {
+    const host = document.createElement("ul");
+    document.body.append(host);
+    dispose = render(
+      () => (
+        <>
+          <FileRow rowId="a" path="a.ts" originalPath={null} status="modified" selected={false} tabStop onFocusRow={() => undefined} virtual={{ index: 0, measure: () => undefined, style: {} }} />
+          <FileRow rowId="b" path="b.png" originalPath={null} status="modified" selected={false} meter={{ staged: 0, total: 0 }} tabStop={false} onFocusRow={() => undefined} virtual={{ index: 1, measure: () => undefined, style: {} }} />
+        </>
+      ),
+      host,
+    );
+    expect(host.querySelectorAll('[role="meter"]')).toHaveLength(0);
+  });
+});

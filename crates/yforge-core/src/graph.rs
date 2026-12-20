@@ -410,6 +410,32 @@ fn history(
     Ok(history)
 }
 
+pub fn graph_ref_row(
+    path: &Path,
+    name: &str,
+    visibility: &GraphVisibility,
+) -> Result<Option<u32>, CoreError> {
+    git::ensure_supported()?;
+    let root = repo::resolve_root(path)?;
+    let status = repo::read_status(&root)?;
+    let refs = refs::read_refs(&root)?;
+    let scope = scope_of(&refs, &status, visibility);
+    let shown = scope.as_ref().map_or(&refs, |scope| &scope.labelled);
+    let Some(branch) = shown
+        .iter()
+        .find(|entry| entry.kind != RefKind::Tag && entry.name == name)
+    else {
+        return Ok(None);
+    };
+    let stashes = refs::read_stashes(&root)?;
+    let history = history(&root, &status, &stashes, scope.as_ref())?;
+    Ok(history
+        .seeds
+        .iter()
+        .position(|seed| seed.sha.as_ref() == Some(&branch.target))
+        .map(index_u32))
+}
+
 pub fn graph_page(
     path: &Path,
     offset: usize,
@@ -562,7 +588,11 @@ pub fn search_commits(
             rows: Vec::new(),
         });
     }
-    let searchable = read_searchables(&root)?;
+    let searchable = if matches!(scope, Scope::Sha) {
+        HashMap::new()
+    } else {
+        read_searchables(&root)?
+    };
     let rows = seeds
         .iter()
         .enumerate()
@@ -571,6 +601,9 @@ pub fn search_commits(
                 return false;
             };
             let by_sha = sha.starts_with(&needle);
+            if matches!(scope, Scope::Sha) {
+                return by_sha;
+            }
             let (by_author, by_message) = match searchable.get(sha) {
                 Some(found) => (
                     found.author.contains(&needle) || found.email.contains(&needle),

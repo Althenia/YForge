@@ -1,14 +1,16 @@
-import { createEffect, createSignal, For, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import { basename } from "../format";
 import { client } from "../ipc/client";
 import { useApp } from "../state/app";
 import type { ChangeArea } from "../ipc/bindings/ChangeArea";
 import type { FileChange } from "../ipc/bindings/FileChange";
 import {
+  areaFileCount,
   areaOrder,
   canDiscard,
   changeTotal,
   extendSelection,
+  fileLineMeter,
   filesIn,
   folderDiscardFiles,
   folderMenuEntries,
@@ -29,6 +31,8 @@ import {
   toggleSelected,
   type FileSelection,
 } from "../state/changes";
+import { changedFileCount } from "../state/fileOps";
+import { repoKeys } from "../state/queryKeys";
 import { featureAvailable, featuresOptions } from "../state/aiFeatures";
 import { snapshotOptions } from "../state/workspace";
 import { useQuery } from "../state/query";
@@ -69,7 +73,17 @@ const discardCopy = (pending: PendingDiscard) => (pending.folder === undefined ?
 
 const keyOf = (area: ChangeArea, row: ListRow<FileChange>) => (row.kind === "folder" ? folderKey(area, row.path) : rowKey(row.item));
 
+export function createChangesView() {
+  return {
+    selection: createSignal<FileSelection | undefined>(),
+    activeRow: createSignal<string | undefined>(),
+    folders: createFolderState(),
+    scrollTop: 0,
+  };
+}
+
 export function ChangesInspector(props: {
+  view?: ReturnType<typeof createChangesView>;
   session: RepoSession;
   actions: RepoActions;
   composer: ComposerState;
@@ -78,22 +92,46 @@ export function ChangesInspector(props: {
   onCommitted: (sha: string) => void;
 }) {
   const app = useApp();
-  const snapshot = () => props.session.snapshot();
+  const snapshot = createMemo(() => props.session.snapshot());
   const path = props.session.path;
   // Reconcile the shared snapshot if a filesystem event was missed, including
   // changes between the initial repository read and watcher registration.
   useQuery(() => ({ ...snapshotOptions(path), refetchInterval: 5_000 }), () => props.session.queryClient);
+  const lineMeters = useQuery(
+    () => ({
+      queryKey: repoKeys.read(path, "diff-numstat"),
+      queryFn: () => client.diffNumstat(path),
+      enabled: snapshot().files.length > 0,
+    }),
+    () => props.session.queryClient,
+  );
   const [pendingDiscard, setPendingDiscard] = createSignal<PendingDiscard | undefined>();
   const [pendingIgnore, setPendingIgnore] = createSignal<FileChange[] | undefined>();
-  const [selection, setSelection] = createSignal<FileSelection | undefined>();
+  const view = props.view ?? createChangesView();
+  const [selection, setSelection] = view.selection;
   const [rowMenu, setRowMenu] = createSignal<{ menu: MenuState; owner: string } | undefined>();
-  const [activeRow, setActiveRow] = createSignal<string | undefined>();
-  const folders = createFolderState();
+  const [activeRow, setActiveRow] = view.activeRow;
+  const folders = view.folders;
   const tools = createExternalTools(props.session);
   createEffect(() => setSelection((current) => pruneSelection(current, snapshot().files)));
   const fileListMode = useFileListMode().mode;
   let summary: HTMLInputElement | undefined;
   let scroller: HTMLDivElement | undefined;
+  onMount(() => {
+    if (!scroller) return;
+    scroller.scrollTop = view.scrollTop;
+    const key = activeRow();
+    if (key) {
+      const opener = document.activeElement;
+      const restore = setTimeout(() => {
+        if (document.activeElement === opener || document.activeElement === document.body) {
+          scroller?.querySelector<HTMLElement>(`[data-row="${CSS.escape(key)}"]`)?.focus({ preventScroll: true });
+        }
+      });
+      onCleanup(() => clearTimeout(restore));
+    }
+  });
+  onCleanup(() => { view.scrollTop = scroller?.scrollTop ?? 0; });
 
   const generate = createGenerateAction({ session: props.session, composer: props.composer });
   const action = createCommitAction({
@@ -129,7 +167,7 @@ export function ChangesInspector(props: {
     const value = snapshot().head;
     return value.kind === "branch" ? value.name : value.kind === "unborn" ? value.branch : value.sha.slice(0, 7);
   };
-  const total = () => changeTotal(snapshot().counts);
+  const total = () => (snapshot().files.length > 0 ? changedFileCount(snapshot().files) : changeTotal(snapshot().counts));
   const treeLists = () => treeAreas.map((area) => ({ scope: area, paths: filesIn(snapshot().files, area).map((file) => file.path) }));
   const rowsOf = (area: ChangeArea): ListRow<FileChange>[] =>
     listRows(filesIn(snapshot().files, area), (file) => file.path, area === "conflicted" ? "path" : fileListMode(), folders.isOpen(area));
@@ -315,6 +353,7 @@ export function ChangesInspector(props: {
         status={file().status}
         selected={sameTarget(props.activeTarget, target())}
         partial={isPartiallyStaged(snapshot().files, file())}
+        meter={fileLineMeter(file().path, lineMeters.data)}
         picked={file().area === "conflicted" ? undefined : isPicked(file())}
         tabStop={tabStopFor(rowProps.keys, key(), rowProps.index)}
         depth={rowProps.depth}
@@ -403,7 +442,7 @@ export function ChangesInspector(props: {
 
   function Section(section: { area: ChangeArea; title: string; empty: string | undefined }) {
     const files = () => filesIn(snapshot().files, section.area);
-    const rows = () => rowsOf(section.area);
+    const rows = createMemo(() => rowsOf(section.area));
     const keys = () => rows().map((row) => keyOf(section.area, row));
     const mode = () => (section.area === "conflicted" ? "path" : fileListMode());
     const selectable = section.area !== "conflicted";
@@ -423,7 +462,7 @@ export function ChangesInspector(props: {
           <div class="lhead">
             <span class="lhead-title">
               <Icon name={sectionIcon[section.area]} />
-              {section.title} <span class="count">{files().length}</span>
+              {section.title} <span class="count">{areaFileCount(snapshot().files, section.area)}</span>
             </span>
             <span class="lhead-tools">
               <Show

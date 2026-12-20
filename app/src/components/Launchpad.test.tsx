@@ -1,4 +1,5 @@
 import { clearMocks, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
+import { createSignal, Show } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { JiraConnection } from "../ipc/bindings/JiraConnection";
 import type { JiraIssue } from "../ipc/bindings/JiraIssue";
@@ -610,5 +611,83 @@ describe("Launchpad as the landing screen (S41)", () => {
     await flush(40);
     expect(calls.some((call) => call.cmd === "plugin:dialog|open")).toBe(true);
     expect(opened).toHaveBeenCalledWith("/u/picked");
+  });
+
+  it("moves across Launchpad tabs with ArrowRight, ArrowLeft, Home, and End", async () => {
+    const { host } = await mount({ tab: "Repositories" });
+    const tabs = [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+    tabs[0]!.focus();
+
+    tabs[0]!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+    await flush();
+    expect(tabs[1]!.getAttribute("aria-selected")).toBe("true");
+
+    tabs[1]!.dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true }));
+    await flush();
+    expect(tabs[3]!.getAttribute("aria-selected")).toBe("true");
+
+    tabs[3]!.dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true }));
+    await flush();
+    expect(tabs[0]!.getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("clears the Repositories search field on Escape", async () => {
+    const { host } = await mount({
+      tab: "Repositories",
+      repositories: {
+        folders: [],
+        repos: [{ path: "/u/alpha", folder: null, opened_at: 1, exists: true }],
+      },
+      statuses: [{ path: "/u/alpha", exists: true, branch: "main", unborn: false, ahead_behind: null, counts: null, worktrees: 0, unreadable: null }],
+    });
+    const search = host.querySelector<HTMLInputElement>('input[aria-label="Search repositories"]')!;
+    type(search, "zzz");
+    await flush();
+    expect(host.textContent).toContain("No repository matches");
+
+    search.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await flush();
+    expect(search.value).toBe("");
+    expect(host.textContent).toContain("alpha");
+  });
+
+  it("preserves Launchpad tab and search query when unmounted and remounted in the same app session", async () => {
+    mockIPC(
+      (cmd) => {
+        if (cmd === "platform_connections_list") return [];
+        if (cmd === "jira_connections_list") return [site];
+        if (cmd === "jira_my_issues") return { issues: [issue("ABC-10", "First issue"), issue("ABC-20", "Second issue")], total: 2, capped: false };
+        if (cmd === "launchpad_wips") return [];
+        if (cmd === "repositories_list") return { folders: [], repos: [] };
+        if (cmd === "recent_statuses") return [];
+        return null;
+      },
+      { shouldMockEvents: true },
+    );
+    const [visible, setVisible] = createSignal(true);
+    const view = mountWithApp(() => (
+      <Show when={visible()}>
+        <Launchpad />
+      </Show>
+    ));
+    dispose = view.dispose;
+    await flush(80);
+
+    tab(view.host, "My issues").click();
+    await flush();
+    const search = view.host.querySelector<HTMLInputElement>('input[aria-label="Search Launchpad"]')!;
+    type(search, "ABC-20");
+    await flush();
+    expect(view.host.textContent).toContain("ABC-20");
+    expect(view.host.textContent).not.toContain("ABC-10");
+
+    setVisible(false);
+    await flush();
+    setVisible(true);
+    await flush(80);
+
+    const activeTab = [...view.host.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((el) => el.getAttribute("aria-selected") === "true");
+    expect(activeTab?.textContent).toContain("My issues");
+    expect(view.host.querySelector<HTMLInputElement>('input[aria-label="Search Launchpad"]')?.value).toBe("ABC-20");
   });
 });

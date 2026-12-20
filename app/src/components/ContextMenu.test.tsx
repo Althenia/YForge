@@ -70,11 +70,20 @@ describe("context menu", () => {
     expect(host.querySelector(".item.danger")?.textContent).toBe("Delete");
   });
 
-  it("closes on Escape without running anything and moves focus with the arrow keys", () => {
+  it("closes on Escape without running anything, moves focus with the arrow keys, and restores opener focus", () => {
+    const opener = document.createElement("button");
+    opener.textContent = "Opener";
+    document.body.append(opener);
+    opener.focus();
+
     const { chosen, host, isOpen } = mount(items);
     const menu = host.querySelector<HTMLElement>('[role="menu"]');
     const all = host.querySelectorAll<HTMLElement>('[role="menuitem"]');
     all[0]?.focus();
+
+    const ctx = new MouseEvent("contextmenu", { bubbles: true, cancelable: true });
+    menu?.dispatchEvent(ctx);
+    expect(ctx.defaultPrevented).toBe(true);
 
     menu?.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
     expect(document.activeElement).toBe(all[1]);
@@ -82,6 +91,7 @@ describe("context menu", () => {
 
     expect(chosen).toEqual([]);
     expect(isOpen()).toBe(false);
+    expect(document.activeElement).toBe(opener);
   });
 
   it("closes when the pointer goes down outside the menu", () => {

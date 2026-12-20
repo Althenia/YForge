@@ -779,3 +779,27 @@ describe("conflict prediction for pull requests (S76)", () => {
     await vi.waitFor(() => expect(predictions().length).toBeGreaterThan(before));
   });
 });
+
+describe("pull request resilience and keyboard (v4)", () => {
+  it("offers Retry when loading pull request detail fails and recovers on click", async () => {
+    let attempts = 0;
+    const { host } = await mountWorkspace({
+      pulls: () => [pull(7)],
+      respond: (call) => {
+        if (call.cmd === "platform_pr_detail") {
+          attempts += 1;
+          if (attempts === 1) throw { kind: "network", message: "Offline: cannot reach origin host", output: null };
+          return { pull: pull(7), files: [], files_total: 0, files_capped: false };
+        }
+        return undefined;
+      },
+    });
+
+    const row = host.querySelector<HTMLElement>('[data-nav="pull:7"]');
+    row?.click();
+    await vi.waitFor(() => expect(host.textContent).toContain("Offline: cannot reach origin host"));
+
+    buttonNamed(host.querySelector(".inspector") as HTMLElement, "Retry")?.click();
+    await vi.waitFor(() => expect(host.querySelector(".inspector")?.textContent).toContain("#7"));
+  });
+});

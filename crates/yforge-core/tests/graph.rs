@@ -2,7 +2,8 @@ mod common;
 
 use common::Fixture;
 use yforge_core::{
-    graph_page, search_commits, ErrorKind, GraphVisibility, NodeKind, RefKind, RefSelector,
+    graph_page, graph_ref_row, search_commits, ErrorKind, GraphVisibility, NodeKind, RefKind,
+    RefSelector,
 };
 
 struct History {
@@ -622,5 +623,23 @@ fn search_rows_index_the_graph_without_hidden_refs() {
     assert_eq!(
         page.rows[shown.rows[0] as usize].sha.as_deref(),
         Some(history.upstream.as_str())
+    );
+}
+
+#[test]
+fn branch_location_uses_the_visible_graph_and_never_returns_a_hidden_label() {
+    let history = merged_history();
+    let path = &history.repo.path;
+    let page = graph_page(path, 0, 20, &GraphVisibility::All).unwrap();
+    let row = graph_ref_row(path, "feature", &GraphVisibility::All)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        page.rows[row as usize].sha.as_ref(),
+        Some(&history.feature_tip)
+    );
+    assert_eq!(
+        graph_ref_row(path, "feature", &GraphVisibility::CurrentAndUpstream).unwrap(),
+        None
     );
 }

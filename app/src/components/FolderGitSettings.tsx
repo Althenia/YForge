@@ -118,7 +118,7 @@ export function FolderGitSettings() {
 
   return (
     <>
-      <h3 id={settingAnchor("folder-git-rules")}>Folder rules</h3>
+      <h3 id={settingAnchor("folder-git-rules")} tabindex={-1}>Folder rules</h3>
       <p class="setting-note">
         Rules are stored in standard Git [includeIf "gitdir:&lt;folder&gt;/"] files. Repository .git/config overrides folder rules, folder rules override global Git config, and the active profile yields when repository or folder identity is set.
       </p>

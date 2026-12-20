@@ -391,3 +391,260 @@
     transition: none;
   }
 }
+
+
+.settings {
+  background: var(--colors-backdrop);
+}
+
+.settings-top {
+  width: 100%;
+  padding: var(--spacing-3) var(--spacing-3) var(--spacing-2);
+  border-bottom: 1px solid var(--colors-rule);
+  background: var(--colors-toolbar);
+  border-radius: var(--rounded-lg);
+}
+
+.settings-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  background: var(--colors-field);
+}
+
+.settings-search-clear {
+  flex: none;
+  margin-inline-end: calc(var(--spacing-1) * -1);
+}
+
+.settings-tabs {
+  display: flex;
+  flex-wrap: nowrap;
+  justify-content: safe center;
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+  scroll-padding-inline: var(--spacing-2);
+  gap: var(--spacing-1);
+}
+
+.settings-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.settings-tabs button {
+  flex: none;
+  white-space: nowrap;
+  cursor: var(--cursors-action);
+  transition: background var(--motion-quick) var(--ease-standard), color var(--motion-quick) var(--ease-standard);
+}
+
+.settings-tabs button.on {
+  background: var(--colors-accent-tint);
+  color: var(--colors-accent-ink);
+  box-shadow: inset 0 -2px 0 var(--colors-accent);
+}
+
+.settings-tabs button:focus-visible,
+.settings-scope button:focus-visible,
+.setting-result:focus-visible,
+.theme-swatch:focus-visible,
+[id^="setting-"]:focus-visible {
+  outline: 2px solid var(--colors-focus);
+  outline-offset: 2px;
+}
+
+.setting:focus,
+.settings-card:focus,
+.privacy-notice:focus,
+.diag:focus {
+  outline: 2px solid var(--colors-focus);
+  outline-offset: 2px;
+  border-radius: var(--rounded-md);
+}
+
+.settings-empty-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: var(--spacing-2);
+}
+
+.setting-result {
+  cursor: var(--cursors-action);
+  transition: background var(--motion-quick) var(--ease-standard);
+}
+
+.setting-result:hover {
+  background: var(--colors-surface-2);
+}
+
+.theme-swatches {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--spacing-3);
+  margin-top: var(--spacing-2);
+}
+
+.theme-swatch {
+  display: grid;
+  gap: var(--spacing-2);
+  padding: var(--spacing-3);
+  border-radius: var(--rounded-lg);
+  border: 1px solid var(--colors-rule);
+  background: var(--colors-surface-1);
+  color: var(--colors-text);
+  text-align: left;
+  cursor: var(--cursors-action);
+  transition: border-color var(--motion-quick) var(--ease-standard), background var(--motion-quick) var(--ease-standard);
+}
+
+.theme-swatch:hover {
+  background: var(--colors-surface-2);
+}
+
+.theme-swatch.current {
+  border-color: var(--colors-accent);
+  color: var(--colors-accent-ink);
+}
+
+.theme-swatch-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-2);
+  font: var(--font-ui-label);
+}
+
+.theme-sample {
+  display: flex;
+  gap: var(--spacing-1);
+  width: 100%;
+  height: 72px;
+  padding: var(--spacing-2) var(--spacing-1-5) var(--spacing-1-5);
+  border-radius: var(--rounded-sm);
+  border: 1px solid var(--colors-rule);
+}
+
+.theme-sample-nav,
+.theme-sample-main,
+.theme-sample-side {
+  border-radius: var(--rounded-xs);
+}
+
+.theme-sample-nav,
+.theme-sample-side {
+  width: 24%;
+}
+
+.theme-sample-main {
+  flex: 1;
+}
+
+.theme-sample-dark {
+  background: #14171b;
+}
+
+.theme-sample-dark .theme-sample-nav,
+.theme-sample-dark .theme-sample-side {
+  background: #1d2128;
+}
+
+.theme-sample-dark .theme-sample-main {
+  background: #181b20;
+}
+
+.theme-sample-light {
+  background: #e1e4e9;
+}
+
+.theme-sample-light .theme-sample-nav,
+.theme-sample-light .theme-sample-side {
+  background: #f7f8fa;
+}
+
+.theme-sample-light .theme-sample-main {
+  background: #ffffff;
+}
+
+.theme-sample-system {
+  background: #14171b;
+}
+
+.theme-sample-system .theme-sample-nav {
+  background: #1d2128;
+}
+
+.theme-sample-system .theme-sample-main {
+  background: #181b20;
+}
+
+.theme-sample-system .theme-sample-side {
+  background: #f7f8fa;
+}
+
+@media (max-width: 849px) {
+  .settings-body {
+    padding: var(--spacing-4);
+  }
+
+  .setting {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--spacing-2);
+    align-items: start;
+  }
+
+  .setting-control .input {
+    min-width: 0;
+    width: 100%;
+  }
+
+  .gitflow-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 630px) {
+  .settings {
+    padding: 0 var(--spacing-2) var(--spacing-2);
+  }
+
+  .settings-top {
+    padding: var(--spacing-2);
+    gap: var(--spacing-2);
+  }
+
+  .settings-body {
+    padding: var(--spacing-3);
+  }
+
+  .settings-scope {
+    flex-wrap: wrap;
+    width: 100%;
+  }
+
+  .settings-scope button {
+    font: var(--font-ui-small);
+    padding: 0 var(--spacing-2);
+  }
+
+  .theme-swatches {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--spacing-2);
+  }
+
+  .remotes li {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--spacing-2);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .settings-tabs button,
+  .setting-result,
+  .theme-swatch {
+    transition: none;
+  }
+}

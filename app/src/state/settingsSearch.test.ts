@@ -48,4 +48,16 @@ describe("settings search (S47)", () => {
     expect(ids.filter((id) => id !== "repository").every((id) => SETTINGS_INDEX.some((entry) => entry.section === id))).toBe(true);
     expect(new Set(SETTINGS_INDEX.map((entry) => entry.id)).size).toBe(SETTINGS_INDEX.length);
   });
+
+  it("indexes v4 General, Appearance, and Privacy & diagnostics entries cleanly", () => {
+    const where = (id: string) => SETTINGS_INDEX.find((entry) => entry.id === id)?.section;
+    expect(where("shortcuts")).toBe("general");
+    expect(where("updates")).toBe("general");
+    expect(where("reduced-motion")).toBe("appearance");
+    expect(where("diagnostic-logs")).toBe("privacy");
+    expect(searchSettings("keyboard shortcuts").map((entry) => entry.id)).toContain("shortcuts");
+    expect(searchSettings("release notes").map((entry) => entry.id)).toContain("updates");
+    expect(searchSettings("reduced motion").map((entry) => entry.id)).toContain("reduced-motion");
+    expect(searchSettings("diagnostic logs").map((entry) => entry.id)).toContain("diagnostic-logs");
+  });
 });
