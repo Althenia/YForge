@@ -51,7 +51,7 @@ const proposal = {
   excluded: [] as string[],
 };
 
-async function mount(config: { snapshot?: RepoSnapshot; preview?: RecomposePreview; apply?: unknown; applyGate?: Promise<void>; propose?: unknown | ((attempt: number) => unknown); gate?: Promise<void> | ((attempt: number) => Promise<void> | undefined); base?: string; features?: AiFeatureSummary[] } = {}) {
+async function mount(config: { snapshot?: RepoSnapshot; preview?: RecomposePreview; graphRows?: ReadonlyArray<{ sha: string; parents: string[]; summary: string }>; apply?: unknown; applyGate?: Promise<void>; propose?: unknown | ((attempt: number) => unknown); gate?: Promise<void> | ((attempt: number) => Promise<void> | undefined); base?: string; expectedHead?: string; features?: AiFeatureSummary[] } = {}) {
   const calls: Call[] = [];
   const current = config.snapshot ?? snapshot();
   let attempts = 0;
@@ -61,7 +61,13 @@ async function mount(config: { snapshot?: RepoSnapshot; preview?: RecomposePrevi
     calls.push(call);
     if (cmd === "repo_open") return current;
     if (cmd === "recompose_preview") return config.preview ?? preview();
-    if (cmd === "repo_graph") return { rows: [{ sha: "h", parents: ["g"], summary: "Head commit", kind: "commit", refs: [], edges: [], column: 0, author: null, time: 0 }, { sha: "g", parents: [], summary: "Older commit", kind: "commit", refs: [], edges: [], column: 0, author: null, time: 0 }], carried: [], total: 2 };
+    if (cmd === "repo_graph") {
+      const rows = (config.graphRows ?? [
+        { sha: "h", parents: ["g"], summary: "Head commit" },
+        { sha: "g", parents: [], summary: "Older commit" },
+      ]).map((row) => ({ ...row, kind: "commit", refs: [], edges: [], column: 0, author: null, time: 0 }));
+      return { rows, carried: [], total: rows.length };
+    }
     for (const [name, value] of [["recompose_apply", config.apply], ["ai_propose_recompose", config.propose]] as const) {
       if (cmd !== name) continue;
       if (name === "recompose_apply") await config.applyGate;
@@ -78,7 +84,7 @@ async function mount(config: { snapshot?: RepoSnapshot; preview?: RecomposePrevi
   const closed: string[] = [];
   const opened: string[] = [];
   const session = createRoot(() => testSession("/r", current));
-  const mounted = mountWithApp(() => <RecomposeView session={session} base={config.base} onClose={() => closed.push("closed")} onOpenAiSettings={() => opened.push("ai")} />);
+  const mounted = mountWithApp(() => <RecomposeView session={session} base={config.base} expectedHead={config.expectedHead} onClose={() => closed.push("closed")} onOpenAiSettings={() => opened.push("ai")} />);
   dispose = mounted.dispose;
   await flush(80);
   const host = mounted.host;
@@ -432,5 +438,33 @@ describe("recompose view", () => {
 
     expect(host.querySelector(".rfoot .field-note.error")?.textContent).toContain("the working tree has changes");
     expect(closed).toEqual([]);
+  });
+
+  it("blocks Propose and Apply when HEAD moved relative to the opened selection until Base is explicitly changed", async () => {
+    const { host, calls, apply } = await mount({
+      base: "g",
+      expectedHead: "h",
+      preview: preview({ base: "g", head: "moved" }),
+      snapshot: snapshot({ head: { kind: "branch", name: "main", sha: "moved" } }),
+    });
+    expect(called(calls, "recompose_preview")[0]?.args).toEqual({ path: "/r", base: "g" });
+    expect(host.textContent).toContain("HEAD moved after Recompose opened");
+    expect(proposeButton(host)?.getAttribute("aria-disabled")).toBe("true");
+    expect(apply()?.disabled).toBe(true);
+
+    await choose(host, "Base", "Upstream · origin/main");
+    expect(host.textContent).not.toContain("HEAD moved after Recompose opened");
+    expect(proposeButton(host)?.getAttribute("aria-disabled")).toBeNull();
+  });
+
+  it("blocks Propose and Apply when the preview base does not match the opened base", async () => {
+    const { host, apply } = await mount({
+      base: "g",
+      expectedHead: "h",
+      preview: preview({ base: "other", head: "h" }),
+    });
+    expect(host.textContent).toContain("base no longer matches");
+    expect(proposeButton(host)?.getAttribute("aria-disabled")).toBe("true");
+    expect(apply()?.disabled).toBe(true);
   });
 });

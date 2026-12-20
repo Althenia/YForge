@@ -47,14 +47,16 @@ describe("pointer drag", () => {
     expect(empty.drop).not.toHaveBeenCalled();
   });
 
-  it("cancels on Escape without dropping and clears the mark", () => {
+  it("cancels on Escape without dropping, prevents the default Escape action, and clears the mark", () => {
     const { hit, mark, drop } = scene();
 
     beginPointerDrag(down(), { hit, mark, drop });
     window.dispatchEvent(pointer("pointermove", 120, 0));
-    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    const escape = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    window.dispatchEvent(escape);
     window.dispatchEvent(pointer("pointerup", 120, 0));
 
+    expect(escape.defaultPrevented).toBe(true);
     expect(drop).not.toHaveBeenCalled();
     expect(mark).toHaveBeenLastCalledWith(undefined);
     expect(document.body.classList.contains("dragging")).toBe(false);

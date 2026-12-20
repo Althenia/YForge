@@ -309,43 +309,14 @@ export function Workspace(props: { view: Extract<WorkspaceView, { status: "ready
     } else setDiffTarget(undefined);
   };
   const destination = (): WorkspaceDestination | undefined => {
-    if (historyOf("recompose")) return "recompose";
-    if (historyOf("rebase")) return "rebase";
-    if (historyOf("squash")) return "squash";
-    if (historyRequest()) return historyRequest()?.view === "blame" ? "blame" : "filelog";
     if (panel()?.kind === "contributors") return "contributors";
-    if (panel() || fileTarget() || platform.compose() || actions.files.editing()) return undefined;
+    if (historyOf("recompose") || historyOf("rebase") || historyOf("squash") || historyRequest() || panel() || fileTarget() || platform.compose() || actions.files.editing()) return undefined;
     const target = diffTarget();
-    if (target && isConflictTarget(target)) return "merge";
+    if (target && isConflictTarget(target)) return undefined;
     return target?.source === "working" || selection()?.kind === "changes" ? "changes" : "history";
   };
   const navigate = (next: WorkspaceDestination) => {
-    if (next === "filelog" || next === "blame") {
-      const diff = diffTarget();
-      const file = fileTarget();
-      const request = historyRequest();
-      const path = file?.file ?? diff?.file ?? request?.file;
-      if (!path) {
-        void actions.files.pickHistory(next === "blame" ? "blame" : "history");
-        return;
-      }
-      const sha = file ? (file.rev.startsWith(":") ? undefined : file.rev) : diff?.source === "range" ? diff.head : diff && diff.source !== "working" ? diff.sha : request?.sha;
-      openHistory({ file: path, sha, view: next === "blame" ? "blame" : "diff" });
-      return;
-    }
     if (next === "contributors") return openPanel({ kind: "contributors" });
-    if (next === "merge") {
-      const file = session.snapshot().files.find((entry) => entry.area === "conflicted");
-      if (file) showDiff({ source: "working", file: file.path, area: "conflicted" });
-      return;
-    }
-    if (next === "squash") return actions.openSquash(selectedShas(selection()));
-    if (next === "rebase") {
-      const sha = selectedShaOf(selection());
-      if (sha) void actions.openRebaseEditor(sha);
-      return;
-    }
-    if (next === "recompose") return actions.openRecompose(undefined);
     showGraph();
     if (next === "changes") {
       app.showInspector();
@@ -627,7 +598,7 @@ export function Workspace(props: { view: Extract<WorkspaceView, { status: "ready
               {(view) => <RebaseEditor session={session} base={view.base} from={view.from} onClose={() => void closeHistory()} />}
             </Show>
             <Show when={historyOf("recompose")} keyed>
-              {(view) => <RecomposeView session={session} base={view.base} onClose={() => void closeHistory()} onOpenAiSettings={() => app.openSettings("ai")} />}
+              {(view) => <RecomposeView session={session} base={view.base} expectedHead={view.head} onClose={() => void closeHistory()} onOpenAiSettings={() => app.openSettings("ai")} />}
             </Show>
             <Show when={platform.compose()} keyed>
               {(request) => <ComposePullView session={session} platform={platform} actions={actions} request={request} onOpenAiSettings={() => app.openSettings("ai")} />}

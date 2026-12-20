@@ -377,9 +377,20 @@ describe("commit menu with a multi-selection", () => {
 
   it("disables the verbs that act on one commit and says to select a single commit", () => {
     const entries = commitMenu(selected);
-    for (const id of ["cherry_pick", "revert", "create_branch", "create_tag", "reset", "edit_history", "recompose"]) {
+    for (const id of ["cherry_pick", "revert", "create_branch", "create_tag", "reset", "edit_history"]) {
       expect(item(entries, id).disabledReason).toBe(SINGLE_COMMIT_REASON);
     }
+  });
+
+  it("offers Recompose N commits… and enables it for a valid multi-selection, or disables with recomposeReason", () => {
+    const entries = commitMenu(selected);
+    expect(text(item(entries, "recompose").label)).toBe("Recompose 2 commits…");
+    expect(item(entries, "recompose").icon).toBe("recompose");
+    expect(item(entries, "recompose").disabledReason).toBeUndefined();
+
+    const reason = "Select commits through HEAD to recompose them";
+    expect(item(commitMenu({ ...selected, recomposeReason: reason }), "recompose").disabledReason).toBe(reason);
+    expect(item(commitMenu({ ...selected, operation: "rebase" }), "recompose").disabledReason).toBe("Finish or abort the rebase first");
   });
 
   it("offers Squash N commits… and enables it for a contiguous selection", () => {
@@ -475,7 +486,8 @@ describe("commit row menu on a ref tip", () => {
     const entries = rowMenu(local, { selection: ["abcdef0123456", "1234567abcdef"], squashReason: reason });
 
     expect(idsOf(entries)).not.toContain("checkout");
-    for (const id of ["cherry_pick", "revert", "create_branch", "create_tag", "reset", "edit_history", "recompose"]) expect(item(entries, id).disabledReason).toBe(SINGLE_COMMIT_REASON);
+    for (const id of ["cherry_pick", "revert", "create_branch", "create_tag", "reset", "edit_history"]) expect(item(entries, id).disabledReason).toBe(SINGLE_COMMIT_REASON);
+    expect(text(item(entries, "recompose").label)).toBe("Recompose 2 commits…");
     expect(text(item(entries, "squash").label)).toBe("Squash 2 commits…");
     expect(item(entries, "squash").disabledReason).toBe(reason);
   });

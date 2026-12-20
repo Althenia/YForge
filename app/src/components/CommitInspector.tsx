@@ -361,10 +361,6 @@ export function CommitInspector(props: {
                     </span>
                   </div>
                 </Show>
-                <div class="mrow">
-                  <span class="k">Commit</span>
-                  <span class="v sha">{commit().sha.slice(0, 7)}</span>
-                </div>
                 <Person label="Author" who={commit().author} badge />
                 <Person label="Committer" who={commit().committer} />
                 <For each={coAuthors(commit().body)}>{(who) => <Person label="Co-author" who={who} />}</For>

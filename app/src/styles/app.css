@@ -3966,124 +3966,6 @@ button.cmd {
   color: var(--colors-text-muted);
 }
 
-.select {
-  position: relative;
-  display: inline-flex;
-  min-width: 0;
-}
-
-.select-trigger {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--spacing-2);
-  width: 100%;
-  min-width: 0;
-  min-height: var(--controls-height);
-  padding: 0 var(--spacing-2) 0 var(--spacing-3);
-  border: 0;
-  border-radius: var(--rounded-lg);
-  background: var(--colors-canvas);
-  color: var(--colors-text);
-  box-shadow: inset 0 0 0 1px var(--colors-rule-strong);
-  font: var(--font-ui-body);
-  text-align: start;
-}
-
-.select-trigger:focus-visible {
-  outline: var(--controls-focus-ring) solid var(--colors-focus);
-  outline-offset: var(--controls-focus-offset);
-}
-
-.select-value {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.select-value.placeholder {
-  color: var(--colors-text-muted);
-}
-
-.select-trigger svg {
-  flex: none;
-  color: var(--colors-text-muted);
-}
-
-.select-list {
-  display: flex;
-  flex-direction: column;
-  min-width: max(180px, var(--select-anchor, 0px));
-  max-height: 280px;
-  padding: var(--spacing-1);
-  gap: var(--spacing-1);
-}
-
-.select-options {
-  display: grid;
-  min-height: 0;
-  overflow-y: auto;
-  gap: var(--spacing-0-5);
-}
-
-.select-search {
-  flex: none;
-}
-
-.select-empty {
-  padding: var(--spacing-1-5) var(--spacing-2);
-  font: var(--font-ui-small);
-  color: var(--colors-text-muted);
-}
-
-.select-option {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-2);
-  width: 100%;
-  padding: var(--spacing-1-5) var(--spacing-2);
-  border: 0;
-  border-radius: var(--rounded-md);
-  background: transparent;
-  color: var(--colors-text);
-  font: var(--font-ui-body);
-  text-align: start;
-}
-
-.select-option:focus-visible {
-  background: var(--colors-surface-2);
-  outline: 0;
-}
-
-.select-option[aria-selected="true"] {
-  background: var(--colors-selection);
-}
-
-.select-option-label {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.select-option-hint {
-  flex: none;
-  font: var(--font-ui-small);
-  color: var(--colors-text-muted);
-}
-
-.select-option svg {
-  flex: none;
-  color: var(--colors-accent);
-}
-
-@media (hover: hover) {
-  .select-option:hover {
-    background: var(--colors-surface-2);
-  }
-}
-
 .remotes li {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
@@ -5152,11 +5034,15 @@ button.cmd {
   display: inline-flex;
   align-items: center;
   gap: var(--spacing-2);
+  min-width: 0;
+  max-width: 100%;
 }
 
-.rtool .base-pick .input {
-  min-width: 220px;
-  max-width: 320px;
+.rtool .base-pick > .select {
+  flex: 0 1 360px;
+  width: 360px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .rlist {

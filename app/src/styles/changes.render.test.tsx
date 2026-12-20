@@ -112,4 +112,77 @@ describe("Changes panel styles (S49, S50)", () => {
     for (const field of host.querySelectorAll(".input")) expect(getComputedStyle(field).minWidth).toBe("0px");
     expect(getComputedStyle(host.querySelector(".field-tools") as Element).flexShrink).toBe("0");
   });
+
+  it("keeps hidden row actions out of flow at rest and returns them to flow without overlap on hover, focus, or selection", () => {
+    const virtual = { index: 0, style: {}, measure: () => undefined };
+    const host = mount(() => (
+      <ul class="flist">
+        <FileRow rowId="r" path="src/deep/path/component.tsx" originalPath={null} status="modified" selected={false} meter={{ staged: 3, total: 12 }} tabStop onFocusRow={() => undefined} virtual={virtual}>
+          <span class="acts">
+            <button type="button" class="icon-btn dense" aria-label="Open diff" />
+          </span>
+          <button type="button" class="icon-btn dense row-move" aria-label="Stage" />
+        </FileRow>
+      </ul>
+    ) as Element);
+
+    const row = host.querySelector("li.frow") as Element;
+    const acts = host.querySelector(".acts") as Element;
+    const meterText = host.querySelector(".line-meter-text") as Element;
+    expect(getComputedStyle(row).overflow).toBe("hidden");
+    expect(getComputedStyle(acts).position).toBe("absolute");
+    expect(getComputedStyle(acts).opacity).toBe("0");
+    expect(getComputedStyle(acts).pointerEvents).toBe("none");
+    expect(getComputedStyle(meterText).whiteSpace).toBe("nowrap");
+    expect(changes).toMatch(/\.frow:focus-within \.acts[\s\S]*?position:\s*static;/);
+    expect(changes).toMatch(/\.frow:hover \.acts[\s\S]*?position:\s*static;/);
+    expect(changes).toMatch(/\.frow\.sel \.acts[\s\S]*?position:\s*static;/);
+  });
+
+  it("docks a compact scrollable composer with underline tabs and wrapping chip rows for 320x600 inspectors", () => {
+    const host = mount(() => (
+      <aside class="panel inspector changes">
+        <div class="ihead changes-head"><h2>Changes</h2></div>
+        <div class="ilist" />
+        <div class="composer">
+          <div class="composer-tabs">
+            <button type="button" class="composer-tab on">Commit</button>
+            <button type="button" class="composer-tab">Stash</button>
+          </div>
+          <div class="composer-panel">
+            <label class="input summary-field"><input aria-label="Summary" /></label>
+            <span class="input area"><textarea aria-label="Description" /></span>
+            <div class="composer-row"><button type="button" class="chip-toggle">Amend</button></div>
+          </div>
+        </div>
+      </aside>
+    ) as Element);
+
+    const composer = getComputedStyle(host.querySelector(".composer") as Element);
+    expect(composer.marginTop).toMatch(/^0(px)?$/);
+    expect(composer.borderRadius).toMatch(/^0(px)?$/);
+    expect(composer.borderTopWidth).toBe("1px");
+    expect(composer.overflowY).toBe("auto");
+    expect(composer.maxHeight).toBe("260px");
+    expect(getComputedStyle(host.querySelector(".composer-tab.on") as Element).boxShadow).toBe("none");
+    expect(getComputedStyle(host.querySelector(".composer-row") as Element).flexWrap).toBe("wrap");
+    expect(getComputedStyle(host.querySelector(".composer .input.area") as Element).display).toBe("flex");
+    expect(getComputedStyle(host.querySelector(".composer .input.area") as Element).minHeight).toBe("48px");
+  });
+
+  it("flattens commit inspector metadata rows without boxed shadow", () => {
+    const host = mount(() => (
+      <aside class="panel inspector commit-inspector">
+        <div class="ilist commit-body">
+          <div class="cmeta">
+            <div class="mrow"><span class="k">Author</span><span class="v">Ada</span></div>
+          </div>
+        </div>
+        <div class="activity note-line">Select a file</div>
+      </aside>
+    ) as Element);
+
+    expect(getComputedStyle(host.querySelector(".cmeta") as Element).boxShadow).toBe("none");
+    expect(getComputedStyle(host.querySelector(".note-line") as Element).borderTopWidth).toBe("1px");
+  });
 });

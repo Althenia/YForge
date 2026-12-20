@@ -860,6 +860,7 @@ describe("SHA of the selected commit", () => {
     expect(sha?.getAttribute("data-tip")).toBe(FULL);
     expect(sha?.getAttribute("aria-label")).toBe(`Commit SHA ${FULL}`);
     expect(FULL).toHaveLength(40);
+    expect([...host.querySelectorAll(".cmeta .mrow .k")].map((el) => el.textContent)).not.toContain("Commit");
   });
 
   it("copies the full 40-character SHA from the commit context menu, also when it is opened with the abbreviated one", async () => {

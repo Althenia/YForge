@@ -626,3 +626,344 @@ async fn board_delta_sync_outbox_recovery_and_429_retry_work_end_to_end() {
         .unwrap()
         .is_empty());
 }
+
+fn send_callback_with_status(redirect_uri: &str, state: &str, code: &str) -> u16 {
+    use std::io::Read;
+    let (addr, route) = redirect_uri
+        .strip_prefix("http://")
+        .unwrap()
+        .split_once('/')
+        .unwrap();
+    let mut stream = TcpStream::connect(addr).unwrap();
+    let req = format!(
+        "GET /{route}?code={code}&state={state} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n"
+    );
+    stream.write_all(req.as_bytes()).unwrap();
+    let mut buf = [0_u8; 256];
+    let n = stream.read(&mut buf).unwrap();
+    String::from_utf8_lossy(&buf[..n])
+        .lines()
+        .next()
+        .and_then(|l| l.split_whitespace().nth(1))
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0)
+}
+
+fn oauth_service(
+    base: &str,
+    hosted: bool,
+) -> (
+    tempfile::TempDir,
+    Arc<MemoryHostCredentials>,
+    PlatformService,
+) {
+    let dir = tempfile::tempdir().unwrap();
+    yforge_core::start_storage(dir.path()).unwrap();
+    let config = if hosted {
+        AtlassianOAuthConfig {
+            hosted: Some(AtlassianHostedConfig {
+                client_id: "yforge-hosted-cid".to_owned(),
+                exchange_url: format!("{base}/oauth/atlassian/exchange"),
+                authorize_url: Some(format!("{base}/authorize")),
+                api_base: Some(base.to_owned()),
+                callback_port: 0,
+            }),
+            ..AtlassianOAuthConfig::default()
+        }
+    } else {
+        AtlassianOAuthConfig {
+            hosted: None,
+            authorize_url_override: Some(format!("{base}/authorize")),
+            token_url_override: Some(format!("{base}/oauth/token")),
+            api_base_override: Some(base.to_owned()),
+        }
+    };
+    let creds = Arc::new(MemoryHostCredentials::default());
+    let service = PlatformService::new(Arc::new(MemoryStore::default()))
+        .with_atlassian(config, creds.clone());
+    (dir, creds, service)
+}
+
+fn oauth_fake(
+    token_path: &'static str,
+    prefix: &'static str,
+    custom_creds: Option<(&'static str, &'static str)>,
+    resources_json: &'static str,
+    project: Option<(&'static str, &'static str)>,
+) -> HttpFake {
+    HttpFake::start(move |req: &Recorded| {
+        let path = decode_pct(&req.path);
+        if req.method == "POST" && path == token_path {
+            assert_eq!(
+                req.header("content-type"),
+                Some("application/x-www-form-urlencoded")
+            );
+            assert_eq!(req.header("accept"), Some("application/json"));
+            let form = parse_query(&format!("?{}", req.body));
+            match custom_creds {
+                Some((cid, sec)) => {
+                    assert_eq!(form.get("client_id").map(String::as_str), Some(cid));
+                    assert_eq!(form.get("client_secret").map(String::as_str), Some(sec));
+                }
+                None => {
+                    assert!(!form.contains_key("client_secret"));
+                    assert!(form.get("code_verifier").is_some_and(|v| v.len() >= 32));
+                }
+            }
+            Reply::ok(&format!(
+                r#"{{"access_token":"{prefix}-acc","refresh_token":"{prefix}-ref","expires_in":3600,"scope":"offline_access read:me read:jira-work"}}"#
+            ))
+        } else if req.method == "GET" && path == "/me" {
+            Reply::ok(&format!(
+                r#"{{"account_id":"{prefix}-user","name":"{prefix} User","email":"{prefix}@example.test"}}"#
+            ))
+        } else if req.method == "GET" && path == "/oauth/token/accessible-resources" {
+            Reply::ok(resources_json)
+        } else if let Some((cloud_id, key)) = project {
+            if req.method == "GET"
+                && path.starts_with(&format!("/ex/jira/{cloud_id}/rest/api/3/project/search"))
+            {
+                return Reply::ok(&format!(
+                    r#"{{"values":[{{"key":"{key}","name":"{key} App"}}],"isLast":true}}"#
+                ));
+            }
+            Reply::status(404, "{}")
+        } else {
+            Reply::status(500, "{}")
+        }
+    })
+}
+
+async fn run_site_oauth(
+    service: &PlatformService,
+    dir: &std::path::Path,
+    site_url: Option<&str>,
+    custom: Option<CustomAtlassianOAuth>,
+    cancel_on_discover: bool,
+) -> (
+    yforge_platform::Result<(
+        yforge_core::AtlassianAccount,
+        Vec<yforge_core::JiraConnection>,
+    )>,
+    Vec<&'static str>,
+    u16,
+) {
+    let stages = Arc::new(Mutex::new(Vec::new()));
+    let stages_ref = stages.clone();
+    let cb_status = Arc::new(Mutex::new(0_u16));
+    let cb_status_ref = cb_status.clone();
+    let cancel = CancelToken::default();
+    let cancel_ref = cancel.clone();
+    let outcome = service
+        .atlassian_sign_in_for_site(dir, site_url, custom, &cancel, &move |stage| match &stage {
+            AtlassianOAuthStage::Browser { url } => {
+                stages_ref.lock().unwrap().push("browser");
+                let params = parse_query(url);
+                let redirect_uri = params.get("redirect_uri").unwrap().clone();
+                assert!(redirect_uri.starts_with("http://127.0.0.1:"));
+                assert!(redirect_uri.ends_with("/oauth/callback"));
+                let state = params.get("state").unwrap().clone();
+                let status_slot = cb_status_ref.clone();
+                std::thread::spawn(move || {
+                    *status_slot.lock().unwrap() =
+                        send_callback_with_status(&redirect_uri, &state, "auth-code-1");
+                });
+            }
+            AtlassianOAuthStage::Exchanging => stages_ref.lock().unwrap().push("exchanging"),
+            AtlassianOAuthStage::DiscoveringSites => {
+                stages_ref.lock().unwrap().push("discovering");
+                if cancel_on_discover {
+                    cancel_ref.cancel();
+                }
+            }
+            AtlassianOAuthStage::Completed => stages_ref.lock().unwrap().push("completed"),
+        })
+        .await;
+    let recorded = stages.lock().unwrap().clone();
+    let status = *cb_status.lock().unwrap();
+    (outcome, recorded, status)
+}
+
+const TWO_SITES: &str = r#"[
+    {"id":"cloud-1","name":"Acme","url":"https://acme.atlassian.net","scopes":["read:jira-work"]},
+    {"id":"cloud-2","name":"Beta","url":"https://beta.atlassian.net/","scopes":["read:jira-work"]}
+]"#;
+
+#[tokio::test]
+async fn atlassian_oauth_rejects_invalid_site_url_before_opening_browser() {
+    let fake = HttpFake::start(|_req: &Recorded| Reply::status(500, "{}"));
+    let (dir, _, service) = oauth_service(&format!("http://{}", fake.host), true);
+    let invalid_sites = [
+        "",
+        "   ",
+        "acme.atlassian.net",
+        "http://acme.atlassian.net",
+        "https://acme.atlassian.net/jira",
+        "https://acme.atlassian.net//",
+        "https://acme.atlassian.net?foo=bar",
+        "https://acme.atlassian.net#section",
+        "https://user@acme.atlassian.net",
+        "https://acme.atlassian.net:8443",
+        "https://atlassian.net",
+        "https://evil-atlassian.net",
+        "https://acme.atlassian.net.evil.com",
+        "https://a.b.atlassian.net",
+        "https://-bad.atlassian.net",
+    ];
+    for bad_site in invalid_sites {
+        let (outcome, stages, _) =
+            run_site_oauth(&service, dir.path(), Some(bad_site), None, false).await;
+        let msg = outcome.unwrap_err().to_string().to_ascii_lowercase();
+        assert!(
+            msg.contains("atlassian.net") && msg.contains("https"),
+            "expected actionable origin error for `{bad_site}`, got: {msg}"
+        );
+        assert!(stages.is_empty(), "no stage should fire for `{bad_site}`");
+    }
+    assert!(fake.requests().is_empty());
+    assert!(service
+        .atlassian_accounts_list(dir.path())
+        .unwrap()
+        .is_empty());
+    assert!(service.jira_list(dir.path()).unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn atlassian_oauth_site_url_restricts_multiple_resources_and_preserves_exchange_contract() {
+    let fake = oauth_fake(
+        "/oauth/atlassian/exchange",
+        "scoped",
+        None,
+        TWO_SITES,
+        Some(("cloud-2", "BETA")),
+    );
+    let (dir, creds, service) = oauth_service(&format!("http://{}", fake.host), true);
+    let (outcome, stages, status) = run_site_oauth(
+        &service,
+        dir.path(),
+        Some("https://BETA.Atlassian.Net/"),
+        None,
+        false,
+    )
+    .await;
+    let (account, connections) = outcome.unwrap();
+    assert_eq!(status, 200);
+    assert_eq!(account.account_id, "scoped-user");
+    assert_eq!(connections.len(), 1);
+    assert_eq!(connections[0].cloud_id.as_deref(), Some("cloud-2"));
+    assert_eq!(connections[0].site, "https://beta.atlassian.net");
+    assert_eq!(connections[0].projects[0].key, "BETA");
+    assert!(!fake
+        .requests()
+        .iter()
+        .any(|r| decode_pct(&r.path).contains("/ex/jira/cloud-1/")));
+    assert_eq!(service.jira_list(dir.path()).unwrap().len(), 1);
+    assert!(creds
+        .get(&account.id)
+        .unwrap()
+        .unwrap()
+        .contains("scoped-ref"));
+    assert_eq!(
+        stages,
+        vec!["browser", "exchanging", "discovering", "completed"]
+    );
+}
+
+#[tokio::test]
+async fn atlassian_oauth_site_url_mismatch_refuses_without_persistence_projects_or_completed_stage()
+{
+    let fake = oauth_fake(
+        "/oauth/atlassian/exchange",
+        "mismatch",
+        None,
+        TWO_SITES,
+        None,
+    );
+    let (dir, _, service) = oauth_service(&format!("http://{}", fake.host), true);
+    let (outcome, stages, _) = run_site_oauth(
+        &service,
+        dir.path(),
+        Some("https://missing.atlassian.net"),
+        None,
+        false,
+    )
+    .await;
+    let detail = outcome.unwrap_err().detail();
+    assert!(detail.contains("https://missing.atlassian.net"));
+    assert!(detail.to_ascii_lowercase().contains("retry"));
+    assert!(!detail.contains("acme.atlassian.net") && !detail.contains("beta.atlassian.net"));
+    assert!(!detail.contains("mismatch-acc") && !detail.contains("mismatch-ref"));
+    assert!(!fake
+        .requests()
+        .iter()
+        .any(|r| decode_pct(&r.path).contains("/project/search")));
+    assert!(service
+        .atlassian_accounts_list(dir.path())
+        .unwrap()
+        .is_empty());
+    assert!(service.jira_list(dir.path()).unwrap().is_empty());
+    assert!(!stages.contains(&"completed"));
+    let db_bytes = std::fs::read(dir.path().join("yforge.db")).unwrap();
+    assert!(!db_bytes
+        .windows("mismatch-ref".len())
+        .any(|w| w == b"mismatch-ref"));
+}
+
+#[tokio::test]
+async fn atlassian_oauth_cancel_during_discovery_does_not_emit_completed_or_persist() {
+    let fake = oauth_fake("/oauth/atlassian/exchange", "cancel", None, TWO_SITES, None);
+    let (dir, _, service) = oauth_service(&format!("http://{}", fake.host), true);
+    let (outcome, stages, _) = run_site_oauth(
+        &service,
+        dir.path(),
+        Some("https://beta.atlassian.net"),
+        None,
+        true,
+    )
+    .await;
+    assert!(outcome.is_err());
+    assert!(!stages.contains(&"completed"));
+    assert!(service
+        .atlassian_accounts_list(dir.path())
+        .unwrap()
+        .is_empty());
+    assert!(service.jira_list(dir.path()).unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn atlassian_oauth_custom_app_with_site_url_checks_form_content_type_and_scopes_resource() {
+    let fake = oauth_fake(
+        "/oauth/token",
+        "byo",
+        Some(("byo-cid", "byo-sec")),
+        TWO_SITES,
+        Some(("cloud-2", "BYO")),
+    );
+    let (dir, _, service) = oauth_service(&format!("http://{}", fake.host), false);
+    let custom = CustomAtlassianOAuth {
+        client_id: "byo-cid".to_owned(),
+        client_secret: "byo-sec".to_owned(),
+        callback_port: 0,
+    };
+    let (outcome, stages, _) = run_site_oauth(
+        &service,
+        dir.path(),
+        Some("https://beta.atlassian.net"),
+        Some(custom),
+        false,
+    )
+    .await;
+    let (account, conns) = outcome.unwrap();
+    assert_eq!(account.auth_kind, AtlassianAuthKind::Custom);
+    assert_eq!(conns.len(), 1);
+    assert_eq!(conns[0].cloud_id.as_deref(), Some("cloud-2"));
+    assert_eq!(conns[0].projects[0].key, "BYO");
+    assert!(!fake
+        .requests()
+        .iter()
+        .any(|r| decode_pct(&r.path).contains("/ex/jira/cloud-1/")));
+    assert_eq!(
+        stages,
+        vec!["browser", "exchanging", "discovering", "completed"]
+    );
+}

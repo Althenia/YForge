@@ -1,0 +1,53 @@
+.jira-oauth-primary-form {
+  display: grid;
+  gap: var(--spacing-3);
+}
+
+.jira-oauth-primary-row {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: var(--spacing-2);
+}
+
+.jira-oauth-primary-row > .field {
+  flex: 1 1 280px;
+  min-width: 0;
+}
+
+.jira-advanced-disclosure {
+  border-top: 1px solid var(--colors-rule);
+  padding-top: var(--spacing-2);
+  display: grid;
+  gap: var(--spacing-2);
+}
+
+.jira-advanced-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-1-5);
+  justify-self: start;
+  padding: var(--spacing-1) var(--spacing-2);
+  border-radius: var(--rounded-sm);
+  border: 1px solid var(--colors-rule);
+  background: var(--colors-surface-2);
+  color: var(--colors-text-muted);
+  font: var(--font-ui-small);
+  cursor: var(--cursors-action);
+}
+
+.jira-advanced-toggle:hover {
+  background: var(--colors-surface-3);
+  color: var(--colors-text);
+}
+
+.jira-advanced-toggle[aria-expanded="true"] .jira-advanced-chevron {
+  transform: rotate(90deg);
+}
+
+.jira-oauth-alert-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-2);
+  margin-top: var(--spacing-2);
+}

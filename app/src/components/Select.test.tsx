@@ -207,7 +207,7 @@ describe("select chevron", () => {
 
   beforeAll(() => {
     stylesheet = document.createElement("style");
-    stylesheet.textContent = ["tokens.css", "app.css"].map((name) => readFileSync(resolve(import.meta.dirname, "../styles", name), "utf8")).join("\n");
+    stylesheet.textContent = ["tokens.css", "app.css", "controls.css"].map((name) => readFileSync(resolve(import.meta.dirname, "../styles", name), "utf8")).join("\n");
     document.head.append(stylesheet);
   });
 
@@ -230,6 +230,83 @@ describe("select chevron", () => {
     expect(getComputedStyle(field).cursor).toBe("var(--cursors-text)");
     expect(getComputedStyle(field.closest("label") as HTMLElement).cursor).toBe("var(--cursors-text)");
     dispose();
+  });
+
+  it("keeps the dropdown popover bounded, non-scrolling outside the options list, full-width search inside .rtool .base-pick, and fixed-height single-line rows", async () => {
+    const rtool = document.createElement("div");
+    rtool.className = "rtool";
+    const basePick = document.createElement("label");
+    basePick.className = "base-pick";
+    rtool.append(basePick);
+    document.body.append(rtool);
+
+    const { host, dispose } = mount({ options: MODELS, value: "aion-2-0" });
+    basePick.append(host);
+    await open(host);
+
+    const popover = host.querySelector<HTMLElement>(".select-list") as HTMLElement;
+    const searchLabel = host.querySelector<HTMLElement>(".select-search") as HTMLElement;
+    const scroller = host.querySelector<HTMLElement>(".select-options") as HTMLElement;
+    const option = options(host)[0] as HTMLElement;
+    const label = option.querySelector<HTMLElement>(".select-option-label") as HTMLElement;
+    const check = option.querySelector<SVGElement>("svg") as SVGElement;
+
+    const popStyle = getComputedStyle(popover);
+    expect(popStyle.overflowY).toBe("hidden");
+    expect(popStyle.maxHeight).toContain("280px");
+    expect(popStyle.minWidth).toMatch(/^0(px)?$/);
+    expect([`${window.innerWidth - 16}px`, "calc(100vw - 16px)"]).toContain(popStyle.maxWidth);
+
+    const searchStyle = getComputedStyle(searchLabel);
+    expect(searchStyle.width).toBe("100%");
+    expect(searchStyle.maxWidth).toBe("none");
+
+    const scrollerStyle = getComputedStyle(scroller);
+    expect(scrollerStyle.overflowY).toBe("auto");
+    expect(scrollerStyle.overflowX).toBe("hidden");
+
+    const optStyle = getComputedStyle(option);
+    expect(optStyle.height).toBe("var(--controls-height)");
+    expect(optStyle.whiteSpace).toBe("nowrap");
+    expect(optStyle.overflow).toBe("hidden");
+    expect(getComputedStyle(label).textOverflow).toBe("ellipsis");
+    expect(getComputedStyle(check).flexShrink).toBe("0");
+    expect(option.getAttribute("title")).toBe("Aion-2.0 — 131k");
+    expect(trigger(host)?.getAttribute("title")).toBe("Aion-2.0");
+
+    dispose();
+  });
+
+  it("gives .rtool .base-pick > .select a fixed responsive width without constraining the dropdown search input", async () => {
+    const view = mountWithApp(() => (
+      <div class="rtool">
+        <label class="base-pick">
+          <span class="field-label">Base</span>
+          <Select label="Branch" value="aion-2-0" options={MODELS} onChange={() => undefined} />
+        </label>
+      </div>
+    ));
+
+    const basePick = view.host.querySelector<HTMLElement>(".rtool .base-pick") as HTMLElement;
+    const select = view.host.querySelector<HTMLElement>(".rtool .base-pick > .select") as HTMLElement;
+
+    const baseStyle = getComputedStyle(basePick);
+    expect(baseStyle.minWidth).toMatch(/^0(px)?$/);
+    expect(baseStyle.maxWidth).toBe("100%");
+
+    const selectStyle = getComputedStyle(select);
+    expect(selectStyle.width).toBe("360px");
+    expect(selectStyle.minWidth).toMatch(/^0(px)?$/);
+    expect(selectStyle.maxWidth).toBe("100%");
+    expect(selectStyle.flexShrink).toBe("1");
+
+    await open(view.host);
+    const searchLabel = view.host.querySelector<HTMLElement>(".select-search") as HTMLElement;
+    const searchStyle = getComputedStyle(searchLabel);
+    expect(searchStyle.width).toBe("100%");
+    expect(searchStyle.maxWidth).toBe("none");
+
+    view.dispose();
   });
 });
 
@@ -407,6 +484,22 @@ describe("select search", () => {
     expect(ctx.defaultPrevented).toBe(true);
 
     press(options(host)[0] as HTMLElement, "Tab");
+    await flush();
+    expect(trigger(host)?.getAttribute("aria-expanded")).toBe("false");
+    expect(options(host)).toHaveLength(0);
+    dispose();
+  });
+
+  it("closes on Tab from the search field and resets option scrollTop when the query changes", async () => {
+    const { host, dispose } = mount({ options: MODELS });
+    await open(host);
+
+    const scroller = list(host) as HTMLElement;
+    scroller.scrollTop = 120;
+    await typeInto(search(host) as HTMLInputElement, "gpt");
+    expect(scroller.scrollTop).toBe(0);
+
+    press(search(host) as HTMLInputElement, "Tab");
     await flush();
     expect(trigger(host)?.getAttribute("aria-expanded")).toBe("false");
     expect(options(host)).toHaveLength(0);

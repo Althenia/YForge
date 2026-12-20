@@ -83,6 +83,7 @@ export function beginPointerDrag<T>(down: PointerEvent, handlers: DragHandlers<T
 
   function onKey(event: KeyboardEvent): void {
     if (event.key !== "Escape") return;
+    event.preventDefault();
     event.stopPropagation();
     stop();
   }

@@ -465,9 +465,16 @@ export const client = {
   jiraBranchName: (key: string, summary: string) => call<string>("jira_branch_name", { key, summary }),
   atlassianOAuthOptions: () => call<AtlassianOAuthOptions>("atlassian_oauth_options"),
   atlassianAccountsList: () => call<AtlassianAccount[]>("atlassian_accounts_list"),
-  atlassianOAuthStart: (input: { runId: string; clientId?: string | null; clientSecret?: string | null; callbackPort?: number | null }) =>
+  atlassianOAuthStart: (input: {
+    runId: string;
+    siteUrl?: string | null;
+    clientId?: string | null;
+    clientSecret?: string | null;
+    callbackPort?: number | null;
+  }) =>
     call<AtlassianSignInResult>("atlassian_oauth_start", {
       runId: input.runId,
+      siteUrl: input.siteUrl ?? null,
       clientId: input.clientId ?? null,
       clientSecret: input.clientSecret ?? null,
       callbackPort: input.callbackPort ?? null,

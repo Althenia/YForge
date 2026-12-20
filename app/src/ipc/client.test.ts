@@ -906,9 +906,11 @@ describe("Atlassian OAuth and Jira Board/Sync commands", () => {
 
     await client.atlassianOAuthOptions();
     await client.atlassianAccountsList();
-    await client.atlassianOAuthStart({ runId: "run-1" });
+    await client.atlassianOAuthStart({ runId: "run-1", siteUrl: "https://acme.atlassian.net" });
+    await client.atlassianOAuthStart({ runId: "run-3" });
     await client.atlassianOAuthStart({
       runId: "run-2",
+      siteUrl: "https://beta.atlassian.net",
       clientId: "cid-1",
       clientSecret: "csec-1",
       callbackPort: 45123,
@@ -940,11 +942,15 @@ describe("Atlassian OAuth and Jira Board/Sync commands", () => {
       { cmd: "atlassian_accounts_list", args: {} },
       {
         cmd: "atlassian_oauth_start",
-        args: { runId: "run-1", clientId: null, clientSecret: null, callbackPort: null },
+        args: { runId: "run-1", siteUrl: "https://acme.atlassian.net", clientId: null, clientSecret: null, callbackPort: null },
       },
       {
         cmd: "atlassian_oauth_start",
-        args: { runId: "run-2", clientId: "cid-1", clientSecret: "csec-1", callbackPort: 45123 },
+        args: { runId: "run-3", siteUrl: null, clientId: null, clientSecret: null, callbackPort: null },
+      },
+      {
+        cmd: "atlassian_oauth_start",
+        args: { runId: "run-2", siteUrl: "https://beta.atlassian.net", clientId: "cid-1", clientSecret: "csec-1", callbackPort: 45123 },
       },
       { cmd: "atlassian_oauth_cancel", args: { runId: "run-1" } },
       { cmd: "atlassian_account_remove", args: { accountId: "acc-1" } },

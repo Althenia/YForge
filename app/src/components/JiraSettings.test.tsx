@@ -163,10 +163,11 @@ async function mount(
 const input = (host: ParentNode, label: string) => host.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`);
 
 describe("Settings → Jira (S39)", () => {
-  it("offers OAuth-first Sign in with Atlassian, streams stage progress, and cancels cleanly", async () => {
+  it("requires a valid Jira Cloud HTTPS site URL, sends normalized origin, opens browser on stage, streams progress, and cancels cleanly", async () => {
     let rejectStart: ((reason: unknown) => void) | undefined;
     let startedRunId = "";
     const { host, calls } = await mount([], (call) => {
+      if (call.cmd === "open_url") return null;
       if (call.cmd === "atlassian_oauth_start") {
         startedRunId = String(call.args.runId);
         return new Promise((_, reject) => {
@@ -177,23 +178,54 @@ describe("Settings → Jira (S39)", () => {
     });
 
     expect(host.textContent).toContain("OAuth refresh tokens are stored in macOS Keychain, never in plaintext SQLite.");
+    const siteField = input(host, "Jira Cloud site URL");
+    expect(siteField).not.toBeNull();
     const signIn = buttonNamed(host, "Sign in with Atlassian");
     expect(signIn).toBeDefined();
+
+    for (const bad of [
+      "http://acme.atlassian.net",
+      "javascript:alert(1)",
+      "https://user:pass@acme.atlassian.net",
+      "https://acme.atlassian.net@evil.example",
+      "https://127.0.0.1",
+      "https://acme.atlassian.net.evil.example",
+      "https://a.b.atlassian.net",
+      "https://acme.atlassian.net:8443",
+      "https://jira.company.co.th",
+    ]) {
+      type(siteField, bad);
+      await flush();
+      signIn?.click();
+      await flush();
+      expect(calls.some((call) => call.cmd === "atlassian_oauth_start")).toBe(false);
+      expect(siteField?.getAttribute("aria-invalid")).toBe("true");
+    }
+
+    type(siteField, "  HTTPS://ACME.Atlassian.NET/jira/your-work?tab=1#top  ");
+    await flush();
     signIn?.click();
     await flush();
 
     expect(calls.find((call) => call.cmd === "atlassian_oauth_start")?.args).toMatchObject({
       runId: startedRunId,
+      siteUrl: "https://acme.atlassian.net",
       clientId: null,
       clientSecret: null,
       callbackPort: null,
     });
     expect(host.textContent).toContain("Opening browser…");
 
-    await emit(ATLASSIAN_OAUTH_STAGE_EVENT, { operation: startedRunId, stage: { stage: "browser", url: "https://auth.atlassian.com/authorize?state=1" } });
+    const authUrl = "https://auth.atlassian.com/authorize?state=1";
+    await emit(ATLASSIAN_OAUTH_STAGE_EVENT, { operation: startedRunId, stage: { stage: "browser", url: authUrl } });
     await flush();
-    expect(host.textContent).toContain("Waiting for Atlassian…");
-    expect(host.textContent).toContain("https://auth.atlassian.com/authorize?state=1");
+    expect(host.textContent).toContain("Waiting for Atlassian consent…");
+    expect(host.textContent).toContain(authUrl);
+    expect(calls.filter((call) => call.cmd === "open_url" && call.args.url === authUrl)).toHaveLength(1);
+
+    buttonNamed(host, "Open in browser")?.click();
+    await flush();
+    expect(calls.filter((call) => call.cmd === "open_url" && call.args.url === authUrl)).toHaveLength(2);
 
     await emit(ATLASSIAN_OAUTH_STAGE_EVENT, { operation: startedRunId, stage: { stage: "exchanging" } });
     await flush();
@@ -211,9 +243,40 @@ describe("Settings → Jira (S39)", () => {
     await flush(40);
     expect(host.querySelector('[role="alert"]')).toBeNull();
     expect(buttonNamed(host, "Sign in with Atlassian")).toBeDefined();
+    expect(input(host, "Jira Cloud site URL")?.value).toBe("  HTTPS://ACME.Atlassian.NET/jira/your-work?tab=1#top  ");
   });
 
-  it("explains missing hosted OAuth binding and exposes the BYO custom OAuth app form", async () => {
+  it("shows an actionable error with Retry when OAuth fails and preserves the site URL", async () => {
+    const acc = accountFixture();
+    const site = oauthSite();
+    let attempt = 0;
+    const { host, calls } = await mount([], (call) => {
+      if (call.cmd === "atlassian_oauth_start") {
+        attempt += 1;
+        if (attempt === 1) {
+          return Promise.reject({ kind: "failed", message: "The Atlassian account does not have access to https://acme.atlassian.net.", output: null });
+        }
+        return { account: acc, sites: [], connections: [site] };
+      }
+      return undefined;
+    });
+
+    type(input(host, "Jira Cloud site URL"), "https://acme.atlassian.net/projects");
+    await flush();
+    buttonNamed(host, "Sign in with Atlassian")?.click();
+    await flush(40);
+
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("does not have access to https://acme.atlassian.net");
+    buttonNamed(host, "Retry")?.click();
+    await flush(40);
+
+    const starts = calls.filter((call) => call.cmd === "atlassian_oauth_start");
+    expect(starts).toHaveLength(2);
+    expect(starts[1]?.args).toMatchObject({ siteUrl: "https://acme.atlassian.net" });
+    expect(host.textContent).toContain("Signed in as Sam Lee (1 site connected).");
+  });
+
+  it("keeps primary site URL and Sign in visible when hosted binding is missing, collapses custom credentials under Advanced, rejects port 0, and uses /oauth/callback", async () => {
     const acc = accountFixture({ auth_kind: "custom", client_id: "my-client" });
     const site = oauthSite();
     const { host, calls } = await mount(
@@ -228,31 +291,128 @@ describe("Settings → Jira (S39)", () => {
         oauthOptions: defaultOptions({
           hosted_available: false,
           hosted_unavailable_reason: "YFORGE_ATLASSIAN_OAUTH is not configured in this build.",
-          default_callback_port: 18421,
+          default_callback_port: 0,
         }),
       },
     );
 
-    expect(buttonNamed(host, "Sign in with Atlassian")).toBeUndefined();
-    expect(host.textContent).toContain("YFORGE_ATLASSIAN_OAUTH is not configured in this build.");
-    expect(input(host, "Callback port")?.value).toBe("18421");
-    expect(host.textContent).toContain("http://127.0.0.1:18421/callback");
+    const siteField = input(host, "Jira Cloud site URL");
+    expect(siteField).not.toBeNull();
+    expect(buttonNamed(host, "Sign in with Atlassian")).toBeDefined();
+    expect(input(host, "OAuth Client ID")).toBeNull();
+
+    const advancedToggle = buttonNamed(host, "Advanced");
+    expect(advancedToggle?.getAttribute("aria-expanded")).toBe("false");
+
+    type(siteField, "https://acme.atlassian.net/jira");
+    await flush();
+    buttonNamed(host, "Sign in with Atlassian")?.click();
+    await flush();
+
+    expect(calls.some((call) => call.cmd === "atlassian_oauth_start")).toBe(false);
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("YFORGE_ATLASSIAN_OAUTH is not configured in this build.");
+
+    buttonNamed(host, "Use custom OAuth app")?.click();
+    await flush();
+    expect(advancedToggle?.getAttribute("aria-expanded")).toBe("true");
+    expect(input(host, "Jira Cloud site URL")?.value).toBe("https://acme.atlassian.net/jira");
+
+    expect(input(host, "Callback port")?.value).toBe("17492");
+    expect(host.textContent).toContain("http://127.0.0.1:17492/oauth/callback");
+    expect(host.textContent).not.toContain("http://127.0.0.1:0/");
 
     type(input(host, "OAuth Client ID"), "my-client-id");
     type(input(host, "OAuth Client Secret"), "my-secret");
+    type(input(host, "Callback port"), "0");
+    await flush();
+    expect(buttonNamed(host, "Sign in with custom OAuth app")?.disabled).toBe(true);
+    expect(host.textContent).not.toContain("http://127.0.0.1:0/");
+
     type(input(host, "Callback port"), "19000");
     await flush();
-    expect(host.textContent).toContain("http://127.0.0.1:19000/callback");
+    expect(host.textContent).toContain("http://127.0.0.1:19000/oauth/callback");
 
     buttonNamed(host, "Sign in with custom OAuth app")?.click();
     await flush(40);
 
     expect(calls.find((call) => call.cmd === "atlassian_oauth_start")?.args).toMatchObject({
+      siteUrl: "https://acme.atlassian.net",
       clientId: "my-client-id",
       clientSecret: "my-secret",
       callbackPort: 19000,
     });
     expect(host.textContent).toContain("Signed in as Sam Lee (1 site connected).");
+  });
+
+  it("preserves the typed site URL when switching to the token/Data Center fallback and back", async () => {
+    const { host } = await mount([], () => undefined, {
+      oauthOptions: defaultOptions({
+        hosted_available: false,
+        hosted_unavailable_reason: "YFORGE_ATLASSIAN_OAUTH is not configured in this build.",
+      }),
+    });
+
+    type(input(host, "Jira Cloud site URL"), "https://acme.atlassian.net/projects");
+    await flush();
+    buttonNamed(host, "Sign in with Atlassian")?.click();
+    await flush();
+
+    buttonNamed(host, "Use API token")?.click();
+    await flush();
+
+    const fallbackToggle = buttonNamed(host, "Jira Data Center & API Token");
+    expect(fallbackToggle?.getAttribute("aria-expanded")).toBe("true");
+    expect(input(host, "Site address")?.value).toBe("https://acme.atlassian.net");
+    expect(input(host, "Email")).not.toBeNull();
+    expect(input(host, "Jira Cloud site URL")?.value).toBe("https://acme.atlassian.net/projects");
+
+    buttonNamed(host, "Cancel")?.click();
+    await flush();
+    expect(input(host, "Jira Cloud site URL")?.value).toBe("https://acme.atlassian.net/projects");
+  });
+
+  it("does not prefill the fallback token form with an invalid or spoof site URL", async () => {
+    const { host } = await mount([], () => undefined);
+
+    type(input(host, "Jira Cloud site URL"), "https://acme.atlassian.net.evil.example/jira");
+    await flush();
+    buttonNamed(host, "Jira Data Center & API Token")?.click();
+    await flush();
+
+    expect(input(host, "Site address")?.value).toBe("");
+    const dcRadio = [...host.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find((radio) => radio.textContent === "Jira Data Center");
+    expect(dcRadio?.getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("rejects spoof site URL in custom OAuth and sends null siteUrl when left blank", async () => {
+    const acc = accountFixture({ auth_kind: "custom", client_id: "my-client" });
+    const site = oauthSite();
+    const { host, calls } = await mount([], (call) => {
+      if (call.cmd === "atlassian_oauth_start") return { account: acc, sites: [], connections: [site] };
+      return undefined;
+    });
+
+    buttonNamed(host, "Advanced")?.click();
+    await flush();
+    type(input(host, "OAuth Client ID"), "my-client-id");
+    type(input(host, "OAuth Client Secret"), "my-secret");
+    type(input(host, "Jira Cloud site URL"), "https://acme.atlassian.net:8443");
+    await flush();
+    buttonNamed(host, "Sign in with custom OAuth app")?.click();
+    await flush();
+    expect(calls.some((call) => call.cmd === "atlassian_oauth_start")).toBe(false);
+    expect(input(host, "Jira Cloud site URL")?.getAttribute("aria-invalid")).toBe("true");
+
+    type(input(host, "Jira Cloud site URL"), "");
+    await flush();
+    buttonNamed(host, "Sign in with custom OAuth app")?.click();
+    await flush(40);
+    expect(calls.find((call) => call.cmd === "atlassian_oauth_start")?.args).toMatchObject({
+      siteUrl: null,
+      clientId: "my-client-id",
+      clientSecret: "my-secret",
+      callbackPort: 17492,
+    });
   });
 
   it("groups multi-site OAuth connections under their Atlassian account, toggles enabled, syncs, and confirms account sign-out", async () => {

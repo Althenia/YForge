@@ -383,10 +383,10 @@ Specimen 26, rule S31 (proposal).
 
 ## Jira connections
 
-Settings → Jira (rule S39, approved; proposal `jira-settings`).
+Settings → Jira (rule S39, proposal).
 
 - **Section:** the nav entry uses the neutral `issue` glyph (never a vendor logo). With no connection the section says "No Jira site is connected" and shows the Connect card; with connections it lists one card each and a "Connect a site" button.
-- **Connect card:** a `segmented` radio group "Jira Cloud" and "Jira Data Center"; Site address (mono), Email (Cloud only), and API token or Personal access token (`password`, never filled from storage). The note reads "Stored unencrypted in the YForge database and never shown again". The primary button is "Connect" (`aria-disabled` with its reason line until the core accepts the fields), "Connecting…" with "Checking <host> and reading your projects…" while it runs. Editing adds the connection with the new token and removes the old one only after the add succeeds.
+- **Connect card:** leads with the Jira site URL field (mono, e.g. `https://<site>.atlassian.net`) and a primary OAuth 2.0 (3LO) "Sign in" action (PKCE + loopback callback, stating any missing hosted binding in text). A secondary Advanced fallback reveals custom OAuth app fields (Client ID, Client Secret, loopback port), Jira Data Center (OAuth 2.0 or personal access token), and Jira Cloud API token fields (`password`, never filled from storage, with the note "Stored unencrypted in the YForge database and never shown again"). OAuth refresh tokens live in Keychain / platform secure storage. Editing adds the connection with the new credentials and removes the old one only after the add succeeds.
 - **Site card:** the neutral glyph tile, the mono host over "Jira Cloud · Connected as <display name>", a `chip-success` "Connected" (check glyph), and Test, Edit, and Remove as 24px icon buttons named with the host; below, a key/value list with the projects ("ABC Accounts · WEB Website") and where the token lives. Test shows a `chip-success` "Connected as <display name>"; a refused token shows a `chip-danger` "Authentication failed" and an alert "Authentication failed for <host>" with text buttons "Edit connection" and "Test again". Remove confirms with a text-labelled danger button.
 
 ## Git hosts and the clone identity line

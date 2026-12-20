@@ -4,6 +4,7 @@ import type { RecomposeChange } from "../ipc/bindings/RecomposeChange";
 import type { RecomposeGroup } from "../ipc/bindings/RecomposeGroup";
 import type { RecomposePreview } from "../ipc/bindings/RecomposePreview";
 import { fileList } from "./fileList";
+import { squashOrder, type ChainCommit } from "./rebaseModel";
 
 export type HunkUnit = { id: string; hunk: DiffHunk; changed: number[]; added: number; removed: number };
 
@@ -135,4 +136,39 @@ export function describeGroup(draft: Draft, catalog: Catalog, group: number): Gr
     items.push({ path: file.path, scope, added, removed });
   }
   return items;
+}
+
+export type RecomposeRange =
+  | { ok: true; order: string[]; base: string; head: string }
+  | { ok: false; reason: string };
+
+export function recomposeRange(commits: readonly ChainCommit[], head: string | undefined): RecomposeRange {
+  if (commits.length === 0) return { ok: false, reason: "Select a commit to recompose" };
+  if (commits.some((commit) => commit.parents.length > 1)) return { ok: false, reason: "A merge commit cannot be rewritten" };
+  const order = squashOrder(commits);
+  if (order === undefined) return { ok: false, reason: "The selected commits are not one contiguous run of the current branch" };
+  const oldest = commits.find((commit) => commit.sha === order[0]);
+  const base = oldest?.parents[0];
+  if (base === undefined) return { ok: false, reason: "The oldest selected commit has no parent, so there is nothing to recompose from" };
+  if (head === undefined || order.at(-1) !== head) return { ok: false, reason: "Select commits through HEAD to recompose them" };
+  return { ok: true, order, base, head };
+}
+
+export function selectionMismatch(
+  expectedBase: string | undefined,
+  expectedHead: string | undefined,
+  snapshotHead: string,
+  preview: { base: string; head: string } | undefined,
+): string | undefined {
+  if (expectedHead !== undefined && snapshotHead !== expectedHead) {
+    return "HEAD moved after Recompose opened. Reopen Recompose or choose a base explicitly.";
+  }
+  if (preview === undefined) return undefined;
+  if (expectedHead !== undefined && preview.head !== expectedHead) {
+    return "HEAD moved after Recompose opened. Reopen Recompose or choose a base explicitly.";
+  }
+  if (expectedBase !== undefined && preview.base !== expectedBase) {
+    return "The base no longer matches the selection. Reopen Recompose or choose a base explicitly.";
+  }
+  return undefined;
 }

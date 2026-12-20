@@ -17,6 +17,7 @@ let dispose: (() => void) | undefined;
 const settle = (event: Event) => event.preventDefault();
 
 beforeEach(() => {
+  vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
   vi.stubGlobal("ResizeObserver", ResizeObserverStub);
   vi.stubEnv("DEV", false);
   mockWindows("main");
@@ -31,6 +32,7 @@ afterEach(async () => {
   dispose = undefined;
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
+  vi.restoreAllMocks();
   await flush();
   document.body.innerHTML = "";
   clearMocks();
@@ -139,5 +141,42 @@ describe("application root", () => {
 
     expect(host.querySelector('[role="status"][aria-busy="true"]')).toBeNull();
     expect(host.textContent).not.toContain("Restoring");
+  });
+
+  it("consumes unhandled Escape across surfaces even with no workspace while preserving dialogs and Cmd-M", async () => {
+    mockIPC(
+      (cmd) => {
+        if (cmd === "settings_load") return defaultSettings;
+        if (cmd === "repo_aliases_list") return [];
+        if (cmd === "session_load") return { tabs: [], active: 0, groups: [] };
+        if (cmd === "launch_path") return "/nowhere";
+        if (cmd === "repo_open") throw { kind: "not_a_repository", message: "not a repository", output: null };
+        if (cmd === "activity_list" || cmd === "recents_list") return [];
+        return null;
+      },
+      { shouldMockEvents: true },
+    );
+    window.location.hash = "#/launcher";
+    const host = document.createElement("div");
+    document.body.append(host);
+    dispose = render(() => <App />, host);
+    await flush(80);
+
+    const idleEscape = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    document.body.dispatchEvent(idleEscape);
+    expect(idleEscape.defaultPrevented).toBe(true);
+
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "k", metaKey: true, bubbles: true, cancelable: true }));
+    await flush(40);
+    expect(host.querySelector(".palette")).not.toBeNull();
+    const paletteEsc = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    (host.querySelector<HTMLElement>('.palette input[aria-label="Command"]') ?? document).dispatchEvent(paletteEsc);
+    await flush(40);
+    expect(paletteEsc.defaultPrevented).toBe(true);
+    expect(host.querySelector(".palette")).toBeNull();
+
+    const cmdM = new KeyboardEvent("keydown", { key: "m", metaKey: true, bubbles: true, cancelable: true });
+    document.dispatchEvent(cmdM);
+    expect(cmdM.defaultPrevented).toBe(false);
   });
 });

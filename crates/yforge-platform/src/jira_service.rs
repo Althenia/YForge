@@ -21,12 +21,13 @@ use yforge_core::{
 };
 
 use crate::atlassian_oauth::{
-    refresh_atlassian_bundle, run_atlassian_oauth, AtlassianTokenBundle, CustomAtlassianOAuth,
+    refresh_atlassian_bundle, run_atlassian_oauth, AccessibleResource, AtlassianTokenBundle,
+    CustomAtlassianOAuth,
 };
 use crate::error::{PlatformError, Result};
 use crate::http::scheme_for;
 use crate::jira::JiraClient;
-use crate::oauth::now_ms;
+use crate::oauth::{check_cancel, now_ms};
 use crate::service::{secret_error, valid_host, valid_token, PlatformService};
 
 #[derive(Clone, PartialEq, Eq)]
@@ -183,6 +184,69 @@ fn backoff_secs(attempts: u32) -> i64 {
     i64::from(5u32.saturating_mul(1u32 << shift)).min(300)
 }
 
+fn valid_atlassian_cloud_origin(text: &str) -> Result<String> {
+    let problem = || {
+        PlatformError::invalid(
+            "enter an https://*.atlassian.net site origin without a path, query, fragment, or port",
+        )
+    };
+    let trimmed = text.trim();
+    if trimmed.is_empty()
+        || trimmed.contains(|c: char| c.is_whitespace() || matches!(c, '?' | '#' | '@' | '\\'))
+    {
+        return Err(problem());
+    }
+    let Some((scheme, rest)) = trimmed.split_once("://") else {
+        return Err(problem());
+    };
+    if !scheme.eq_ignore_ascii_case("https") {
+        return Err(problem());
+    }
+    let authority = match rest.strip_suffix('/') {
+        Some(stripped) => stripped,
+        None => rest,
+    };
+    if authority.is_empty() || authority.contains('/') || authority.contains(':') {
+        return Err(problem());
+    }
+    let host = authority.to_ascii_lowercase();
+    let Some(subdomain) = host.strip_suffix(".atlassian.net") else {
+        return Err(problem());
+    };
+    let label_ok = !subdomain.is_empty()
+        && !subdomain.contains('.')
+        && !subdomain.starts_with('-')
+        && !subdomain.ends_with('-')
+        && subdomain
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-');
+    if !label_ok {
+        return Err(problem());
+    }
+    Ok(format!("https://{host}"))
+}
+
+fn filter_resources_for_site<'a>(
+    resources: &'a [AccessibleResource],
+    requested: Option<&str>,
+) -> Result<Vec<&'a AccessibleResource>> {
+    let Some(target) = requested else {
+        return Ok(resources.iter().collect());
+    };
+    let matched: Vec<&AccessibleResource> = resources
+        .iter()
+        .filter(|resource| {
+            valid_atlassian_cloud_origin(&resource.url).ok().as_deref() == Some(target)
+        })
+        .collect();
+    if !matched.is_empty() {
+        return Ok(matched);
+    }
+    Err(PlatformError::invalid(format!(
+        "the signed-in Atlassian account does not have access to {target}; retry signing in and choose {target}"
+    )))
+}
+
 impl PlatformService {
     // --- Atlassian OAuth 2.0 (3LO) ---
 
@@ -201,8 +265,52 @@ impl PlatformService {
         cancel: &CancelToken,
         on_stage: &(dyn Fn(AtlassianOAuthStage) + Send + Sync),
     ) -> Result<(AtlassianAccount, Vec<JiraConnection>)> {
+        self.atlassian_sign_in_for_site(dir, None, custom, cancel, on_stage)
+            .await
+    }
+
+    pub async fn atlassian_sign_in_for_site(
+        &self,
+        dir: &Path,
+        site_url: Option<&str>,
+        custom: Option<CustomAtlassianOAuth>,
+        cancel: &CancelToken,
+        on_stage: &(dyn Fn(AtlassianOAuthStage) + Send + Sync),
+    ) -> Result<(AtlassianAccount, Vec<JiraConnection>)> {
+        let requested_site = site_url.map(valid_atlassian_cloud_origin).transpose()?;
         let auth =
             run_atlassian_oauth(&self.atlassian_oauth, custom.as_ref(), cancel, on_stage).await?;
+        check_cancel(cancel)?;
+        let selected = filter_resources_for_site(&auth.resources, requested_site.as_deref())?;
+        check_cancel(cancel)?;
+
+        let mut prepared = Vec::with_capacity(selected.len());
+        for resource in selected {
+            check_cancel(cancel)?;
+            let site = match requested_site.as_deref() {
+                Some(target) => target.to_owned(),
+                None => valid_site(&resource.url)
+                    .unwrap_or_else(|_| resource.url.trim_end_matches('/').to_owned()),
+            };
+            let projects = match JiraClient::new(
+                JiraKind::Cloud,
+                JiraAuthMethod::OauthCloud,
+                &site,
+                Some(&resource.id),
+                Some(&auth.bundle.api_base),
+                auth.profile.email.as_deref(),
+                &auth.bundle.access_token,
+                "",
+                Some(auth.profile.account_id.clone()),
+            ) {
+                Ok(client) => client.projects().await.unwrap_or_default(),
+                Err(_) => Vec::new(),
+            };
+            check_cancel(cancel)?;
+            prepared.push((resource, site, projects));
+        }
+
+        check_cancel(cancel)?;
         let account = atlassian_account_upsert(
             dir,
             &auth.profile.account_id,
@@ -223,24 +331,8 @@ impl PlatformService {
             .set(&account.id, &bundle_json)
             .map_err(host_cred_error)?;
 
-        let mut connections = Vec::new();
-        for resource in &auth.resources {
-            let site = valid_site(&resource.url)
-                .unwrap_or_else(|_| resource.url.trim_end_matches('/').to_owned());
-            let projects = match JiraClient::new(
-                JiraKind::Cloud,
-                JiraAuthMethod::OauthCloud,
-                &site,
-                Some(&resource.id),
-                Some(&auth.bundle.api_base),
-                auth.profile.email.as_deref(),
-                &auth.bundle.access_token,
-                "",
-                Some(auth.profile.account_id.clone()),
-            ) {
-                Ok(client) => client.projects().await.unwrap_or_default(),
-                Err(_) => Vec::new(),
-            };
+        let mut connections = Vec::with_capacity(prepared.len());
+        for (resource, site, projects) in prepared {
             let connection = jira_connection_upsert_oauth(
                 dir,
                 JiraKind::Cloud,
@@ -255,6 +347,7 @@ impl PlatformService {
             )?;
             connections.push(connection);
         }
+        on_stage(AtlassianOAuthStage::Completed);
         Ok((account, connections))
     }
 

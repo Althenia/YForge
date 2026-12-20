@@ -123,6 +123,56 @@ export function loadingIssuesText(connections: readonly JiraConnection[]): strin
 /// The host a typed site address points at, as the form shows it while connecting.
 export const siteHost = (site: string): string => (site.trim().split("://").at(-1) ?? "").split("/")[0] ?? "";
 
+export type JiraCloudSiteUrlResult = { ok: true; origin: string } | { ok: false; error: string };
+
+const ATLASSIAN_CLOUD_HOST_RE = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.atlassian\.net$/;
+const UNSAFE_URL_CHARS_RE = /[\s\\\u0000-\u001f\u007f]/;
+
+export function normalizeJiraCloudSiteUrl(raw: string): JiraCloudSiteUrlResult {
+  const trimmed = raw.trim();
+  if (trimmed === "") {
+    return { ok: false, error: "Enter your Jira Cloud site URL, such as https://your-site.atlassian.net" };
+  }
+  if (UNSAFE_URL_CHARS_RE.test(trimmed)) {
+    return { ok: false, error: "Enter a valid https://*.atlassian.net site URL" };
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return { ok: false, error: "Enter a valid https://*.atlassian.net site URL" };
+  }
+  if (parsed.protocol !== "https:") {
+    return { ok: false, error: "Jira Cloud OAuth requires an https:// site URL" };
+  }
+  if (parsed.username !== "" || parsed.password !== "") {
+    return { ok: false, error: "Site URL must not include a username or password" };
+  }
+  if (parsed.port !== "" && parsed.port !== "443") {
+    return { ok: false, error: "Enter an https://*.atlassian.net site URL without a custom port" };
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (!ATLASSIAN_CLOUD_HOST_RE.test(host)) {
+    return { ok: false, error: "Enter a Jira Cloud site URL like https://your-site.atlassian.net" };
+  }
+  return { ok: true, origin: parsed.origin };
+}
+
+export const DEFAULT_ATLASSIAN_OAUTH_PORT = 17492;
+
+export function parseOAuthCallbackPort(raw: string): number | undefined {
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) return undefined;
+  const value = Number(trimmed);
+  return Number.isInteger(value) && value >= 1024 && value <= 65535 ? value : undefined;
+}
+
+export function safeOAuthCallbackPort(port: number | null | undefined, fallback = DEFAULT_ATLASSIAN_OAUTH_PORT): number {
+  return typeof port === "number" && Number.isInteger(port) && port >= 1024 && port <= 65535 ? port : fallback;
+}
+
+export const oauthCallbackUrl = (port: number): string => `http://127.0.0.1:${port}/oauth/callback`;
+
 /// Jira writes its offset as +0000, which not every browser engine parses; add the colon first.
 export function jiraEpochSeconds(timestamp: string): number | undefined {
   const parsed = Date.parse(timestamp.replace(/([+-]\d{2})(\d{2})$/, "$1:$2"));

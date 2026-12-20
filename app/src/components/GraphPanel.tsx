@@ -42,6 +42,7 @@ import type { RepoSnapshot } from "../ipc/bindings/RepoSnapshot";
 import type { Anchor, RepoActions } from "../state/repoActions";
 import { columnVisibility, columnWidths, withColumn, type RepoUiPrefsStore } from "../state/repoUiPrefs";
 import { squashProblem } from "../state/rebaseModel";
+import { recomposeRange } from "../state/recomposeModel";
 import { indexOfSelection, indexOfSha, rangeSelection, selectedShas, selectionOfRow, stepIndex, toggleSelection, type Selection } from "../state/selection";
 import { createMinWidth, GRAPH_COLUMNS_MIN_WIDTH } from "../state/viewport";
 import { ColumnResizer } from "./ColumnResizer";
@@ -664,15 +665,27 @@ export function GraphPanel(props: {
     event.preventDefault();
     const inSelection = chosen().has(row.sha);
     if (!inSelection) select(index);
-    const shas = inSelection ? selectedShas(props.selection) : [row.sha];
+    const shas = inSelection ? [...selectedShas(props.selection)] : [row.sha];
     const commits = shas.flatMap((sha) => {
       const found = displayRows().get(indexOfSha(displayRows(), sha) ?? -1);
       return found === undefined ? [] : [{ sha, parents: found.parents }];
     });
+    const head = props.snapshot.head.kind === "unborn" ? undefined : props.snapshot.head.sha;
+    const range = commits.length !== shas.length ? undefined : recomposeRange(commits, head);
+    const recomposeReason =
+      commits.length !== shas.length
+        ? "The selected commits could not be verified"
+        : range?.ok === false
+          ? range.reason
+          : undefined;
+    const recomposeBase = range?.ok === true ? range.base : undefined;
     props.actions.openCommitMenu(row.sha, row.kind === "merge", { left: event.clientX, top: event.clientY }, shas, {
       root: row.parents.length === 0,
       refs: row.refs,
       ...(shas.length > 1 ? { squashReason: squashProblem(commits) } : {}),
+      ...(recomposeReason === undefined ? {} : { recomposeReason }),
+      ...(recomposeBase === undefined ? {} : { recomposeBase }),
+      ...(head === undefined ? {} : { recomposeHead: head }),
     });
   };
 

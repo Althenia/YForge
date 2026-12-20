@@ -6266,12 +6266,14 @@ async fn atlassian_oauth_start<R: Runtime>(
     opener: State<'_, BrowserOpener>,
     operations: State<'_, Operations>,
     run_id: String,
+    site_url: Option<String>,
     client_id: Option<String>,
     client_secret: Option<String>,
     callback_port: Option<u16>,
 ) -> Result<AtlassianSignInResult, ErrorPayload> {
     log::debug!(
-        "atlassian_oauth_start run_id={run_id} client_id={client_id:?} callback_port={callback_port:?} client_secret=<redacted>"
+        "atlassian_oauth_start run_id={run_id} has_site_url={} client_id={client_id:?} callback_port={callback_port:?} client_secret=<redacted>",
+        site_url.is_some()
     );
     let token = operations.running.register(&run_id, CancelToken::new())?;
     let emitter = app.clone();
@@ -6295,22 +6297,28 @@ async fn atlassian_oauth_start<R: Runtime>(
     };
     let result = platform
         .0
-        .atlassian_sign_in(&data_dir(&data), custom, &token, &move |stage| {
-            log::debug!(
-                "atlassian_oauth_start run_id={operation} stage={}",
-                atlassian_oauth_stage_name(&stage)
-            );
-            if let AtlassianOAuthStage::Browser { url } = &stage {
-                open(url);
-            }
-            let event = AtlassianOAuthEvent {
-                operation: operation.clone(),
-                stage,
-            };
-            if let Err(error) = emitter.emit(ATLASSIAN_OAUTH_STAGE_EVENT, event) {
-                log::warn!("could not emit {ATLASSIAN_OAUTH_STAGE_EVENT}: {error}");
-            }
-        })
+        .atlassian_sign_in_for_site(
+            &data_dir(&data),
+            site_url.as_deref(),
+            custom,
+            &token,
+            &move |stage| {
+                log::debug!(
+                    "atlassian_oauth_start run_id={operation} stage={}",
+                    atlassian_oauth_stage_name(&stage)
+                );
+                if let AtlassianOAuthStage::Browser { url } = &stage {
+                    open(url);
+                }
+                let event = AtlassianOAuthEvent {
+                    operation: operation.clone(),
+                    stage,
+                };
+                if let Err(error) = emitter.emit(ATLASSIAN_OAUTH_STAGE_EVENT, event) {
+                    log::warn!("could not emit {ATLASSIAN_OAUTH_STAGE_EVENT}: {error}");
+                }
+            },
+        )
         .await
         .map(|(account, connections)| AtlassianSignInResult {
             account,

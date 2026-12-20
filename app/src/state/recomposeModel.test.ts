@@ -2,7 +2,16 @@ import { describe, expect, it } from "vitest";
 import type { DiffLine } from "../ipc/bindings/DiffLine";
 import type { RecomposeGroup } from "../ipc/bindings/RecomposeGroup";
 import type { RecomposePreview } from "../ipc/bindings/RecomposePreview";
-import { catalogOf, describeGroup, fromGroups, groupsOf, problemsOf, progressOf } from "./recomposeModel";
+import {
+  catalogOf,
+  describeGroup,
+  fromGroups,
+  groupsOf,
+  problemsOf,
+  progressOf,
+  recomposeRange,
+  selectionMismatch,
+} from "./recomposeModel";
 
 const line = (kind: DiffLine["kind"], text: string): DiffLine => ({ kind, old_number: 1, new_number: 1, text, no_newline: false });
 const hunk = (lines: DiffLine[]) => ({ old_start: 1, old_lines: 3, new_start: 1, new_lines: 3, heading: "", lines });
@@ -115,5 +124,39 @@ describe("describeGroup", () => {
       { path: "a.txt", scope: "1 of 2 hunks", added: 2, removed: 1 },
       { path: "logo.png", scope: "whole file", added: 0, removed: 0 },
     ]);
+  });
+});
+
+describe("recompose selection helpers", () => {
+  const c1 = { sha: "c1", parents: ["base"] };
+  const c2 = { sha: "c2", parents: ["c1"] };
+  const c3 = { sha: "c3", parents: ["c2"] };
+  const root = { sha: "r0", parents: [] as string[] };
+  const merge = { sha: "m2", parents: ["c1", "other"] };
+
+  it("orders a single HEAD commit or contiguous run ending at HEAD and returns the oldest commit parent as base", () => {
+    expect(recomposeRange([c3], "c3")).toEqual({ ok: true, order: ["c3"], base: "c2", head: "c3" });
+    expect(recomposeRange([c3, c2], "c3")).toEqual({ ok: true, order: ["c2", "c3"], base: "c1", head: "c3" });
+  });
+
+  it("rejects empty, merge, non-contiguous, root, and non-HEAD selections", () => {
+    expect(recomposeRange([], "c3")).toEqual({ ok: false, reason: "Select a commit to recompose" });
+    expect(recomposeRange([c1, merge], "m2")).toEqual({ ok: false, reason: "A merge commit cannot be rewritten" });
+    expect(recomposeRange([c1, c3], "c3")).toEqual({ ok: false, reason: "The selected commits are not one contiguous run of the current branch" });
+    expect(recomposeRange([root], "r0")).toEqual({ ok: false, reason: "The oldest selected commit has no parent, so there is nothing to recompose from" });
+    expect(recomposeRange([root, { sha: "r1", parents: ["r0"] }], "r1")).toEqual({
+      ok: false,
+      reason: "The oldest selected commit has no parent, so there is nothing to recompose from",
+    });
+    expect(recomposeRange([c1, c2], "c3")).toEqual({ ok: false, reason: "Select commits through HEAD to recompose them" });
+    expect(recomposeRange([c1, c2], undefined)).toEqual({ ok: false, reason: "Select commits through HEAD to recompose them" });
+  });
+
+  it("detects moved HEAD or mismatched base without depending on graph rows", () => {
+    expect(selectionMismatch("c1", "c3", "c3", { base: "c1", head: "c3" })).toBeUndefined();
+    expect(selectionMismatch("c1", "c3", "c4", { base: "c1", head: "c3" })).toContain("HEAD moved after Recompose opened");
+    expect(selectionMismatch("c1", "c3", "c4", undefined)).toContain("HEAD moved after Recompose opened");
+    expect(selectionMismatch("c1", "c3", "c3", { base: "c1", head: "c4" })).toContain("HEAD moved after Recompose opened");
+    expect(selectionMismatch("c1", "c3", "c3", { base: "c0", head: "c3" })).toContain("base no longer matches");
   });
 });

@@ -1717,7 +1717,10 @@ describe("commit menu on a row with refs", () => {
   const refs = (...entries: Array<[string, "local_branch" | "remote_branch" | "tag", boolean?]>) => entries.map(([name, kind, is_head]) => ({ name, kind, is_head: is_head ?? false }));
 
   it("opens the branch menu of the checked-out branch on its tip, runs a branch action, and still runs a commit action", async () => {
-    const { actions, calls } = setup((call) => (call.cmd === "commit_details" ? { sha: "bbbbbbbb", summary: "", body: "", author: {}, committer: {}, parents: ["aaaaaaaa"], refs: [], files: [] } : null));
+    const { actions, calls } = setup(
+      (call) => (call.cmd === "commit_details" ? { sha: "bbbbbbbb", summary: "", body: "", author: {}, committer: {}, parents: ["aaaaaaaa"], refs: [], files: [] } : null),
+      snapshot({ head: { kind: "branch", name: "main", sha: "bbbbbbbb" } }),
+    );
 
     actions.openCommitMenu("bbbbbbbb", false, { left: 1, top: 2 }, ["bbbbbbbb"], { refs: refs(["feature", "local_branch"], ["main", "local_branch", true]) });
     expect(idsOf(actions)).toEqual(expect.arrayContaining(["checkout", "merge", "rename", "edit_message", "squash", "recompose", "cherry_pick"]));
@@ -1730,7 +1733,7 @@ describe("commit menu on a row with refs", () => {
     actions.menu()?.run("recompose");
     await tick();
     expect(calls.find((call) => call.cmd === "commit_details")?.args).toEqual({ path: "/r", sha: "bbbbbbbb" });
-    expect(actions.history()).toEqual({ kind: "recompose", base: "aaaaaaaa" });
+    expect(actions.history()).toEqual({ kind: "recompose", base: "aaaaaaaa", head: "bbbbbbbb" });
   });
 
   it("uses another local branch on an old commit instead of attaching the checked-out branch to it", () => {
@@ -1813,8 +1816,8 @@ describe("history editing entries", () => {
     expect(session.notice()).toBe("bbbbbbb is the root commit, so there is no parent to rebase onto.");
   });
 
-  it("opens the squash dialog for the selected commits and recompose from a commit's parent", async () => {
-    const { actions } = setup((call) => (call.cmd === "commit_details" ? details(["aaaaaaaa"]) : null));
+  it("opens the squash dialog for the selected commits and guards single non-HEAD recompose", async () => {
+    const { actions, session } = setup((call) => (call.cmd === "commit_details" ? details(["aaaaaaaa"]) : null));
 
     actions.openCommitMenu("bbbbbbbb", false, { left: 1, top: 2 }, ["bbbbbbbb", "cccccccc"]);
     actions.menu()?.run("squash");
@@ -1825,7 +1828,18 @@ describe("history editing entries", () => {
     actions.openCommitMenu("bbbbbbbb", false, { left: 1, top: 2 });
     actions.menu()?.run("recompose");
     await tick();
-    expect(actions.history()).toEqual({ kind: "recompose", base: "aaaaaaaa" });
+    expect(actions.history()).toBeUndefined();
+    expect(session.notice()).toBe("Select commits through HEAD to recompose them");
+  });
+
+  it("refuses multi-commit recompose without a pre-validated base and makes no commit_details fan-out", async () => {
+    const { actions, calls, session } = setup(() => null);
+    actions.openCommitMenu("cccccccc", false, { left: 1, top: 2 }, ["bbbbbbbb", "cccccccc"]);
+    actions.menu()?.run("recompose");
+    await tick();
+    expect(calls.filter((call) => call.cmd === "commit_details")).toEqual([]);
+    expect(actions.history()).toBeUndefined();
+    expect(session.notice()).toBe("The selected commits could not be verified");
   });
 
   it("opens recompose with no base so the view can default to the upstream", () => {
@@ -1834,6 +1848,19 @@ describe("history editing entries", () => {
     actions.openRecompose(undefined);
 
     expect(actions.history()).toEqual({ kind: "recompose", base: undefined });
+  });
+
+  it("opens multi-commit recompose with pre-validated base and captured head", async () => {
+    const head = "cccccccc";
+    const { actions } = setup(() => null, snapshot({ head: { kind: "branch", name: "main", sha: head } }));
+    const selection = ["bbbbbbbb", head];
+
+    actions.openCommitMenu(head, false, { left: 1, top: 2 }, selection, { recomposeBase: "aaaaaaaa" });
+    selection.push("zzzzzzzz");
+    actions.menu()?.run("recompose");
+    await tick();
+
+    expect(actions.history()).toEqual({ kind: "recompose", base: "aaaaaaaa", head });
   });
 
   it("passes the squash reason and the root flag of the row to the menu", () => {

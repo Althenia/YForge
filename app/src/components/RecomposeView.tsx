@@ -8,7 +8,7 @@ import { createAiRun } from "../state/aiRun";
 import { fileList } from "../state/fileList";
 import { historyKeys } from "../state/queryKeys";
 import { dirtyReason, PUSHED_REWRITE_NOTICE } from "../state/rebaseModel";
-import { catalogOf, describeGroup, fromGroups, groupsOf, problemsOf, progressOf, type Draft } from "../state/recomposeModel";
+import { catalogOf, describeGroup, fromGroups, groupsOf, problemsOf, progressOf, selectionMismatch, type Draft } from "../state/recomposeModel";
 import type { RepoSession } from "../state/repoSession";
 import { Icon } from "./Icon";
 import { Select } from "./Select";
@@ -24,7 +24,7 @@ const isTyping = (target: EventTarget | null) => target instanceof HTMLInputElem
 
 type Plan = { draft: Draft; withheld: string[] };
 
-export function RecomposeView(props: { session: RepoSession; base: string | undefined; onClose: () => void; onOpenAiSettings: () => void }) {
+export function RecomposeView(props: { session: RepoSession; base: string | undefined; expectedHead?: string | undefined; onClose: () => void; onOpenAiSettings: () => void }) {
   const path = props.session.path;
   const snapshot = () => props.session.snapshot();
   const upstream = () => snapshot().upstream?.name;
@@ -33,6 +33,7 @@ export function RecomposeView(props: { session: RepoSession; base: string | unde
     return name === undefined ? undefined : `${snapshot().remote_branches.includes(name) ? "refs/remotes" : "refs/heads"}/${name}`;
   };
   const [choice, setChoice] = createSignal<string | undefined>(props.base ?? (upstream() === undefined ? undefined : UPSTREAM));
+  const [explicitBase, setExplicitBase] = createSignal(false);
   const baseRef = () => (choice() === UPSTREAM ? upstreamRef() : choice());
   const choices = useQuery(
     () => ({ queryKey: historyKeys.baseChoices(path), queryFn: () => client.repoGraph(path, 0, 100), staleTime: Infinity, gcTime: 0 }),
@@ -62,10 +63,14 @@ export function RecomposeView(props: { session: RepoSession; base: string | unde
     const head = snapshot().head;
     return head.kind === "unborn" ? "" : head.sha;
   };
+  const rangeMismatch = createMemo(() => {
+    if (explicitBase()) return undefined;
+    return selectionMismatch(props.base, props.expectedHead, headSha(), loaded());
+  });
   const planKey = createMemo(() => {
     const current = loaded();
     const base = baseRef();
-    return current === undefined || base === undefined ? undefined : `${base}|${headSha()}|${current.base}|${current.head}`;
+    return current === undefined || base === undefined ? undefined : `${base}|${headSha()}|${current.base}|${current.head}|${rangeMismatch() ?? ""}`;
   });
 
   const [stored, setStored] = createSignal<Plan | undefined>();
@@ -111,9 +116,11 @@ export function RecomposeView(props: { session: RepoSession; base: string | unde
           ? "The changes could not be read"
           : loaded() === undefined
             ? "Loading the changes…"
-            : catalog().length === 0
-              ? "There are no changes in this range"
-              : undefined;
+            : rangeMismatch() !== undefined
+              ? rangeMismatch()
+              : catalog().length === 0
+                ? "There are no changes in this range"
+                : undefined;
   const omittedFiles = createMemo(() => catalog().filter((file) => file.omitted !== null));
 
   async function propose(): Promise<void> {
@@ -124,7 +131,7 @@ export function RecomposeView(props: { session: RepoSession; base: string | unde
     setLateDiscard(false);
     const proposal = await proposer.start();
     if (proposal === undefined || issuedRequest !== request) return;
-    if (issuedGeneration !== generation) {
+    if (issuedGeneration !== generation || rangeMismatch() !== undefined) {
       setLateDiscard(true);
       return;
     }
@@ -144,6 +151,7 @@ export function RecomposeView(props: { session: RepoSession; base: string | unde
     const group = current?.draft.groups[index];
     return (
       dirtyReason(snapshot().counts) ??
+      rangeMismatch() ??
       (proposer.running() ? "Proposing a plan…" : undefined) ??
       (current === undefined ? "Propose a plan with AI first" : undefined) ??
       found?.general[0] ??
@@ -201,7 +209,10 @@ export function RecomposeView(props: { session: RepoSession; base: string | unde
               ]}
               disabled={apply.isPending}
               disabledReason={apply.isPending ? "Recomposing…" : undefined}
-              onChange={(value) => setChoice(value === "" ? undefined : value)}
+              onChange={(value) => {
+                setExplicitBase(true);
+                setChoice(value === "" ? undefined : value);
+              }}
             />
           </label>
           <Show when={progress()}>

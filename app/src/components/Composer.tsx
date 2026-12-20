@@ -18,7 +18,7 @@ const DRAFT_NOTE = "Draft from your staged changes. Review and edit it; nothing 
 const STASH_DRAFT_NOTE = "Draft from your changes. Review and edit it; nothing is stashed until you stash.";
 const COMPOSE_ACTION = "Compose the changes into commits";
 const STASH_ACTION = "Generate a stash message from the changes";
-const DESCRIPTION_ROWS = 3;
+const DESCRIPTION_ROWS = 2;
 const EMPTY_FIRST_COMMIT_NOTE = "This commit will contain no files.";
 const SKIP_HOOKS_ACTION = "Skip the hooks that repository or organization policy marks optional, for the next commit only";
 

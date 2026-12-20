@@ -70,10 +70,21 @@ export function Select(props: {
     if (trigger === undefined || element === undefined) return;
     const anchor = trigger.getBoundingClientRect();
     const size = element.getBoundingClientRect();
-    const width = Math.max(size.width, anchor.width);
+    const width = Math.min(Math.max(size.width, 0), Math.max(0, window.innerWidth - MARGIN * 2));
+    const maxLeft = Math.max(MARGIN, window.innerWidth - width - MARGIN);
+    const left = Math.max(MARGIN, Math.min(anchor.left, maxLeft));
+    const belowTop = anchor.bottom + 4;
+    const aboveTop = anchor.top - 4 - size.height;
+    const maxTop = Math.max(MARGIN, window.innerHeight - size.height - MARGIN);
+    const top =
+      belowTop + size.height <= window.innerHeight - MARGIN
+        ? Math.max(MARGIN, belowTop)
+        : aboveTop >= MARGIN
+          ? aboveTop
+          : Math.max(MARGIN, Math.min(belowTop, maxTop));
     setPosition({
-      left: Math.max(MARGIN, Math.min(anchor.left, window.innerWidth - width - MARGIN)),
-      top: Math.max(MARGIN, Math.min(anchor.bottom + 4, window.innerHeight - size.height - MARGIN)),
+      left,
+      top,
       width: anchor.width,
     });
   };
@@ -82,8 +93,22 @@ export function Select(props: {
     const dismiss = (event: PointerEvent) => {
       if (event.target instanceof Node && !element?.contains(event.target) && !trigger?.contains(event.target)) setOpen(false);
     };
+    const onResize = () => {
+      if (open()) place();
+    };
+    const onScroll = (event: Event) => {
+      if (!open()) return;
+      if (event.target instanceof Node && element?.contains(event.target)) return;
+      place();
+    };
     document.addEventListener("pointerdown", dismiss, true);
-    onCleanup(() => document.removeEventListener("pointerdown", dismiss, true));
+    window.addEventListener("resize", onResize);
+    window.addEventListener("scroll", onScroll, true);
+    onCleanup(() => {
+      document.removeEventListener("pointerdown", dismiss, true);
+      window.removeEventListener("resize", onResize);
+      window.removeEventListener("scroll", onScroll, true);
+    });
   });
 
   const openList = () => {
@@ -92,7 +117,11 @@ export function Select(props: {
     setFocused(undefined);
     setOpen(true);
     queueMicrotask(() => {
+      if (options !== undefined) options.scrollTop = 0;
       place();
+      requestAnimationFrame(() => {
+        if (open()) place();
+      });
       if (searchable()) {
         field?.focus();
         return;
@@ -125,6 +154,8 @@ export function Select(props: {
       event.preventDefault();
       event.stopPropagation();
       close(true);
+    } else if (event.key === "Tab") {
+      close(false);
     }
   };
 
@@ -152,7 +183,14 @@ export function Select(props: {
     }
   };
 
+  const optionGap = () => {
+    const px = spacingPx("0-5");
+    return Number.isFinite(px) ? px : 2;
+  };
+
   function OptionRow(row: { option: SelectOption; index: number; row?: VirtualRow }) {
+    const hoverTitle = () =>
+      row.option.disabledReason ?? (row.option.hint ? `${row.option.label} — ${row.option.hint}` : row.option.label);
     return (
       <button
         type="button"
@@ -162,8 +200,8 @@ export function Select(props: {
         data-index={row.index}
         aria-selected={row.option.value === props.value}
         aria-disabled={row.option.disabledReason === undefined ? undefined : true}
-        title={row.option.disabledReason}
-        ref={(button) => mountOption(row.index, button, row.row?.measure)}
+        title={hoverTitle()}
+        ref={(button) => mountOption(row.index, button)}
         style={row.row?.style}
         onClick={() => choose(row.option.value)}
       >
@@ -185,7 +223,7 @@ export function Select(props: {
         aria-expanded={open()}
         aria-label={props.label}
         disabled={props.disabled}
-        title={props.disabled === true ? props.disabledReason : undefined}
+        title={props.disabled === true ? props.disabledReason : label()}
         ref={trigger}
         onClick={() => (open() ? close(false) : openList())}
         onKeyDown={(event) => {
@@ -211,7 +249,21 @@ export function Select(props: {
           <Show when={searchable()}>
             <label class="input select-search">
               <Icon name="search" size={14} />
-              <input type="text" aria-label={`Search ${props.label}`} placeholder="Search" value={query()} ref={field} onInput={(event) => setQuery(event.currentTarget.value)} />
+              <input
+                type="text"
+                aria-label={`Search ${props.label}`}
+                placeholder="Search"
+                value={query()}
+                ref={field}
+                onInput={(event) => {
+                  setQuery(event.currentTarget.value);
+                  setFocused(undefined);
+                  if (options !== undefined) options.scrollTop = 0;
+                  queueMicrotask(() => {
+                    if (open()) place();
+                  });
+                }}
+              />
             </label>
           </Show>
           <Show when={shown().length > 0} fallback={<div class="select-empty">No matches</div>}>
@@ -222,7 +274,7 @@ export function Select(props: {
                   <For each={shown()}>{(option, index) => <OptionRow option={option} index={index()} />}</For>
                 }
               >
-                <VirtualRows as="div" items={shown()} scroller={() => options} estimate={OPTION_HEIGHT} gap={spacingPx("0-5")} keepIndex={focused()} reveal={reveal()} measured>
+                <VirtualRows as="div" items={shown()} scroller={() => options} estimate={OPTION_HEIGHT} gap={optionGap()} keepIndex={focused()} reveal={reveal()} style={{ flex: "none" }}>
                   {(option, row) => <OptionRow option={option} index={row.index} row={row} />}
                 </VirtualRows>
               </Show>

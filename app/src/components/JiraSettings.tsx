@@ -8,11 +8,27 @@ import type { JiraKind } from "../ipc/bindings/JiraKind";
 import { client, IpcError } from "../ipc/client";
 import { relativeAge } from "../format";
 import { removeJiraConnectionCopy, type ConfirmCopy } from "../state/confirmCopy";
-import { connectionSubtitle, JIRA_KINDS, jiraFields, jiraKindCard, jiraProblems, projectsText, siteHost, tokenNote, type JiraField } from "../state/jiraModel";
+import {
+  connectionSubtitle,
+  DEFAULT_ATLASSIAN_OAUTH_PORT,
+  JIRA_KINDS,
+  jiraFields,
+  jiraKindCard,
+  jiraProblems,
+  normalizeJiraCloudSiteUrl,
+  oauthCallbackUrl,
+  parseOAuthCallbackPort,
+  projectsText,
+  safeOAuthCallbackPort,
+  siteHost,
+  tokenNote,
+  type JiraField,
+} from "../state/jiraModel";
 import { platformFailure, type PlatformFailure } from "../state/platformModel";
 import { useQuery } from "../state/query";
 import { createSettled } from "../state/settled";
 import { settingAnchor } from "../state/settingsSearch";
+import "../styles/jira-settings.css";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { Icon } from "./Icon";
 import { CopyField } from "./SignInPanel";
@@ -49,7 +65,7 @@ const oauthStageLabel = (stage: AtlassianOAuthStage | undefined): string => {
   if (stage === undefined) return "Opening browser…";
   switch (stage.stage) {
     case "browser":
-      return "Waiting for Atlassian…";
+      return "Waiting for Atlassian consent…";
     case "exchanging":
       return "Exchanging token…";
     case "discovering_sites":
@@ -71,10 +87,17 @@ const removeAccountCopy = (account: AtlassianAccount, sites: readonly JiraConnec
 
 let oauthSequence = 0;
 
-function ConnectCard(props: { editor: Editor; closable: boolean; onClose: () => void; onSaved: () => void }) {
+function ConnectCard(props: {
+  editor: Editor;
+  closable: boolean;
+  initialSite?: string;
+  initialKind?: JiraKind;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
   const editing = () => (props.editor.kind === "edit" ? props.editor.connection : undefined);
-  const [kind, setKind] = createSignal<JiraKind>(editing()?.kind ?? "data_center");
-  const [site, setSite] = createSignal(editing()?.site ?? "");
+  const [kind, setKind] = createSignal<JiraKind>(editing()?.kind ?? props.initialKind ?? "data_center");
+  const [site, setSite] = createSignal(editing()?.site ?? props.initialSite ?? "");
   const [email, setEmail] = createSignal(editing()?.email ?? "");
   const [token, setToken] = createSignal("");
   const [touched, setTouched] = createSignal(false);
@@ -203,13 +226,17 @@ export function JiraSettings() {
     queryFn: () => client.jiraConnectionsList(),
   }));
 
+  const [siteUrl, setSiteUrl] = createSignal("");
+  const [siteUrlTouched, setSiteUrlTouched] = createSignal(false);
   const [oauthRun, setOauthRun] = createSignal<OAuthRun | undefined>();
   const [oauthStatus, setOauthStatus] = createSignal<string | undefined>();
   const [oauthFailure, setOauthFailure] = createSignal<string | undefined>();
-  const [showByo, setShowByo] = createSignal(false);
+  const [hostedUnavailableFailure, setHostedUnavailableFailure] = createSignal(false);
+  const [lastOAuthMode, setLastOAuthMode] = createSignal<"hosted" | "custom">("hosted");
+  const [advancedOpen, setAdvancedOpen] = createSignal(false);
   const [clientId, setClientId] = createSignal("");
   const [clientSecret, setClientSecret] = createSignal("");
-  const [callbackPort, setCallbackPort] = createSignal("17492");
+  const [callbackPort, setCallbackPort] = createSignal(String(DEFAULT_ATLASSIAN_OAUTH_PORT));
   const [portTouched, setPortTouched] = createSignal(false);
 
   const [fallbackOpen, setFallbackOpen] = createSignal(false);
@@ -226,7 +253,7 @@ export function JiraSettings() {
   createEffect(() => {
     const defaultPort = options.data?.default_callback_port;
     if (defaultPort !== undefined && !portTouched()) {
-      setCallbackPort(String(defaultPort));
+      setCallbackPort(String(safeOAuthCallbackPort(defaultPort)));
     }
   });
 
@@ -243,12 +270,20 @@ export function JiraSettings() {
     list().filter((connection) => connection.account_id === null || connection.account_id === undefined || !accountIds().has(connection.account_id)),
   );
 
-  const parsedPort = createMemo(() => {
-    const value = Number(callbackPort().trim());
-    return Number.isInteger(value) && value >= 1024 && value <= 65535 ? value : undefined;
-  });
-  const previewPort = () => parsedPort() ?? options.data?.default_callback_port ?? 17492;
+  const siteUrlResult = createMemo(() => normalizeJiraCloudSiteUrl(siteUrl()));
+  const siteUrlError = () => {
+    if (!siteUrlTouched()) return undefined;
+    const res = siteUrlResult();
+    return res.ok ? undefined : res.error;
+  };
+  const parsedPort = createMemo(() => parseOAuthCallbackPort(callbackPort()));
+  const previewPort = () => parsedPort() ?? safeOAuthCallbackPort(options.data?.default_callback_port);
   const canStartByo = () => oauthRun() === undefined && clientId().trim() !== "" && clientSecret().trim() !== "" && parsedPort() !== undefined;
+  const fallbackInitialSite = () => {
+    const res = siteUrlResult();
+    return res.ok ? res.origin : "";
+  };
+  const fallbackInitialKind = (): JiraKind => (siteUrlResult().ok ? "cloud" : "data_center");
 
   const recordTest = (id: string, result: TestResult | undefined) =>
     setResults((current) => {
@@ -264,22 +299,50 @@ export function JiraSettings() {
 
   async function startOAuth(mode: "hosted" | "custom"): Promise<void> {
     if (oauthRun() !== undefined) return;
-    if (mode === "custom" && !canStartByo()) return;
+    setLastOAuthMode(mode);
+    setHostedUnavailableFailure(false);
+    const urlCheck = siteUrlResult();
+    if (mode === "hosted") {
+      setSiteUrlTouched(true);
+      if (!urlCheck.ok) return;
+      if (hostedUnavailable()) {
+        setOauthStatus(undefined);
+        setHostedUnavailableFailure(true);
+        setOauthFailure(
+          options.data?.hosted_unavailable_reason ??
+            "Atlassian OAuth is not configured in this build. Expand Advanced to use a custom OAuth app, or connect with an API token below.",
+        );
+        return;
+      }
+    } else {
+      if (siteUrl().trim() !== "" && !urlCheck.ok) {
+        setSiteUrlTouched(true);
+        return;
+      }
+      if (!canStartByo()) return;
+    }
     const runId = `atlassian-oauth-${Date.now()}-${(oauthSequence += 1)}`;
+    const normalizedSiteUrl = urlCheck.ok ? urlCheck.origin : null;
     setOauthFailure(undefined);
     setOauthStatus(undefined);
     setOauthRun({ runId, stage: undefined });
     let stop: (() => void) | undefined;
+    let openedUrl: string | undefined;
     try {
       stop = await client.onAtlassianOAuthStage((event) => {
         if (event.operation === runId) {
           setOauthRun({ runId, stage: event.stage });
+          if (event.stage.stage === "browser" && event.stage.url && openedUrl !== event.stage.url) {
+            openedUrl = event.stage.url;
+            void client.openUrl(event.stage.url).catch(() => undefined);
+          }
         }
       });
+      const port = parsedPort();
       const result = await client.atlassianOAuthStart(
         mode === "hosted"
-          ? { runId, clientId: null, clientSecret: null, callbackPort: null }
-          : { runId, clientId: clientId().trim(), clientSecret: clientSecret().trim(), callbackPort: parsedPort() ?? null },
+          ? { runId, siteUrl: normalizedSiteUrl, clientId: null, clientSecret: null, callbackPort: null }
+          : { runId, siteUrl: normalizedSiteUrl, clientId: clientId().trim(), clientSecret: clientSecret().trim(), callbackPort: port ?? null },
       );
       if (mode === "custom") {
         setClientSecret("");
@@ -575,107 +638,149 @@ export function JiraSettings() {
         </div>
         <div class="settings-card-body">
           <p class="setting-note">
-            Sign in with Atlassian OAuth 2.0 to discover your Jira Cloud sites automatically, browse boards, and update issues without pasting API tokens.
+            Enter your Jira Cloud site URL and sign in with Atlassian OAuth 2.0 to browse boards and update issues without pasting API tokens.
           </p>
 
           <Show
             when={oauthRun()}
             fallback={
               <>
-                <Show when={hostedAvailable()}>
-                  <div class="jira-oauth-actions">
-                    <button type="button" class="btn primary" onClick={() => void startOAuth("hosted")}>
+                <form
+                  class="jira-oauth-primary-form"
+                  aria-label="Jira Cloud OAuth sign-in"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    void startOAuth("hosted");
+                  }}
+                >
+                  <div class="jira-oauth-primary-row">
+                    <label class="field">
+                      <span class="field-label">Jira Cloud site URL</span>
+                      <span class="input" classList={{ invalid: siteUrlError() !== undefined }}>
+                        <input
+                          type="text"
+                          inputMode="url"
+                          class="mono"
+                          aria-label="Jira Cloud site URL"
+                          aria-invalid={siteUrlError() !== undefined}
+                          placeholder="https://your-site.atlassian.net"
+                          spellcheck={false}
+                          autocapitalize="off"
+                          autocomplete="off"
+                          value={siteUrl()}
+                          onInput={(event) => {
+                            setSiteUrl(event.currentTarget.value);
+                            if (oauthFailure() !== undefined) {
+                              setOauthFailure(undefined);
+                              setHostedUnavailableFailure(false);
+                            }
+                          }}
+                        />
+                      </span>
+                      <Show when={siteUrlError()}>{(text) => <span class="field-note error">{text()}</span>}</Show>
+                    </label>
+                    <button type="submit" class="btn primary">
                       <Icon name="key" size={14} />
                       Sign in with Atlassian
                     </button>
-                    <button
-                      type="button"
-                      class="btn sm"
-                      aria-expanded={showByo()}
-                      onClick={() => setShowByo((open) => !open)}
-                    >
-                      {showByo() ? "Hide custom OAuth app" : "Use custom OAuth app"}
-                    </button>
                   </div>
-                </Show>
+                </form>
 
-                <Show when={hostedUnavailable()}>
+                <Show when={hostedUnavailable() && !hostedUnavailableFailure()}>
                   <p class="field-note" role="note">
                     <Icon name="warning" size={14} />{" "}
                     {options.data?.hosted_unavailable_reason ??
-                      "One-click Atlassian sign-in is unavailable because YFORGE_ATLASSIAN_OAUTH is not configured in this build. Use your own Atlassian OAuth 2.0 (3LO) app below."}
+                      "Hosted Atlassian OAuth is not configured in this build. Expand Advanced for a custom OAuth app, or use an API token below."}
                   </p>
                 </Show>
 
-                <Show when={hostedUnavailable() || showByo()}>
-                  <form
-                    class="jira-byo-form"
-                    aria-label="Custom Atlassian OAuth app"
-                    onSubmit={(event) => {
-                      event.preventDefault();
-                      void startOAuth("custom");
-                    }}
+                <div class="jira-advanced-disclosure">
+                  <button
+                    type="button"
+                    class="jira-advanced-toggle"
+                    aria-expanded={advancedOpen()}
+                    onClick={() => setAdvancedOpen((open) => !open)}
                   >
-                    <div class="jira-byo-grid">
-                      <label class="field">
-                        <span class="field-label">Client ID</span>
-                        <span class="input">
-                          <input
-                            type="text"
-                            class="mono"
-                            aria-label="OAuth Client ID"
-                            placeholder="Your Atlassian OAuth 2.0 Client ID"
-                            spellcheck={false}
-                            autocomplete="off"
-                            value={clientId()}
-                            onInput={(event) => setClientId(event.currentTarget.value)}
-                          />
-                        </span>
-                      </label>
-                      <label class="field">
-                        <span class="field-label">Client Secret</span>
-                        <span class="input">
-                          <Icon name="lock" size={14} />
-                          <input
-                            type="password"
-                            aria-label="OAuth Client Secret"
-                            placeholder="Your Atlassian OAuth 2.0 Client Secret"
-                            spellcheck={false}
-                            autocomplete="off"
-                            value={clientSecret()}
-                            onInput={(event) => setClientSecret(event.currentTarget.value)}
-                          />
-                        </span>
-                      </label>
-                      <label class="field">
-                        <span class="field-label">Callback port</span>
-                        <span class="input" classList={{ invalid: parsedPort() === undefined }}>
-                          <input
-                            type="text"
-                            class="mono"
-                            inputMode="numeric"
-                            aria-label="Callback port"
-                            value={callbackPort()}
-                            onInput={(event) => {
-                              setPortTouched(true);
-                              setCallbackPort(event.currentTarget.value);
-                            }}
-                          />
-                        </span>
-                      </label>
-                    </div>
-                    <div class="jira-callback-preview">
-                      <span>Callback URL:</span>
-                      <code>{`http://127.0.0.1:${previewPort()}/callback`}</code>
-                    </div>
-                    <div class="jira-oauth-actions">
-                      <button type="submit" class="btn primary" disabled={!canStartByo()}>
-                        <Icon name="key" size={14} />
-                        Sign in with custom OAuth app
-                      </button>
-                    </div>
-                  </form>
-                </Show>
+                    <span class="jira-advanced-chevron" aria-hidden="true">
+                      <Icon name="chevron" size={14} />
+                    </span>
+                    <span>Advanced</span>
+                  </button>
+
+                  <Show when={advancedOpen()}>
+                    <form
+                      class="jira-byo-form"
+                      aria-label="Custom Atlassian OAuth app"
+                      onSubmit={(event) => {
+                        event.preventDefault();
+                        void startOAuth("custom");
+                      }}
+                    >
+                      <div class="jira-byo-grid">
+                        <label class="field">
+                          <span class="field-label">Client ID</span>
+                          <span class="input">
+                            <input
+                              type="text"
+                              class="mono"
+                              aria-label="OAuth Client ID"
+                              placeholder="Your Atlassian OAuth 2.0 Client ID"
+                              spellcheck={false}
+                              autocomplete="off"
+                              value={clientId()}
+                              onInput={(event) => setClientId(event.currentTarget.value)}
+                            />
+                          </span>
+                        </label>
+                        <label class="field">
+                          <span class="field-label">Client Secret</span>
+                          <span class="input">
+                            <Icon name="lock" size={14} />
+                            <input
+                              type="password"
+                              aria-label="OAuth Client Secret"
+                              placeholder="Your Atlassian OAuth 2.0 Client Secret"
+                              spellcheck={false}
+                              autocomplete="off"
+                              value={clientSecret()}
+                              onInput={(event) => setClientSecret(event.currentTarget.value)}
+                            />
+                          </span>
+                        </label>
+                        <label class="field">
+                          <span class="field-label">Callback port</span>
+                          <span class="input" classList={{ invalid: parsedPort() === undefined }}>
+                            <input
+                              type="text"
+                              class="mono"
+                              inputMode="numeric"
+                              aria-label="Callback port"
+                              aria-invalid={parsedPort() === undefined}
+                              value={callbackPort()}
+                              onInput={(event) => {
+                                setPortTouched(true);
+                                setCallbackPort(event.currentTarget.value);
+                              }}
+                            />
+                          </span>
+                          <Show when={parsedPort() === undefined}>
+                            <span class="field-note error">Enter a port between 1024 and 65535.</span>
+                          </Show>
+                        </label>
+                      </div>
+                      <div class="jira-callback-preview">
+                        <span>Callback URL:</span>
+                        <code>{oauthCallbackUrl(previewPort())}</code>
+                      </div>
+                      <div class="jira-oauth-actions">
+                        <button type="submit" class="btn primary" disabled={!canStartByo()}>
+                          <Icon name="key" size={14} />
+                          Sign in with custom OAuth app
+                        </button>
+                      </div>
+                    </form>
+                  </Show>
+                </div>
               </>
             }
           >
@@ -689,6 +794,17 @@ export function JiraSettings() {
                   {(url) => <CopyField label="Authorization URL" value={url()} />}
                 </Show>
                 <div class="jira-oauth-actions">
+                  <Show when={stageBrowserUrl()}>
+                    {(url) => (
+                      <button
+                        type="button"
+                        class="btn sm"
+                        onClick={() => void client.openUrl(url()).catch(() => undefined)}
+                      >
+                        Open in browser
+                      </button>
+                    )}
+                  </Show>
                   <button type="button" class="btn sm" onClick={cancelOAuth}>
                     <Icon name="close" size={14} />
                     Cancel
@@ -711,9 +827,42 @@ export function JiraSettings() {
           </Show>
           <Show when={oauthFailure()}>
             {(text) => (
-              <p class="field-note error" role="alert">
-                {text()}
-              </p>
+              <div class="alert" role="alert">
+                <p>{text()}</p>
+                <div class="jira-oauth-alert-actions">
+                  <Show
+                    when={hostedUnavailableFailure()}
+                    fallback={
+                      <button type="button" class="btn sm" onClick={() => void startOAuth(lastOAuthMode())}>
+                        Retry
+                      </button>
+                    }
+                  >
+                    <button
+                      type="button"
+                      class="btn sm"
+                      onClick={() => {
+                        setAdvancedOpen(true);
+                        setOauthFailure(undefined);
+                        setHostedUnavailableFailure(false);
+                      }}
+                    >
+                      Use custom OAuth app
+                    </button>
+                    <button
+                      type="button"
+                      class="btn sm"
+                      onClick={() => {
+                        setFallbackOpen(true);
+                        setOauthFailure(undefined);
+                        setHostedUnavailableFailure(false);
+                      }}
+                    >
+                      Use API token
+                    </button>
+                  </Show>
+                </div>
+              </div>
             )}
           </Show>
           <Show when={options.error}>
@@ -813,6 +962,8 @@ export function JiraSettings() {
             <ConnectCard
               editor={{ kind: "add" }}
               closable={true}
+              initialSite={fallbackInitialSite()}
+              initialKind={fallbackInitialKind()}
               onClose={() => setFallbackOpen(false)}
               onSaved={() => {
                 setFallbackOpen(false);

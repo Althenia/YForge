@@ -873,8 +873,20 @@ describe("multi-select", () => {
     rowElement(host, 6).dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 6, clientY: 7 }));
     await flush();
 
-    expect(menus[0]).toEqual(["sha3", false, { left: 4, top: 5 }, ["sha1", "sha3"], { root: false, refs: [], squashReason: "The selected commits are not one contiguous run of the current branch" }]);
-    expect(menus[1]).toEqual(["sha6", false, { left: 6, top: 7 }, ["sha6"], { root: false, refs: [] }]);
+    expect(menus[0]).toEqual([
+      "sha3",
+      false,
+      { left: 4, top: 5 },
+      ["sha1", "sha3"],
+      {
+        root: false,
+        refs: [],
+        squashReason: "The selected commits are not one contiguous run of the current branch",
+        recomposeReason: "The selected commits are not one contiguous run of the current branch",
+        recomposeHead: "sha0",
+      },
+    ]);
+    expect(menus[1]).toEqual(["sha6", false, { left: 6, top: 7 }, ["sha6"], { root: false, refs: [], recomposeReason: "Select commits through HEAD to recompose them", recomposeHead: "sha0" }]);
     expect(selection()).toEqual({ kind: "commit", sha: "sha6" });
   });
 
@@ -889,7 +901,48 @@ describe("multi-select", () => {
     });
 
     expect(menus[0]?.[3]).toEqual(["sha1", "sha2"]);
-    expect(menus[0]?.[4]).toEqual({ root: false, refs: [] });
+    expect(menus[0]?.[4]).toEqual({ root: false, refs: [], recomposeReason: "Select commits through HEAD to recompose them", recomposeHead: "sha0" });
+  });
+
+  it("passes recomposeBase and captured recomposeHead whether clicking oldest or newest commit in a valid HEAD range", async () => {
+    const menus: unknown[][] = [];
+    const { host } = await mountGraph({ actions: { openCommitMenu: (...args: unknown[]) => menus.push(args) } });
+    click(rowElement(host, 0));
+    click(rowElement(host, 1), { metaKey: true });
+    await flush();
+    rowElement(host, 1).dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 1, clientY: 2 }));
+    rowElement(host, 0).dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 1, clientY: 2 }));
+    await flush();
+
+    expect(menus[0]?.[3]).toEqual(["sha0", "sha1"]);
+    expect(menus[0]?.[4]).toEqual({ root: false, refs: [], recomposeBase: "sha2", recomposeHead: "sha0" });
+    expect(menus[1]?.[3]).toEqual(["sha0", "sha1"]);
+    expect(menus[1]?.[4]).toEqual({ root: false, refs: [], recomposeBase: "sha2", recomposeHead: "sha0" });
+  });
+
+  it("passes recomposeReason for root and side-branch commits", async () => {
+    overrides = {
+      1: { sha: "sha1", parents: [] },
+      2: { sha: "sha2", parents: ["other"] },
+    };
+    const menus: unknown[][] = [];
+    const { host } = await mountGraph({ actions: { openCommitMenu: (...args: unknown[]) => menus.push(args) } });
+    rowElement(host, 1).dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 1, clientY: 2 }));
+    rowElement(host, 2).dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 1, clientY: 2 }));
+    await flush();
+
+    expect(menus[0]?.[4]).toEqual({
+      root: true,
+      refs: [],
+      recomposeReason: "The oldest selected commit has no parent, so there is nothing to recompose from",
+      recomposeHead: "sha0",
+    });
+    expect(menus[1]?.[4]).toEqual({
+      root: false,
+      refs: [],
+      recomposeReason: "Select commits through HEAD to recompose them",
+      recomposeHead: "sha0",
+    });
   });
 
   it("passes the refs of the right-clicked row to the menu", async () => {
@@ -900,7 +953,7 @@ describe("multi-select", () => {
     rowElement(host, 2).dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 1, clientY: 2 }));
     await flush();
 
-    expect(menus[0]?.[4]).toEqual({ root: false, refs: [ref("main", "local_branch", true), ref("v1", "tag")] });
+    expect(menus[0]?.[4]).toEqual({ root: false, refs: [ref("main", "local_branch", true), ref("v1", "tag")], recomposeReason: "Select commits through HEAD to recompose them", recomposeHead: "sha0" });
   });
 
   it("opens the row menu, not the label menu, from the keyboard on a row that has a ref label", async () => {

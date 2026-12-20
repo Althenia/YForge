@@ -45,14 +45,21 @@ const THEME_SWATCHES: ReadonlyArray<{ value: AppSettings["theme"]; label: string
   { value: "system", label: "System", sample: "system" },
 ];
 
-function onTabListKeyDown(event: KeyboardEvent, container: HTMLElement | undefined, onSelect: (index: number) => void): void {
+function onTabListKeyDown(
+  event: KeyboardEvent,
+  container: HTMLElement | undefined,
+  onSelect: (index: number) => void,
+  orientation: "horizontal" | "vertical" = "horizontal",
+): void {
   if (container === undefined) return;
   const items = [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
   if (items.length === 0) return;
   const current = items.indexOf(event.target as HTMLButtonElement);
+  const nextKey = orientation === "vertical" ? "ArrowDown" : "ArrowRight";
+  const prevKey = orientation === "vertical" ? "ArrowUp" : "ArrowLeft";
   let next = -1;
-  if (event.key === "ArrowRight") next = current < 0 ? 0 : (current + 1) % items.length;
-  else if (event.key === "ArrowLeft") next = current < 0 ? items.length - 1 : (current - 1 + items.length) % items.length;
+  if (event.key === nextKey) next = current < 0 ? 0 : (current + 1) % items.length;
+  else if (event.key === prevKey) next = current < 0 ? items.length - 1 : (current - 1 + items.length) % items.length;
   else if (event.key === "Home") next = 0;
   else if (event.key === "End") next = items.length - 1;
   if (next < 0) return;
@@ -598,7 +605,7 @@ export function SettingsView(props: { section: string }) {
 
   return (
     <main class="settings" aria-label="Settings">
-      <div class="settings-top">
+      <aside class="settings-top" aria-label="Settings navigation">
         <label class="input settings-search">
           <Icon name="search" />
           <input
@@ -607,7 +614,7 @@ export function SettingsView(props: { section: string }) {
             }}
             type="text"
             aria-label="Search settings"
-            placeholder="Search all settings, for example “fetch” or “folder”"
+            placeholder="Search settings"
             spellcheck={false}
             value={query()}
             onInput={(event) => setQuery(event.currentTarget.value)}
@@ -635,14 +642,20 @@ export function SettingsView(props: { section: string }) {
           class="settings-tabs"
           role="tablist"
           aria-label="Settings sections"
+          aria-orientation="vertical"
           onKeyDown={(event) =>
-            onTabListKeyDown(event, tabsEl, (index) => {
-              const target = navigation[index];
-              if (target === undefined) return;
-              setQuery("");
-              setJiraRepoScope(false);
-              app.openSettings(target.id);
-            })
+            onTabListKeyDown(
+              event,
+              tabsEl,
+              (index) => {
+                const target = navigation[index];
+                if (target === undefined) return;
+                setQuery("");
+                setJiraRepoScope(false);
+                app.openSettings(target.id);
+              },
+              "vertical",
+            )
           }
         >
           <For each={navigation}>
@@ -663,7 +676,7 @@ export function SettingsView(props: { section: string }) {
                   }}
                 >
                   <Icon name={entry.icon} />
-                  {entry.label}
+                  <span class="settings-tab-label">{entry.label}</span>
                   <Show when={searching() && matchCount() > 0}>
                     <b class="count">{matchCount()}</b>
                   </Show>
@@ -672,7 +685,7 @@ export function SettingsView(props: { section: string }) {
             }}
           </For>
         </div>
-      </div>
+      </aside>
       <div class="settings-body">
         <Show when={searching()}>
           <p class="setting-note" role="status">

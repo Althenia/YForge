@@ -22,7 +22,11 @@ import {
   linkedBranchesForIssue,
   linkedPullsForIssue,
   loadingIssuesText,
+  normalizeJiraCloudSiteUrl,
+  oauthCallbackUrl,
+  parseOAuthCallbackPort,
   projectsText,
+  safeOAuthCallbackPort,
   siteHost,
   statusTone,
   syncAgeText,
@@ -396,5 +400,73 @@ describe("ADF parsing", () => {
       { type: "paragraph", inlines: [{ type: "text", text: "Second para" }] },
     ]);
     expect(adfBlocks(null, "")).toEqual([]);
+  });
+});
+
+describe("Jira Cloud OAuth site URL normalization and callback validation", () => {
+  it("normalizes valid HTTPS single-label *.atlassian.net URLs to their origin and allows port 443", () => {
+    expect(normalizeJiraCloudSiteUrl("https://muangthailife.atlassian.net")).toEqual({
+      ok: true,
+      origin: "https://muangthailife.atlassian.net",
+    });
+    expect(normalizeJiraCloudSiteUrl("  HTTPS://ACME.Atlassian.NET/jira/your-work?tab=1#top  ")).toEqual({
+      ok: true,
+      origin: "https://acme.atlassian.net",
+    });
+    expect(normalizeJiraCloudSiteUrl("https://acme.atlassian.net:443/jira")).toEqual({
+      ok: true,
+      origin: "https://acme.atlassian.net",
+    });
+    expect(normalizeJiraCloudSiteUrl("https://team-1.atlassian.net/")).toEqual({
+      ok: true,
+      origin: "https://team-1.atlassian.net",
+    });
+  });
+
+  it("rejects empty, non-HTTPS, non-443, multi-label, spoof, credentialed, loopback, and malicious URLs", () => {
+    for (const bad of [
+      "",
+      "   ",
+      "http://acme.atlassian.net",
+      "javascript:alert(1)",
+      "data:text/html,<script>alert(1)</script>",
+      "file:///etc/passwd",
+      "ftp://acme.atlassian.net",
+      "https://user:pass@acme.atlassian.net",
+      "https://acme.atlassian.net@evil.example",
+      "https://localhost",
+      "https://127.0.0.1",
+      "https://[::1]",
+      "https://169.254.169.254/latest/meta-data",
+      "https://acme.atlassian.net\\evil.example",
+      "https://acme.atlassian.net\r\nX-Injected: 1",
+      "https://intranet",
+      "https://jira.company.co.th/browse/ABC-1",
+      "https://acme.atlassian.net.evil.example",
+      "https://evil-atlassian.net",
+      "https://atlassian.net",
+      "https://a.b.atlassian.net",
+      "https://-acme.atlassian.net",
+      "https://acme-.atlassian.net",
+      "https://acme.atlassian.net:8443",
+      "https://acme.atlassian.net:444/jira",
+      "https://acme.atlassian.net.",
+      "not a url",
+    ]) {
+      expect(normalizeJiraCloudSiteUrl(bad), bad).toMatchObject({ ok: false });
+    }
+  });
+
+  it("enforces valid non-zero callback ports and uses /oauth/callback", () => {
+    expect(parseOAuthCallbackPort("17492")).toBe(17492);
+    expect(parseOAuthCallbackPort("1024")).toBe(1024);
+    expect(parseOAuthCallbackPort("65535")).toBe(65535);
+    for (const bad of ["", "0", "80", "1023", "65536", "-1", "17492.5", "17492abc"]) {
+      expect(parseOAuthCallbackPort(bad), bad).toBeUndefined();
+    }
+    expect(safeOAuthCallbackPort(0)).toBe(17492);
+    expect(safeOAuthCallbackPort(null)).toBe(17492);
+    expect(safeOAuthCallbackPort(18421)).toBe(18421);
+    expect(oauthCallbackUrl(18421)).toBe("http://127.0.0.1:18421/oauth/callback");
   });
 });

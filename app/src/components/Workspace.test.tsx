@@ -614,7 +614,7 @@ describe("file operations in the center", () => {
 
     actions().deleteFile();
     await flush(40);
-    expect(host.querySelector("h3")?.textContent).toBe("Delete file");
+    expect(host.querySelector('[role="dialog"] h3')?.textContent).toBe("Delete file");
     const { choose } = await import("./testkit");
     await choose(host, "File", "b.txt");
     buttonNamed(host, "Continue")?.click();
@@ -1443,7 +1443,7 @@ describe("repository navigation", () => {
     const { host } = await mountWorkspace(({ cmd }) => cmd === "repo_graph" ? { rows, carried: [], total: 2 } : undefined);
     const nav = host.querySelector('nav[aria-label="Workspace"]')!;
     expect(nav).not.toBeNull();
-    buttonNamed(host.querySelector('nav[aria-label="Inspect and edit"]')!, "Contributors")!.click();
+    buttonNamed(host.querySelector('nav[aria-label="Repository overview"]')!, "Contributors")!.click();
     await flush(20);
     const people = host.querySelector('.center [aria-label="Contributors"]')!;
     expect(people.textContent).toContain("2 contributors");
@@ -1458,16 +1458,21 @@ describe("repository navigation", () => {
     expect(host.querySelector('.graph.covered')).toBeNull();
   });
 
-  it("offers only applicable inspect and edit actions and counts partially staged paths once", async () => {
+  it("omits Inspect & edit shortcuts from the sidebar while keeping Contributors, Repository, and deduplicated Changes counts", async () => {
     vi.stubGlobal("innerWidth", 1440);
     const { host, calls } = await mountWorkspace(undefined, { ...snapshot, files: [
       { path: "src/a.ts", area: "staged", status: "modified", original_path: null },
       { path: "src/a.ts", area: "unstaged", status: "modified", original_path: null },
     ] });
+    const sidebar = host.querySelector(".sidebar")!;
     const nav = host.querySelector('nav[aria-label="Workspace"]')!;
     expect(nav).not.toBeNull();
     expect(nav.querySelector('button[aria-label="Changes"]')!.textContent).toContain("1");
-    for (const title of ["Squash", "Interactive rebase", "Merge tool"]) expect(buttonNamed(host.querySelector('nav[aria-label="Inspect and edit"]')!, title)!.disabled).toBe(true);
+    expect(buttonNamed(sidebar, "Contributors")).toBeDefined();
+    expect([...sidebar.querySelectorAll("h3")].map((heading) => heading.textContent?.trim())).toEqual(["Repository"]);
+    for (const title of ["File history", "Blame", "Merge tool", "Recompose", "Squash", "Interactive rebase"]) {
+      expect(buttonNamed(sidebar, title)).toBeUndefined();
+    }
     expect(calls.some(({ cmd }) => cmd.includes("recompose") || cmd.includes("blame"))).toBe(false);
   });
 });

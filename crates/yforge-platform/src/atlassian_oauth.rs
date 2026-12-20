@@ -22,7 +22,7 @@ pub const ATLASSIAN_SCOPES: &str = "offline_access read:me read:jira-user read:j
 
 const EXPIRY_BUFFER_MS: i64 = 60_000;
 
-const HOSTED_MISSING_REASON: &str = "One-click Atlassian sign-in requires the YFORGE_ATLASSIAN_OAUTH hosted exchange binding, which is not configured in this build. Use a user-configured OAuth app below or connect with a Jira token.";
+const HOSTED_MISSING_REASON: &str = "Hosted Atlassian sign-in is not available in this build. Expand Advanced to use a custom OAuth app, or connect with an API token below.";
 
 /// Hosted OAuth binding for Option 1 (server-side confidential exchange).
 /// Never holds a `client_secret`: the exchange endpoint owns the confidential secret.
@@ -467,7 +467,6 @@ pub async fn run_atlassian_oauth(
     )
     .await?;
 
-    on_stage(AtlassianOAuthStage::Completed);
     let bundle = AtlassianTokenBundle {
         access_token,
         refresh_token,

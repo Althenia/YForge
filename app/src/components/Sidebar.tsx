@@ -1,6 +1,5 @@
 import { createMemo, createSignal, For, Index, Show, type JSX } from "solid-js";
 import { changedFileCount } from "../state/fileOps";
-import { selectedShas } from "../state/selection";
 import { basename } from "../format";
 import type { RefKind } from "../ipc/bindings/RefKind";
 import type { RemoteInfo } from "../ipc/bindings/RemoteInfo";
@@ -78,7 +77,7 @@ function TreeLines(props: { depth: number }) {
 
 const withConflict = (text: string, conflict: Conflict | undefined) => (conflict === undefined ? text : `${text}, conflict with ${conflict.target}`);
 
-export type WorkspaceDestination = "history" | "changes" | "contributors" | "filelog" | "blame" | "merge" | "recompose" | "squash" | "rebase";
+export type WorkspaceDestination = "history" | "changes" | "contributors";
 
 export function Sidebar(props: {
   destination?: WorkspaceDestination;
@@ -144,14 +143,8 @@ export function Sidebar(props: {
   const changeCount = () => changedFileCount(snapshot().files);
   const blocked = (id: WorkspaceDestination) => {
     if (props.navigationBlock) return props.navigationBlock;
-    if (id === "merge") return snapshot().files.some((entry) => entry.area === "conflicted") ? undefined : "No unresolved files";
     if (id === "changes" || id === "history") return undefined;
     if (snapshot().head.kind === "unborn") return "Make a first commit first";
-    if (id === "contributors" || id === "filelog" || id === "blame") return undefined;
-    if (snapshot().operation) return "Finish or abort the current operation first";
-    const count = selectedShas(props.selection).length;
-    if (id === "squash" && count < 2) return "Select at least two consecutive commits in History";
-    if (id === "rebase" && count !== 1) return "Select the first commit to edit in History";
     return undefined;
   };
   const Destination = (entry: { id: WorkspaceDestination; icon: IconName; title: string; count?: number }) => (
@@ -894,15 +887,8 @@ export function Sidebar(props: {
           )}
         </Show>
         <Show when={props.onNavigate}>
-          <nav aria-label="Inspect and edit">
+          <nav aria-label="Repository overview">
             <Destination id="contributors" title="Contributors" icon="identity" />
-            <h3>Inspect &amp; edit</h3>
-            <Destination id="filelog" title="File history" icon="file" />
-            <Destination id="blame" title="Blame" icon="identity" />
-            <Destination id="merge" title="Merge tool" icon="merge" />
-            <Destination id="recompose" title="Recompose" icon="recompose" />
-            <Destination id="squash" title="Squash" icon="squash" />
-            <Destination id="rebase" title="Interactive rebase" icon="rebase" />
             <h3>Repository</h3>
           </nav>
         </Show>

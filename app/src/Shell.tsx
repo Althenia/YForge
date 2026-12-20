@@ -14,6 +14,7 @@ import { Toasts } from "./components/Toasts";
 import { TooltipHost } from "./components/Tooltip";
 import { UpdateDialog } from "./components/UpdateDialog";
 import { useApp } from "./state/app";
+import { installEscapeGuard } from "./state/escapeGuard";
 
 const root = document.documentElement;
 
@@ -23,11 +24,13 @@ function bindWindowEnvironment(): () => void {
   };
   applyPause();
   const ownMenusOnly = (event: MouseEvent) => event.preventDefault();
+  const stopEscapeGuard = installEscapeGuard();
   document.addEventListener("contextmenu", ownMenusOnly);
   document.addEventListener("visibilitychange", applyPause);
   window.addEventListener("blur", applyPause);
   window.addEventListener("focus", applyPause);
   return () => {
+    stopEscapeGuard();
     document.removeEventListener("contextmenu", ownMenusOnly);
     document.removeEventListener("visibilitychange", applyPause);
     window.removeEventListener("blur", applyPause);

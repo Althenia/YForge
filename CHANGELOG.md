@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.5.0] - 2026-12-20
+
+### Added
+
+- Support native blame navigation across revisions and file renames using the path at the selected commit, while keeping editor drafts isolated by repository, path, and revision across view switches.
+- Add direct Jira Cloud sign-in by site URL to scope sign-in to the selected site with Atlassian OAuth 2.0 (3LO) verification. One-click OAuth requires a configured hosted exchange; otherwise, configure a custom OAuth app under Advanced.
+- Allow opening Recompose from the current tip commit or a contiguous selection of commits through HEAD.
+- Show staged line counts in the workspace by batching line-change counts for faster graph and inspector updates.
+
+### Changed
+
+- Redesigned the desktop workspace, Changes inspector, Commit inspector, Settings view, and shared Select dropdown controls with unified design tokens, responsive layouts, and a compact status bar.
+- Streamlined the sidebar by removing redundant Inspect & edit shortcuts while keeping Contributors, Repository, and deduplicated Changes counts.
+- Updated graph ref navigation to jump directly to matching rows and refined panel transitions and keyboard focus handling.
+
+### Fixed
+
+- Prevented plain Escape key presses from minimizing the macOS window while preserving modified Escape shortcuts, IME composition, and inner control dismissal.
+- Resolved Jira board initial-load races, preserved file focus and scroll position when inspecting commits from Changes, and prevented stale or unverified commit selection updates.
+
+---
+
 ## [0.4.2] - 2026-12-13
 
 ### Added

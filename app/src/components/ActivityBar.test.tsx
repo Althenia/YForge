@@ -62,6 +62,7 @@ describe("ActivityBar", () => {
     ]);
 
     expect(host.textContent).toContain("YForge 0.4.0");
+    expect(host.querySelector(".activity-version")).not.toBeNull();
     expect(host.querySelector(".activity code")?.textContent).toBe("2.47.0");
     expect(host.querySelector(".path-line bdi")?.getAttribute("dir")).toBe("ltr");
     expect(host.querySelector(".path-line bdi")?.textContent).toBe("/work/repo");

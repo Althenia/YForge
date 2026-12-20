@@ -114,11 +114,11 @@ export type HistoryView =
   | { kind: "rebase"; base: string; from: string }
   | { kind: "author"; shas: readonly string[] }
   | { kind: "squash"; shas: readonly string[] }
-  | { kind: "recompose"; base: string | undefined };
+  | { kind: "recompose"; base: string | undefined; head?: string };
 
 export type ApplyVerb = "Cherry-pick" | "Revert";
 
-export type HistoryRow = { root?: boolean; squashReason?: string; refs?: readonly GraphRef[] };
+export type HistoryRow = { root?: boolean; squashReason?: string; recomposeReason?: string; recomposeBase?: string; recomposeHead?: string; refs?: readonly GraphRef[] };
 
 export type StripNotice = { id: string; text: string; icon?: IconName; detail?: string; dismiss?: boolean; actions: Array<{ label: string; run: () => void | Promise<void> }> };
 
@@ -1147,9 +1147,21 @@ export function createRepoActions(session: RepoSession, deps: RepoActionDeps) {
     if (base !== undefined) setHistory({ kind: "rebase", base, from: sha });
   }
 
-  async function openRecomposeFrom(sha: string): Promise<void> {
-    const base = await parentOf(sha, "recompose from");
-    if (base !== undefined) setHistory({ kind: "recompose", base });
+  async function openRecomposeFrom(sha: string, selection: readonly string[] = [sha], recomposeBase?: string, capturedHead?: string): Promise<void> {
+    if (selection.length > 1) {
+      if (recomposeBase === undefined || capturedHead === undefined) {
+        session.inform("The selected commits could not be verified");
+        return;
+      }
+      setHistory({ kind: "recompose", base: recomposeBase, head: capturedHead });
+      return;
+    }
+    if (capturedHead === undefined || sha !== capturedHead) {
+      session.inform("Select commits through HEAD to recompose them");
+      return;
+    }
+    const base = recomposeBase ?? (await parentOf(sha, "recompose from"));
+    if (base !== undefined) setHistory({ kind: "recompose", base, head: capturedHead });
   }
 
   const rowTarget = (sha: string, selection: readonly string[], row: HistoryRow): RefTarget | undefined =>
@@ -1164,11 +1176,13 @@ export function createRepoActions(session: RepoSession, deps: RepoActionDeps) {
       selection,
       ...(row.root === undefined ? {} : { root: row.root }),
       ...(row.squashReason === undefined ? {} : { squashReason: row.squashReason }),
+      ...(row.recomposeReason === undefined ? {} : { recomposeReason: row.recomposeReason }),
       ...(target === undefined ? {} : { target }),
     });
   };
 
-  function runCommitItem(id: string, sha: string, anchor: Anchor, selection: readonly string[] = [sha], merge = false): void {
+  function runCommitItem(id: string, sha: string, anchor: Anchor, selection: readonly string[] = [sha], merge = false, recomposeBase?: string, capturedHead?: string): void {
+    const captured = [...selection];
     const apply = (verb: ApplyVerb) => void (merge ? openApplyCommit(sha, verb, anchor) : applyCommit(sha, verb));
     if (id === "create_branch") openCreateBranchAt(sha, anchor);
     else if (id === "create_tag") openCreateTag(sha, anchor);
@@ -1176,19 +1190,22 @@ export function createRepoActions(session: RepoSession, deps: RepoActionDeps) {
     else if (id === "revert") apply("Revert");
     else if (id === "reset") openResetModes(sha, sha.slice(0, 7), anchor);
     else if (id === "edit_history") void openRebaseEditor(sha);
-    else if (id === "edit_author") setHistory({ kind: "author", shas: selection });
-    else if (id === "squash") setHistory({ kind: "squash", shas: selection });
-    else if (id === "recompose") void openRecomposeFrom(sha);
+    else if (id === "edit_author") setHistory({ kind: "author", shas: captured });
+    else if (id === "squash") setHistory({ kind: "squash", shas: captured });
+    else if (id === "recompose") void openRecomposeFrom(sha, captured, recomposeBase, capturedHead);
     else if (id === "copy_sha") void copyResolvedSha(sha);
   }
 
   function openCommitMenu(sha: string, merge: boolean, anchor: Anchor, selection: readonly string[] = [sha], row: HistoryRow = {}): void {
-    const target = rowTarget(sha, selection, row);
+    const captured = [...selection];
+    const currentHead = snapshot().head;
+    const capturedHead = row.recomposeHead ?? (currentHead.kind === "unborn" ? undefined : currentHead.sha);
+    const target = rowTarget(sha, captured, row);
     setMenu({
       anchor,
-      entries: commitEntries(sha, merge, selection, row),
-      ...(selection.length > 1 ? { title: [`${selection.length} commits selected`] } : {}),
-      run: (id) => (target !== undefined && !COMMIT_ONLY_ITEMS.has(id) ? runRefItem(target, id, anchor) : runCommitItem(id, sha, anchor, selection, merge)),
+      entries: commitEntries(sha, merge, captured, row),
+      ...(captured.length > 1 ? { title: [`${captured.length} commits selected`] } : {}),
+      run: (id) => (target !== undefined && !COMMIT_ONLY_ITEMS.has(id) ? runRefItem(target, id, anchor) : runCommitItem(id, sha, anchor, captured, merge, row.recomposeBase, capturedHead)),
     });
   }
 

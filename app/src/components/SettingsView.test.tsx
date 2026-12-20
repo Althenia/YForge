@@ -1247,19 +1247,30 @@ describe("v4 settings sections, keyboard accessibility, and focus (26-37)", () =
     expect(tabs(host).find((tab) => tab.textContent?.startsWith("Jira"))?.querySelector(".count")?.textContent).toBe("1");
   });
 
-  it("supports ArrowLeft, ArrowRight, Home, End keyboard navigation across section tabs and scope tabs, and ArrowDown into search results", async () => {
+  it("renders a vertical left navigation tablist with ArrowDown, ArrowUp, Home, End semantics, horizontal scope tabs, and ArrowDown into search results", async () => {
     const { host, app } = await openRouted("general");
     await app.boot();
     await flush();
 
+    const nav = host.querySelector<HTMLElement>('.settings-top');
+    const tablist = host.querySelector<HTMLElement>('[role="tablist"][aria-label="Settings sections"]');
+    expect(nav?.tagName).toBe("ASIDE");
+    expect(tablist?.getAttribute("aria-orientation")).toBe("vertical");
+
     const sectionTabs = tabs(host);
+    expect(sectionTabs[0]?.querySelector(".settings-tab-label")?.textContent).toBe("General");
     sectionTabs[0]?.focus();
-    sectionTabs[0]?.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+    sectionTabs[0]?.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
     await flush();
     expect(tabs(host)[1]?.getAttribute("aria-selected")).toBe("true");
     expect(document.activeElement).toBe(tabs(host)[1]);
 
-    tabs(host)[1]?.dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true }));
+    tabs(host)[1]?.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }));
+    await flush();
+    expect(tabs(host)[0]?.getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(tabs(host)[0]);
+
+    tabs(host)[0]?.dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true }));
     await flush();
     expect(tabs(host).at(-1)?.getAttribute("aria-selected")).toBe("true");
 
@@ -1274,6 +1285,8 @@ describe("v4 settings sections, keyboard accessibility, and focus (26-37)", () =
     expect(host.querySelectorAll<HTMLButtonElement>('.settings-scope [role="tab"]')[1]?.getAttribute("aria-selected")).toBe("true");
 
     const input = search(host) as HTMLInputElement;
+    expect(input.getAttribute("aria-label")).toBe("Search settings");
+    expect(input.placeholder).toBe("Search settings");
     type(input, "ssh");
     await flush();
     input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));

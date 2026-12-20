@@ -19,7 +19,7 @@ export function ActivityBar(props: { info: AppInfo; root: string; onOpenShortcut
   const latest = () => entriesFor(app.activity(), props.root).at(-1);
   return (
     <div class="bar activity">
-      <span class="chip">
+      <span class="chip activity-version">
         YForge {props.info.app_version} · git <code>{props.info.git_version}</code>
       </span>
       <button type="button" class="chip activity-toggle" aria-expanded={app.drawerOpen()} aria-controls="activity-drawer" data-tip="Toggle the Activity drawer (⌘⇧Y)" onClick={app.toggleDrawer}>

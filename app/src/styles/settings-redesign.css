@@ -394,23 +394,51 @@
 
 
 .settings {
+  display: grid;
+  grid-template-columns: 224px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  gap: 0;
+  padding: 0;
+  min-height: 0;
+  height: 100%;
   background: var(--colors-backdrop);
 }
 
 .settings-top {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-items: stretch;
+  gap: var(--spacing-2);
   width: 100%;
-  padding: var(--spacing-3) var(--spacing-3) var(--spacing-2);
-  border-bottom: 1px solid var(--colors-rule);
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  padding: var(--spacing-3) var(--spacing-2);
+  border-right: 1px solid var(--colors-rule);
+  border-bottom: none;
+  border-radius: 0;
   background: var(--colors-toolbar);
-  border-radius: var(--rounded-lg);
+  overflow: hidden;
 }
 
 .settings-search {
   position: relative;
   display: flex;
   align-items: center;
-  gap: var(--spacing-2);
+  gap: var(--spacing-1-5);
+  width: 100%;
+  min-width: 0;
+  height: var(--controls-height);
+  padding: 0 var(--spacing-2);
+  border-radius: var(--rounded-md);
   background: var(--colors-field);
+  flex: none;
+}
+
+.settings-search input {
+  min-width: 0;
+  flex: 1 1 auto;
 }
 
 .settings-search-clear {
@@ -420,14 +448,19 @@
 
 .settings-tabs {
   display: flex;
+  flex-direction: column;
   flex-wrap: nowrap;
-  justify-content: safe center;
+  align-items: stretch;
+  justify-content: flex-start;
+  flex: 1 1 auto;
+  min-height: 0;
   width: 100%;
   max-width: 100%;
-  overflow-x: auto;
+  overflow-y: auto;
+  overflow-x: hidden;
   scrollbar-width: none;
-  scroll-padding-inline: var(--spacing-2);
-  gap: var(--spacing-1);
+  gap: 2px;
+  padding-bottom: var(--spacing-2);
 }
 
 .settings-tabs::-webkit-scrollbar {
@@ -435,16 +468,70 @@
 }
 
 .settings-tabs button {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: var(--spacing-2);
+  width: 100%;
+  min-width: 0;
+  height: var(--controls-height);
+  padding: 0 var(--spacing-2);
+  border-radius: var(--rounded-md);
+  background: transparent;
+  color: var(--colors-text-muted);
+  font: var(--font-ui-label);
+  text-align: left;
   flex: none;
   white-space: nowrap;
   cursor: var(--cursors-action);
   transition: background var(--motion-quick) var(--ease-standard), color var(--motion-quick) var(--ease-standard);
 }
 
+.settings-tabs button:hover {
+  background: var(--colors-surface-2);
+  color: var(--colors-text);
+}
+
 .settings-tabs button.on {
   background: var(--colors-accent-tint);
   color: var(--colors-accent-ink);
-  box-shadow: inset 0 -2px 0 var(--colors-accent);
+  box-shadow: inset 2px 0 0 var(--colors-accent);
+}
+
+.settings-tab-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.settings-tabs .count {
+  margin-inline-start: auto;
+  flex: none;
+}
+
+.settings-body {
+  width: 100%;
+  max-width: 100%;
+  height: 100%;
+  max-height: 100%;
+  justify-self: stretch;
+  align-self: stretch;
+  border-radius: 0;
+  background: var(--colors-backdrop);
+  box-shadow: none;
+  padding: var(--spacing-5);
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+.settings-body > * {
+  width: min(56rem, 100%);
+}
+
+.settings-body > .settings-scope {
+  width: auto;
+  max-width: min(56rem, 100%);
 }
 
 .settings-tabs button:focus-visible,
@@ -585,11 +672,17 @@
   background: #f7f8fa;
 }
 
-@media (max-width: 849px) {
+@media (max-width: 960px) {
+  .settings {
+    grid-template-columns: 200px minmax(0, 1fr);
+  }
+
   .settings-body {
     padding: var(--spacing-4);
   }
+}
 
+@media (max-width: 849px) {
   .setting {
     grid-template-columns: minmax(0, 1fr);
     gap: var(--spacing-2);
@@ -608,12 +701,32 @@
 
 @media (max-width: 630px) {
   .settings {
-    padding: 0 var(--spacing-2) var(--spacing-2);
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
   }
 
   .settings-top {
+    height: auto;
+    border-right: none;
+    border-bottom: 1px solid var(--colors-rule);
     padding: var(--spacing-2);
     gap: var(--spacing-2);
+  }
+
+  .settings-tabs {
+    flex-direction: row;
+    overflow-x: auto;
+    overflow-y: hidden;
+    padding-bottom: 0;
+    gap: var(--spacing-1);
+  }
+
+  .settings-tabs button {
+    width: auto;
+  }
+
+  .settings-tabs button.on {
+    box-shadow: inset 0 -2px 0 var(--colors-accent);
   }
 
   .settings-body {
