@@ -1038,4 +1038,101 @@ describe("Atlassian OAuth and Jira Board/Sync commands", () => {
       { cmd: "jira_mcp_disconnect", args: {} },
     ]);
   });
+
+  it("invokes one-click Jira Cloud connect, profile accounts, search, update, drafts, attachments, branches, and optional clientOpId", async () => {
+    const calls: Array<{ cmd: string; args: unknown }> = [];
+    mockIPC((cmd, args) => {
+      calls.push({ cmd, args });
+      return null;
+    });
+
+    await client.jiraCloudConnect("run-cloud-1", null);
+    await client.jiraCloudConnect("run-cloud-2", "https://acme.atlassian.net");
+    await client.jiraAccountsList();
+    await client.jiraAccountDisconnect("acc-1");
+    await client.jiraIssuesSearch("j1", "oauth", "ABC", null, 25);
+    await client.jiraIssueUpdate("j1", "ABC-10", {
+      summary: "Updated title",
+      description_text: "Updated details",
+      priority_name: "High",
+      labels: ["auth", "v4"],
+      client_op_id: "op-edit-1",
+    });
+    await client.jiraDraftGet("j1", "ABC-10", "comment");
+    await client.jiraDraftSave({
+      connection_id: "j1",
+      issue_key: "ABC-10",
+      kind: "comment",
+      body_text: "Pending comment",
+      payload_json: null,
+      updated_at: 1700000000,
+    });
+    await client.jiraDraftDelete("j1", "ABC-10", "comment");
+    await client.jiraAttachmentDownload("j1", "ABC-10", "att-1");
+    await client.jiraIssueBranches("/repo", "ABC-10");
+    await client.jiraCommentAdd("j1", "ABC-10", "Idempotent note", "op-comment-1");
+    await client.jiraCommentEdit("j1", "ABC-10", "c1", "Edited note", "op-comment-edit-1");
+    await client.jiraIssueTransition("j1", "ABC-10", "31", "3", "In Progress", "in_progress", "op-tr-1");
+    await client.jiraIssueAssign("j1", "ABC-10", "u1", "Sam Lee", "op-assign-1");
+
+    expect(calls).toEqual([
+      { cmd: "jira_cloud_connect", args: { runId: "run-cloud-1", siteUrl: null } },
+      { cmd: "jira_cloud_connect", args: { runId: "run-cloud-2", siteUrl: "https://acme.atlassian.net" } },
+      { cmd: "jira_accounts_list", args: {} },
+      { cmd: "jira_account_disconnect", args: { accountId: "acc-1" } },
+      { cmd: "jira_issues_search", args: { connectionId: "j1", query: "oauth", projectKey: "ABC", jql: null, limit: 25 } },
+      {
+        cmd: "jira_issue_update",
+        args: {
+          connectionId: "j1",
+          issueKey: "ABC-10",
+          update: {
+            summary: "Updated title",
+            description_text: "Updated details",
+            priority_name: "High",
+            labels: ["auth", "v4"],
+            client_op_id: "op-edit-1",
+          },
+        },
+      },
+      { cmd: "jira_draft_get", args: { connectionId: "j1", issueKey: "ABC-10", kind: "comment" } },
+      {
+        cmd: "jira_draft_save",
+        args: {
+          draft: {
+            connection_id: "j1",
+            issue_key: "ABC-10",
+            kind: "comment",
+            body_text: "Pending comment",
+            payload_json: null,
+            updated_at: 1700000000,
+          },
+        },
+      },
+      { cmd: "jira_draft_delete", args: { connectionId: "j1", issueKey: "ABC-10", kind: "comment" } },
+      { cmd: "jira_attachment_download", args: { connectionId: "j1", issueKey: "ABC-10", attachmentId: "att-1" } },
+      { cmd: "jira_issue_branches", args: { repoPath: "/repo", issueKey: "ABC-10" } },
+      { cmd: "jira_comment_add", args: { connectionId: "j1", issueKey: "ABC-10", bodyText: "Idempotent note", clientOpId: "op-comment-1" } },
+      {
+        cmd: "jira_comment_edit",
+        args: { connectionId: "j1", issueKey: "ABC-10", commentId: "c1", bodyText: "Edited note", clientOpId: "op-comment-edit-1" },
+      },
+      {
+        cmd: "jira_issue_transition",
+        args: {
+          connectionId: "j1",
+          issueKey: "ABC-10",
+          transitionId: "31",
+          toStatusId: "3",
+          toStatusName: "In Progress",
+          toStatusCategory: "in_progress",
+          clientOpId: "op-tr-1",
+        },
+      },
+      {
+        cmd: "jira_issue_assign",
+        args: { connectionId: "j1", issueKey: "ABC-10", accountId: "u1", displayName: "Sam Lee", clientOpId: "op-assign-1" },
+      },
+    ]);
+  });
 });

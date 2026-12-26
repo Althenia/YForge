@@ -133,7 +133,7 @@ describe("per-source status", () => {
   });
 
   it("does the same for Jira sites", () => {
-    const jira = (id: string, host: string): JiraConnection => ({ id, kind: "cloud", auth_method: "api_token", account_id: null, cloud_id: null, site: `https://${host}`, host, email: "a@b.c", display_name: "V", projects: [], enabled: true, last_synced_at: null, sync_error: null, created_at: 1 });
+    const jira = (id: string, host: string): JiraConnection => ({ id, kind: "cloud", auth_method: "api_token", account_id: null, cloud_id: null, site: `https://${host}`, host, email: "a@b.c", display_name: "V", projects: [], enabled: true, last_synced_at: null, sync_error: null, capabilities: { can_search: true, can_comment: true, can_transition: true, can_edit_issue: true, can_assign: true, can_download_attachments: true }, created_at: 1 });
     const page = { total: null, capped: false };
     const sources: JiraSource[] = [
       { connection: jira("j1", "your-site.atlassian.net"), issues: [], ...page, loading: true, failure: undefined, updatedAt: 0 },
@@ -159,7 +159,7 @@ describe("per-source status", () => {
 
 describe("issues and work in progress", () => {
   const issue = (key: string, summary: string): JiraIssue => ({ key, summary, status: "To Do", status_category: "todo", issue_type: "Task", project: key.split("-")[0] as string, assignee: "V", updated_at: "", web_url: "", connection_id: "j1" });
-  const jira = (id: string, issues: JiraIssue[]): JiraSource => ({ connection: { id, kind: "cloud", auth_method: "api_token", account_id: null, cloud_id: null, site: "", host: `${id}.host`, email: "a@b.c", display_name: "V", projects: [], enabled: true, last_synced_at: null, sync_error: null, created_at: 1 }, issues, total: issues.length, capped: false, loading: false, failure: undefined, updatedAt: 0 });
+  const jira = (id: string, issues: JiraIssue[]): JiraSource => ({ connection: { id, kind: "cloud", auth_method: "api_token", account_id: null, cloud_id: null, site: "", host: `${id}.host`, email: "a@b.c", display_name: "V", projects: [], enabled: true, last_synced_at: null, sync_error: null, capabilities: { can_search: true, can_comment: true, can_transition: true, can_edit_issue: true, can_assign: true, can_download_attachments: true }, created_at: 1 }, issues, total: issues.length, capped: false, loading: false, failure: undefined, updatedAt: 0 });
 
   it("filters issues by key or summary and narrows by site", () => {
     const sources = [jira("j1", [issue("ABC-1", "Retry login")]), jira("j2", [issue("OPS-9", "Proxy")])];

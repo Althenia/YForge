@@ -1087,7 +1087,7 @@ describe("carded repository settings & scope-aware Jira navigation (S86)", () =>
 
     const activeSectionTab = () => tabs(host).find((tab) => tab.getAttribute("aria-selected") === "true")?.textContent?.trim();
     expect(activeSectionTab()).toBe("Jira");
-    expect(host.textContent).toContain("Atlassian Cloud");
+    expect(host.textContent).toContain("Jira Cloud");
 
     buttonNamed(host, "This repository: r")?.click();
     await flush(40);
@@ -1099,7 +1099,7 @@ describe("carded repository settings & scope-aware Jira navigation (S86)", () =>
     buttonNamed(host, "All repositories")?.click();
     await flush(40);
     expect(activeSectionTab()).toBe("Jira");
-    expect(host.textContent).toContain("Atlassian Cloud");
+    expect(host.textContent).toContain("Jira Cloud");
   });
 
   it("binds and unbinds a repository to a connected Jira site, project keys, default board, template, and auto-transition", async () => {
@@ -1120,6 +1120,14 @@ describe("carded repository settings & scope-aware Jira navigation (S86)", () =>
       enabled: true,
       last_synced_at: 100,
       sync_error: null,
+      capabilities: {
+        can_search: true,
+        can_comment: true,
+        can_transition: true,
+        can_edit_issue: true,
+        can_assign: true,
+        can_download_attachments: true,
+      },
       created_at: 1,
     };
     let storedBinding: Record<string, unknown> | null = null;

@@ -35,6 +35,14 @@ const connection: JiraConnection = {
   enabled: true,
   last_synced_at: null,
   sync_error: null,
+  capabilities: {
+    can_search: true,
+    can_comment: true,
+    can_transition: true,
+    can_edit_issue: true,
+    can_assign: true,
+    can_download_attachments: true,
+  },
   created_at: 1,
 };
 
@@ -89,6 +97,16 @@ const fullIssue = (overrides: Partial<JiraIssueFull> = {}): JiraIssueFull => ({
     updated_at: "2026-10-01T09:30:00.000+0000",
     web_url: "https://your-site.atlassian.net/browse/ABC-155",
     synced_at: 1700000000,
+    attachments: [],
+    remote_links: [],
+    capabilities: {
+      can_search: true,
+      can_comment: true,
+      can_transition: true,
+      can_edit_issue: true,
+      can_assign: true,
+      can_download_attachments: true,
+    },
   },
   comments: [
     {
@@ -441,5 +459,224 @@ describe("Jira issue inspector", () => {
     await flush();
     setVisible(true);
     await vi.waitFor(() => expect(view.host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Add comment"]')?.value).toBe("Draft surviving settings"));
+  });
+
+  it("renders details/fields, ADF media/table, attachments/remote links, and local+remote related branches with checkout", async () => {
+    const calls: Array<{ cmd: string; args: unknown }> = [];
+    const onCheckoutBranch = vi.fn();
+    const onCheckoutRemoteBranch = vi.fn();
+    const rich = fullIssue({
+      issue: {
+        ...fullIssue().issue,
+        reporter_name: "Taylor Chen",
+        created_at: "2026-09-29T08:00:00.000+0000",
+        updated_at_remote: "2026-10-01T09:30:00.000+0000",
+        parent_key: "ABC-100",
+        parent_summary: "Authentication Epic",
+        labels: ["auth", "desktop"],
+        description_adf: JSON.stringify({
+          type: "doc",
+          version: 1,
+          content: [
+            { type: "mediaSingle", content: [{ type: "media", attrs: { id: "m1", url: "https://your-site.atlassian.net/m1", alt: "Flow diagram", filename: "flow.png" } }] },
+            {
+              type: "table",
+              content: [
+                { type: "tableRow", content: [{ type: "tableHeader", content: [{ type: "paragraph", content: [{ type: "text", text: "Step" }] }] }] },
+                { type: "tableRow", content: [{ type: "tableCell", content: [{ type: "paragraph", content: [{ type: "text", text: "Verify" }] }] }] },
+              ],
+            },
+            { type: "rule" },
+          ],
+        }),
+        attachments: [
+          {
+            id: "att-1",
+            filename: "oauth-trace.json",
+            mime_type: "application/json",
+            size_bytes: 2048,
+            author_name: "Taylor Chen",
+            created_at: "2026-10-01T09:00:00.000+0000",
+            content_url: "https://your-site.atlassian.net/secure/attachment/1/oauth-trace.json",
+            thumbnail_url: null,
+            downloadable: true,
+          },
+        ],
+        remote_links: [
+          {
+            id: "rl-1",
+            title: "Design Doc",
+            url: "https://docs.example.com/jira-parity",
+            relationship: "relates to",
+            icon_url: null,
+            summary: "Parity spec",
+          },
+        ],
+        capabilities: {
+          can_search: true,
+          can_comment: true,
+          can_transition: true,
+          can_edit_issue: true,
+          can_assign: true,
+          can_download_attachments: true,
+        },
+      },
+    });
+
+    mockIPC((cmd, args) => {
+      calls.push({ cmd, args });
+      if (cmd === "jira_issue_get") return rich;
+      if (cmd === "jira_issue_transitions") return rich.transitions;
+      if (cmd === "jira_outbox_list") return [];
+      if (cmd === "jira_draft_get") return null;
+      if (cmd === "jira_issue_branches") {
+        return [
+          { name: "feature/ABC-155-login", full_ref: "refs/heads/feature/ABC-155-login", is_remote: false, remote_name: null, is_head: false, tip_oid: "abc1234", upstream: "origin/feature/ABC-155-login" },
+          { name: "origin/fix/ABC-155-remote", full_ref: "refs/remotes/origin/fix/ABC-155-remote", is_remote: true, remote_name: "origin", is_head: false, tip_oid: "def5678", upstream: null },
+        ];
+      }
+      if (cmd === "jira_attachment_download") {
+        return { filename: "oauth-trace.json", mime_type: "application/json", local_path: "/tmp/oauth-trace.json", open_url: null, mode: "downloaded" };
+      }
+      return null;
+    });
+
+    const { host } = mount(issue(), {
+      repoPath: "/repo",
+      branches: ["main", "feature/ABC-155-login"],
+      remoteBranches: ["origin/fix/ABC-155-remote"],
+      onCheckoutBranch,
+      onCheckoutRemoteBranch,
+    });
+
+    await vi.waitFor(() => expect(host.textContent).toContain("Taylor Chen"));
+    expect(host.textContent).toContain("ABC-100");
+    expect(host.textContent).toContain("desktop");
+    expect(host.textContent).toContain("flow.png");
+    expect(host.querySelector("table.jira-adf-table")).not.toBeNull();
+    expect(host.textContent).toContain("oauth-trace.json");
+    expect(host.textContent).toContain("Design Doc");
+    expect(host.textContent).toContain("origin/fix/ABC-155-remote");
+
+    buttonNamed(host, "Download")?.click();
+    await vi.waitFor(() => expect(calls.some((entry) => entry.cmd === "jira_attachment_download")).toBe(true));
+
+    const checkoutButtons = [...host.querySelectorAll<HTMLButtonElement>('section[aria-label="Linked Git context"] button')].filter(
+      (btn) => btn.textContent?.trim() === "Checkout",
+    );
+    expect(checkoutButtons).toHaveLength(2);
+    checkoutButtons[0]?.click();
+    checkoutButtons[1]?.click();
+    expect(onCheckoutBranch).toHaveBeenCalledWith("feature/ABC-155-login");
+    expect(onCheckoutRemoteBranch).toHaveBeenCalledWith("origin/fix/ABC-155-remote");
+  });
+
+  it("edits permitted issue fields with client_op_id, preserves drafts on error, and blocks duplicate Cmd/Ctrl+Enter comment submits", async () => {
+    let resolveComment: ((value: JiraIssueFull) => void) | undefined;
+    let updateAttempts = 0;
+    const calls: Array<{ cmd: string; args: unknown }> = [];
+    const base = fullIssue({
+      issue: {
+        ...fullIssue().issue,
+        capabilities: {
+          can_search: true,
+          can_comment: true,
+          can_transition: true,
+          can_edit_issue: true,
+          can_assign: true,
+          can_download_attachments: true,
+        },
+      },
+    });
+
+    mockIPC((cmd, args) => {
+      calls.push({ cmd, args });
+      if (cmd === "jira_issue_get") return base;
+      if (cmd === "jira_issue_transitions") return base.transitions;
+      if (cmd === "jira_outbox_list") return [];
+      if (cmd === "jira_draft_get") return null;
+      if (cmd === "jira_issue_update") {
+        updateAttempts += 1;
+        if (updateAttempts === 1) throw { kind: "forbidden", message: "Permission denied editing issue", output: null };
+        return { ...base, issue: { ...base.issue, summary: "Updated summary" } };
+      }
+      if (cmd === "jira_comment_add") {
+        return new Promise<JiraIssueFull>((resolve) => {
+          resolveComment = resolve;
+        });
+      }
+      return null;
+    });
+
+    const { host } = mount(issue());
+    await vi.waitFor(() => expect(buttonNamed(host, "Edit details")).toBeDefined());
+
+    buttonNamed(host, "Edit details")?.click();
+    await flush();
+    const summaryInput = host.querySelector<HTMLInputElement>('input[aria-label="Issue summary"]')!;
+    type(summaryInput, "Updated summary");
+    await flush();
+    buttonNamed(host, "Save details")?.click();
+
+    await vi.waitFor(() => expect(host.textContent).toContain("Permission denied editing issue"));
+    expect(host.querySelector<HTMLInputElement>('input[aria-label="Issue summary"]')?.value).toBe("Updated summary");
+
+    buttonNamed(host, "Save details")?.click();
+    await vi.waitFor(() => expect(calls.filter((entry) => entry.cmd === "jira_issue_update")).toHaveLength(2));
+    const updateArg = calls.find((entry) => entry.cmd === "jira_issue_update")?.args as { update: { client_op_id?: string } };
+    expect(updateArg.update.client_op_id).toBeTruthy();
+
+    const commentBox = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Add comment"]')!;
+    type(commentBox, "Single submission only");
+    await flush();
+    commentBox.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true }));
+    commentBox.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true }));
+    buttonNamed(host, "Comment")?.click();
+    await flush();
+
+    expect(calls.filter((entry) => entry.cmd === "jira_comment_add")).toHaveLength(1);
+    const commentArg = calls.find((entry) => entry.cmd === "jira_comment_add")?.args as { clientOpId?: string };
+    expect(commentArg.clientOpId).toBeTruthy();
+    resolveComment?.(base);
+    await flush();
+  });
+
+  it("enforces read-only capabilities and isolates comment drafts across connections and issues", async () => {
+    const calls: Array<{ cmd: string; args: unknown }> = [];
+    const readOnlyDetail = fullIssue({
+      issue: {
+        ...fullIssue().issue,
+        capabilities: {
+          can_search: true,
+          can_comment: false,
+          can_transition: false,
+          can_edit_issue: false,
+          can_assign: false,
+          can_download_attachments: false,
+        },
+      },
+    });
+    mockIPC((cmd, args) => {
+      calls.push({ cmd, args });
+      if (cmd === "jira_issue_get") return readOnlyDetail;
+      if (cmd === "jira_issue_transitions") return readOnlyDetail.transitions;
+      if (cmd === "jira_outbox_list") return [];
+      if (cmd === "jira_draft_get") {
+        const p = args as { connectionId: string; issueKey: string };
+        if (p.connectionId === "j1" && p.issueKey === "ABC-155") {
+          return { connection_id: "j1", issue_key: "ABC-155", kind: "comment", body_text: "Site 1 draft", payload_json: null, updated_at: 1 };
+        }
+        return null;
+      }
+      return null;
+    });
+
+    const { host } = mount(issue());
+    await vi.waitFor(() => expect(host.textContent).toContain("Acceptance"));
+
+    expect(buttonNamed(host, "Edit details")).toBeUndefined();
+    expect(buttonNamed(host, "Assign to me")).toBeUndefined();
+    expect(host.querySelector('textarea[aria-label="Add comment"]')).toBeNull();
+    expect(calls.some((entry) => entry.cmd === "jira_issue_update" || entry.cmd === "jira_comment_add")).toBe(false);
   });
 });

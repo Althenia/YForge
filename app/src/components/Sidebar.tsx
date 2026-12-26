@@ -671,7 +671,9 @@ export function Sidebar(props: {
             <Icon name={statusIcon.conflicted} />
           </span>
         </Show>
-        <Show when={props.jira}>{(jira) => <IssueChips keys={jira().chips.keysFor(row.path)} lookup={jira().chips.lookup} />}</Show>
+        <Show when={props.jira}>
+          {(jira) => <IssueChips keys={jira().chips.keysFor(row.path)} lookup={jira().chips.lookup} onSelect={(key) => jira().select(key)} />}
+        </Show>
         <Show when={branchMeta(row.path)}>
           {(meta) => (
             <span class="meta">
@@ -718,6 +720,15 @@ export function Sidebar(props: {
           <span class="st st-conflicted conflict-mark" role="img" aria-label={statusWord.conflicted} data-tip={statusWord.conflicted}>
             <Icon name={statusIcon.conflicted} />
           </span>
+        </Show>
+        <Show when={props.jira}>
+          {(jira) => (
+            <IssueChips
+              keys={jira().chips.keysFor(`${remote}/${row.path}`)}
+              lookup={jira().chips.lookup}
+              onSelect={(key) => jira().select(key)}
+            />
+          )}
         </Show>
       </NavRow>
     );
@@ -822,7 +833,15 @@ export function Sidebar(props: {
                           </span>
                           <span class="pull-number">#{pull.number}</span>
                           <span class="name">{pull.title}</span>
-                          <Show when={props.jira}>{(jira) => <IssueChips keys={jira().chips.keysFor(pullText(pull))} lookup={jira().chips.lookup} />}</Show>
+                          <Show when={props.jira}>
+                            {(jira) => (
+                              <IssueChips
+                                keys={jira().chips.keysFor(pullText(pull))}
+                                lookup={jira().chips.lookup}
+                                onSelect={(key) => jira().select(key)}
+                              />
+                            )}
+                          </Show>
                         </span>
                         <span class="pull-sub">
                           <AuthorBadge name={pull.author} />

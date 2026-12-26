@@ -1,11 +1,12 @@
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use reqwest::Method;
+use reqwest::{redirect::Policy, Client, Method, StatusCode, Url};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use yforge_core::{
-    JiraAssignableUser, JiraAuthMethod, JiraBoard, JiraBoardColumn, JiraComment, JiraIssue,
-    JiraIssueDetail, JiraKind, JiraProject, JiraSprint, JiraStatusCategory, JiraTransition,
+    JiraAssignableUser, JiraAttachment, JiraAuthMethod, JiraBoard, JiraBoardColumn,
+    JiraCapabilities, JiraComment, JiraIssue, JiraIssueDetail, JiraIssueList, JiraIssueUpdateInput,
+    JiraKind, JiraProject, JiraRemoteLink, JiraSprint, JiraStatusCategory, JiraTransition,
 };
 
 use crate::error::{PlatformError, Result};
@@ -14,15 +15,85 @@ use crate::paging::{collect, Chunk, Listing};
 
 const ACCEPT: &str = "application/json";
 const ISSUE_FIELDS: &str = "summary,status,issuetype,project,assignee,updated";
-const DETAIL_FIELDS: &str =
-    "summary,description,status,issuetype,priority,project,assignee,sprint,labels,parent,updated,comment";
+const DETAIL_FIELDS: &str = "summary,description,status,issuetype,priority,project,assignee,reporter,created,sprint,labels,parent,updated,comment,attachment";
 const ISSUE_PAGE: usize = 100;
 const KEYS_PER_LOOKUP: usize = 50;
 const PROJECT_PAGE: usize = 100;
 const MAX_PROJECT_PAGES: usize = 50;
 const MAX_BOARD_PAGES: usize = 20;
+pub(crate) const MAX_ATTACHMENT_BYTES: usize = 10 * 1024 * 1024;
+const ATTACHMENT_TIMEOUT: Duration = Duration::from_secs(30);
 const MY_ISSUES_JQL: &str =
     "assignee = currentUser() AND statusCategory != Done ORDER BY updated DESC";
+
+pub(crate) enum AttachmentFetch {
+    Downloaded {
+        bytes: Vec<u8>,
+        mime_type: Option<String>,
+    },
+    BrowserOnly {
+        url: String,
+    },
+}
+
+pub(crate) fn rest_capabilities() -> JiraCapabilities {
+    JiraCapabilities {
+        can_search: true,
+        can_comment: true,
+        can_transition: true,
+        can_edit_issue: true,
+        can_assign: true,
+        can_download_attachments: true,
+    }
+}
+
+pub(crate) fn escape_jql_string(text: &str) -> String {
+    text.replace('\\', "\\\\").replace('"', "\\\"")
+}
+
+pub(crate) fn build_search_jql(
+    query: Option<&str>,
+    project_key: Option<&str>,
+    jql: Option<&str>,
+) -> String {
+    if let Some(raw) = jql.map(str::trim).filter(|s| !s.is_empty()) {
+        return raw.to_owned();
+    }
+    let mut clauses = Vec::new();
+    if let Some(project) = project_key.map(str::trim).filter(|s| !s.is_empty()) {
+        let escaped = escape_jql_string(project);
+        clauses.push(format!("project = \"{escaped}\""));
+    }
+    if let Some(text) = query.map(str::trim).filter(|s| !s.is_empty()) {
+        let escaped = escape_jql_string(text);
+        clauses.push(format!("(summary ~ \"{escaped}\" OR text ~ \"{escaped}\")"));
+    }
+    if clauses.is_empty() {
+        MY_ISSUES_JQL.to_owned()
+    } else {
+        format!("{} ORDER BY updated DESC", clauses.join(" AND "))
+    }
+}
+
+fn origin_tuple(url: &Url) -> Option<(String, String, u16)> {
+    let scheme = url.scheme().to_ascii_lowercase();
+    if scheme != "http" && scheme != "https" {
+        return None;
+    }
+    let host = url.host_str()?.to_ascii_lowercase();
+    let port = url.port_or_known_default()?;
+    Some((scheme, host, port))
+}
+
+pub(crate) fn is_same_origin(candidate: &str, base: &str) -> bool {
+    let (Ok(cand), Ok(root)) = (Url::parse(candidate), Url::parse(base)) else {
+        return false;
+    };
+    match (origin_tuple(&cand), origin_tuple(&root)) {
+        (Some(a), Some(b)) => a == b,
+        _ => false,
+    }
+}
 
 fn unix_now() -> i64 {
     SystemTime::now()
@@ -41,6 +112,9 @@ pub(crate) struct JiraClient {
     agile: Http,
     kind: JiraKind,
     site: String,
+    api_origin: String,
+    token: String,
+    basic_user: Option<String>,
     connection_id: String,
     self_account_id: Option<String>,
 }
@@ -104,8 +178,62 @@ struct SprintRef {
 }
 
 #[derive(Deserialize)]
+struct RawParentFields {
+    summary: Option<String>,
+}
+
+#[derive(Deserialize)]
 struct ParentRef {
     key: String,
+    fields: Option<RawParentFields>,
+}
+
+#[derive(Deserialize)]
+struct RawReporter {
+    #[serde(rename = "displayName")]
+    display_name: Option<String>,
+    #[serde(rename = "avatarUrls")]
+    avatar_urls: Option<std::collections::HashMap<String, String>>,
+}
+
+#[derive(Deserialize)]
+struct RawAttachment {
+    #[serde(default)]
+    id: String,
+    #[serde(default)]
+    filename: String,
+    #[serde(rename = "mimeType")]
+    mime_type: Option<String>,
+    #[serde(default)]
+    size: u64,
+    author: Option<CommentAuthor>,
+    #[serde(default)]
+    created: String,
+    #[serde(default)]
+    content: String,
+    thumbnail: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct RawRemoteLinkIcon {
+    url16x16: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct RawRemoteLinkObject {
+    #[serde(default)]
+    url: String,
+    #[serde(default)]
+    title: String,
+    summary: Option<String>,
+    icon: Option<RawRemoteLinkIcon>,
+}
+
+#[derive(Deserialize)]
+struct RawRemoteLink {
+    id: Option<Value>,
+    relationship: Option<String>,
+    object: Option<RawRemoteLinkObject>,
 }
 
 #[derive(Deserialize)]
@@ -144,12 +272,16 @@ struct Fields {
     priority: Option<Named>,
     project: Option<ProjectKey>,
     assignee: Option<Assignee>,
+    reporter: Option<RawReporter>,
+    created: Option<String>,
     sprint: Option<SprintRef>,
     #[serde(default)]
     labels: Vec<String>,
     parent: Option<ParentRef>,
     updated: Option<String>,
     comment: Option<CommentContainer>,
+    #[serde(default)]
+    attachment: Vec<RawAttachment>,
 }
 
 #[derive(Deserialize)]
@@ -390,6 +522,37 @@ fn extract_body(value: Option<&Value>) -> (Option<String>, String) {
     }
 }
 
+#[derive(Deserialize)]
+pub(crate) struct RawPermissionEntry {
+    #[serde(rename = "havePermission", default)]
+    have_permission: bool,
+}
+
+#[derive(Deserialize)]
+struct RawPermissionsResponse {
+    #[serde(default)]
+    permissions: std::collections::HashMap<String, RawPermissionEntry>,
+}
+
+pub(crate) fn capabilities_from_permissions(
+    permissions: &std::collections::HashMap<String, RawPermissionEntry>,
+) -> JiraCapabilities {
+    let mut caps = rest_capabilities();
+    if let Some(entry) = permissions.get("EDIT_ISSUE") {
+        caps.can_edit_issue = entry.have_permission;
+    }
+    if let Some(entry) = permissions.get("ADD_COMMENTS") {
+        caps.can_comment = entry.have_permission;
+    }
+    if let Some(entry) = permissions.get("ASSIGN_ISSUES") {
+        caps.can_assign = entry.have_permission;
+    }
+    if let Some(entry) = permissions.get("TRANSITION_ISSUES") {
+        caps.can_transition = entry.have_permission;
+    }
+    caps
+}
+
 impl JiraClient {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
@@ -404,8 +567,8 @@ impl JiraClient {
         self_account_id: Option<String>,
     ) -> Result<Self> {
         let host = yforge_core::jira_site_host(site);
-        let (rest_base, agile_base, basic_user) = match (kind, auth_method) {
-            (JiraKind::Cloud, JiraAuthMethod::OauthCloud) => {
+        let (rest_base, agile_base, api_origin, basic_user) = match (kind, auth_method) {
+            (JiraKind::Cloud, JiraAuthMethod::OauthCloud | JiraAuthMethod::Oauth) => {
                 let cid = cloud_id.filter(|v| !v.is_empty()).ok_or_else(|| {
                     PlatformError::invalid("Jira Cloud OAuth connection is missing its cloud_id")
                 })?;
@@ -415,6 +578,7 @@ impl JiraClient {
                 (
                     format!("{root}/ex/jira/{cid}/rest/api/3"),
                     format!("{root}/ex/jira/{cid}/rest/agile/1.0"),
+                    root.to_owned(),
                     None,
                 )
             }
@@ -427,12 +591,14 @@ impl JiraClient {
                 (
                     format!("{site}/rest/api/3"),
                     format!("{site}/rest/agile/1.0"),
+                    site.to_owned(),
                     Some(email),
                 )
             }
             (JiraKind::DataCenter, _) => (
                 format!("{site}/rest/api/2"),
                 format!("{site}/rest/agile/1.0"),
+                site.to_owned(),
                 None,
             ),
         };
@@ -449,6 +615,9 @@ impl JiraClient {
             agile,
             kind,
             site: site.to_owned(),
+            api_origin,
+            token: token.to_owned(),
+            basic_user: basic_user.map(str::to_owned),
             connection_id: connection_id.to_owned(),
             self_account_id,
         })
@@ -612,6 +781,44 @@ impl JiraClient {
                     .collect()
             })
             .unwrap_or_default();
+        let reporter_name = fields
+            .reporter
+            .as_ref()
+            .and_then(|r| r.display_name.clone());
+        let reporter_avatar = fields.reporter.and_then(|r| {
+            r.avatar_urls.and_then(|urls| {
+                urls.get("48x48")
+                    .or_else(|| urls.get("32x32"))
+                    .or_else(|| urls.get("24x24"))
+                    .or_else(|| urls.values().next())
+                    .cloned()
+            })
+        });
+        let (parent_key, parent_summary) = match fields.parent {
+            Some(p) => (Some(p.key), p.fields.and_then(|f| f.summary)),
+            None => (None, None),
+        };
+        let updated_raw = fields.updated.unwrap_or_default();
+        let attachments = fields
+            .attachment
+            .into_iter()
+            .map(|att| {
+                let downloadable = !att.content.is_empty()
+                    && (is_same_origin(&att.content, &self.site)
+                        || is_same_origin(&att.content, &self.api_origin));
+                JiraAttachment {
+                    id: att.id,
+                    filename: att.filename,
+                    mime_type: att.mime_type,
+                    size_bytes: att.size,
+                    author_name: att.author.and_then(|a| a.display_name),
+                    created_at: (!att.created.is_empty()).then_some(att.created),
+                    content_url: att.content,
+                    thumbnail_url: att.thumbnail,
+                    downloadable,
+                }
+            })
+            .collect();
         let detail = JiraIssueDetail {
             connection_id: self.connection_id.clone(),
             web_url: format!("{}/browse/{}", self.site, issue.key),
@@ -631,11 +838,19 @@ impl JiraClient {
                 .as_ref()
                 .and_then(|a| a.account_id.clone().or_else(|| a.name.clone())),
             assignee: fields.assignee.and_then(|a| a.display_name),
+            reporter_name,
+            reporter_avatar,
+            created_at: fields.created,
+            updated_at_remote: (!updated_raw.is_empty()).then_some(updated_raw.clone()),
             sprint_id: fields.sprint.map(|s| s.id).or(sprint_id_override),
             board_id,
             labels: fields.labels,
-            parent_key: fields.parent.map(|p| p.key),
-            updated_at: fields.updated.unwrap_or_default(),
+            parent_key,
+            parent_summary,
+            attachments,
+            remote_links: Vec::new(),
+            capabilities: rest_capabilities(),
+            updated_at: updated_raw,
             synced_at: unix_now(),
         };
         (detail, comments)
@@ -815,6 +1030,28 @@ impl JiraClient {
         Ok(all)
     }
 
+    pub(crate) async fn issue_permissions(&self, issue_id: &str) -> Result<JiraCapabilities> {
+        let path = format!(
+            "/mypermissions?issueId={}&permissions=EDIT_ISSUE,ADD_COMMENTS,ASSIGN_ISSUES,TRANSITION_ISSUES",
+            encode(issue_id)
+        );
+        let value = match self
+            .http
+            .call(Method::GET, &path, None, &self.missing("permissions"))
+            .await
+        {
+            Ok(v) => v,
+            Err(
+                PlatformError::NotFound { .. }
+                | PlatformError::AuthFailed { .. }
+                | PlatformError::Api { status: 400, .. },
+            ) => return Ok(rest_capabilities()),
+            Err(error) => return Err(error),
+        };
+        let response: RawPermissionsResponse = self.http.decode(value)?;
+        Ok(capabilities_from_permissions(&response.permissions))
+    }
+
     pub(crate) async fn issue_detail(
         &self,
         key: &str,
@@ -825,7 +1062,13 @@ impl JiraClient {
             .call(Method::GET, &path, None, &self.missing("issue"))
             .await?;
         let issue: Issue = self.http.decode(value)?;
-        Ok(self.issue_detail_from(issue, None, None))
+        let (mut detail, comments) = self.issue_detail_from(issue, None, None);
+        if !detail.issue_id.is_empty() {
+            if let Ok(caps) = self.issue_permissions(&detail.issue_id).await {
+                detail.capabilities = caps;
+            }
+        }
+        Ok((detail, comments))
     }
 
     pub(crate) async fn issue_transitions(&self, key: &str) -> Result<Vec<JiraTransition>> {
@@ -952,5 +1195,588 @@ impl JiraClient {
                 })
             })
             .collect())
+    }
+
+    pub(crate) async fn search_issues(&self, jql: &str, limit: usize) -> Result<JiraIssueList> {
+        let clamped = limit.clamp(1, ISSUE_PAGE);
+        let page = self.search_page(jql, clamped, "").await?;
+        let total = page.total;
+        let has_more =
+            page.next_page_token.is_some() || total.is_some_and(|t| (page.issues.len() as u32) < t);
+        let issues = page
+            .issues
+            .into_iter()
+            .map(|issue| self.issue(issue))
+            .collect();
+        Ok(JiraIssueList {
+            issues,
+            total,
+            capped: has_more,
+        })
+    }
+
+    pub(crate) async fn remote_links(&self, key: &str) -> Result<Vec<JiraRemoteLink>> {
+        let path = format!("/issue/{}/remotelink", encode(key));
+        let value = match self
+            .http
+            .call(Method::GET, &path, None, &self.missing("remote links"))
+            .await
+        {
+            Ok(v) => v,
+            Err(PlatformError::NotFound { .. }) => return Ok(Vec::new()),
+            Err(error) => return Err(error),
+        };
+        let raw_links: Vec<RawRemoteLink> = self.http.decode(value)?;
+        Ok(raw_links
+            .into_iter()
+            .filter_map(|raw| {
+                let obj = raw.object?;
+                if obj.url.trim().is_empty() {
+                    return None;
+                }
+                let id = match raw.id {
+                    Some(Value::String(s)) => s,
+                    Some(Value::Number(n)) => n.to_string(),
+                    _ => obj.url.clone(),
+                };
+                Some(JiraRemoteLink {
+                    id,
+                    title: if obj.title.trim().is_empty() {
+                        obj.url.clone()
+                    } else {
+                        obj.title
+                    },
+                    url: obj.url,
+                    relationship: raw.relationship,
+                    icon_url: obj.icon.and_then(|i| i.url16x16),
+                    summary: obj.summary,
+                })
+            })
+            .collect())
+    }
+
+    pub(crate) async fn update_issue(
+        &self,
+        key: &str,
+        update: &JiraIssueUpdateInput,
+    ) -> Result<()> {
+        let mut fields = serde_json::Map::new();
+        if let Some(summary) = &update.summary {
+            let trimmed = summary.trim();
+            if trimmed.is_empty() {
+                return Err(PlatformError::invalid("issue summary cannot be empty"));
+            }
+            fields.insert("summary".to_owned(), json!(trimmed));
+        }
+        if let Some(description_text) = &update.description_text {
+            let body = match self.kind {
+                JiraKind::Cloud => text_to_adf(description_text),
+                JiraKind::DataCenter => Value::String(description_text.clone()),
+            };
+            fields.insert("description".to_owned(), body);
+        }
+        if let Some(priority_name) = &update.priority_name {
+            let trimmed = priority_name.trim();
+            if !trimmed.is_empty() {
+                fields.insert("priority".to_owned(), json!({ "name": trimmed }));
+            }
+        }
+        if let Some(labels) = &update.labels {
+            fields.insert("labels".to_owned(), json!(labels));
+        }
+        if fields.is_empty() {
+            return Err(PlatformError::invalid("no issue fields provided to update"));
+        }
+        let path = format!("/issue/{}", encode(key));
+        let body = json!({ "fields": Value::Object(fields) });
+        self.http
+            .call(Method::PUT, &path, Some(body), &self.missing("issue"))
+            .await?;
+        Ok(())
+    }
+
+    pub(crate) async fn download_attachment(
+        &self,
+        content_url: &str,
+        max_bytes: usize,
+    ) -> Result<AttachmentFetch> {
+        let trimmed = content_url.trim();
+        let parsed =
+            Url::parse(trimmed).map_err(|_| PlatformError::invalid("attachment URL is invalid"))?;
+        if !matches!(parsed.scheme(), "http" | "https") {
+            return Err(PlatformError::invalid(
+                "attachment URL must use http or https",
+            ));
+        }
+        let same_origin =
+            is_same_origin(trimmed, &self.site) || is_same_origin(trimmed, &self.api_origin);
+        if !same_origin {
+            return Ok(AttachmentFetch::BrowserOnly {
+                url: trimmed.to_owned(),
+            });
+        }
+
+        let client = Client::builder()
+            .timeout(ATTACHMENT_TIMEOUT)
+            .redirect(Policy::none())
+            .build()
+            .map_err(|error| PlatformError::Network {
+                host: self.http.host().to_owned(),
+                detail: error.to_string(),
+            })?;
+        let mut request = client.get(trimmed);
+        request = match &self.basic_user {
+            Some(user) => request.basic_auth(user, Some(&self.token)),
+            None => request.bearer_auth(&self.token),
+        };
+        let mut response = request
+            .send()
+            .await
+            .map_err(|error| PlatformError::Network {
+                host: self.http.host().to_owned(),
+                detail: if error.is_timeout() {
+                    "attachment download timed out".to_owned()
+                } else if error.is_connect() {
+                    "could not connect to download attachment".to_owned()
+                } else {
+                    "attachment download failed".to_owned()
+                },
+            })?;
+        let status = response.status();
+        if status.is_redirection() {
+            return Ok(AttachmentFetch::BrowserOnly {
+                url: trimmed.to_owned(),
+            });
+        }
+        if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {
+            return Err(PlatformError::AuthFailed {
+                host: self.http.host().to_owned(),
+                detail: "permission denied downloading attachment".to_owned(),
+            });
+        }
+        if status == StatusCode::NOT_FOUND {
+            return Err(PlatformError::NotFound {
+                detail: self.missing("attachment"),
+            });
+        }
+        if !status.is_success() {
+            return Err(PlatformError::Api {
+                host: self.http.host().to_owned(),
+                status: status.as_u16(),
+                detail: format!("attachment download returned HTTP {}", status.as_u16()),
+            });
+        }
+        if let Some(len) = response.content_length() {
+            if len > max_bytes as u64 {
+                return Err(PlatformError::invalid(format!(
+                    "attachment exceeds the {max_bytes}-byte download limit"
+                )));
+            }
+        }
+        let mime_type = response
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.split(';').next())
+            .map(|v| v.trim().to_owned())
+            .filter(|v| !v.is_empty());
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response
+            .chunk()
+            .await
+            .map_err(|error| PlatformError::Network {
+                host: self.http.host().to_owned(),
+                detail: if error.is_timeout() {
+                    "attachment download timed out".to_owned()
+                } else {
+                    "attachment stream interrupted".to_owned()
+                },
+            })?
+        {
+            if bytes.len().saturating_add(chunk.len()) > max_bytes {
+                return Err(PlatformError::invalid(format!(
+                    "attachment exceeds the {max_bytes}-byte download limit"
+                )));
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        Ok(AttachmentFetch::Downloaded { bytes, mime_type })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+
+    use serde_json::json;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+    use yforge_core::{JiraAuthMethod, JiraIssueUpdateInput, JiraKind};
+
+    use super::{build_search_jql, is_same_origin, AttachmentFetch, Issue, JiraClient};
+
+    async fn serve_once(
+        status: &str,
+        headers: &str,
+        body: Vec<u8>,
+    ) -> (String, tokio::task::JoinHandle<String>) {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let url = format!("http://127.0.0.1:{}", addr.port());
+        let status = status.to_owned();
+        let headers = headers.to_owned();
+        let handle = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut buf = vec![0u8; 8192];
+            let read = stream.read(&mut buf).await.unwrap_or(0);
+            let req = String::from_utf8_lossy(&buf[..read]).into_owned();
+            let reply_head = format!(
+                "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n{headers}\r\n",
+                body.len()
+            );
+            let _ = stream.write_all(reply_head.as_bytes()).await;
+            let _ = stream.write_all(&body).await;
+            let _ = stream.shutdown().await;
+            req
+        });
+        (url, handle)
+    }
+
+    #[test]
+    fn build_search_jql_escapes_text_and_respects_explicit_jql() {
+        assert_eq!(
+            build_search_jql(Some("foo"), Some("PROJ"), Some("status = Open")),
+            "status = Open"
+        );
+        assert_eq!(
+            build_search_jql(Some("bad \"quote\""), Some("APP"), None),
+            "project = \"APP\" AND (summary ~ \"bad \\\"quote\\\"\" OR text ~ \"bad \\\"quote\\\"\") ORDER BY updated DESC"
+        );
+        assert_eq!(
+            build_search_jql(None, None, None),
+            "assignee = currentUser() AND statusCategory != Done ORDER BY updated DESC"
+        );
+    }
+
+    #[test]
+    fn same_origin_checks_scheme_host_and_port() {
+        assert!(is_same_origin(
+            "https://acme.atlassian.net/rest/api/3/attachment/content/1",
+            "https://acme.atlassian.net"
+        ));
+        assert!(!is_same_origin(
+            "https://evil.example.com/file",
+            "https://acme.atlassian.net"
+        ));
+        assert!(!is_same_origin(
+            "http://acme.atlassian.net/file",
+            "https://acme.atlassian.net"
+        ));
+        assert!(!is_same_origin(
+            "https://acme.atlassian.net:8443/file",
+            "https://acme.atlassian.net"
+        ));
+    }
+
+    #[test]
+    fn issue_detail_from_populates_reporter_parent_timestamps_attachments_and_capabilities() {
+        let client = JiraClient::new(
+            JiraKind::DataCenter,
+            JiraAuthMethod::Pat,
+            "https://jira.example.com",
+            None,
+            None,
+            None,
+            "secret-pat",
+            "conn-1",
+            None,
+        )
+        .unwrap();
+        let issue: Issue = serde_json::from_value(json!({
+            "id": "100",
+            "key": "APP-7",
+            "fields": {
+                "summary": "Ship feature",
+                "status": { "id": "3", "name": "In Progress", "statusCategory": { "key": "indeterminate" } },
+                "issuetype": { "name": "Story" },
+                "priority": { "name": "High" },
+                "project": { "key": "APP" },
+                "reporter": { "displayName": "Alice", "avatarUrls": { "48x48": "https://jira.example.com/avatar.png" } },
+                "created": "2026-01-01T10:00:00.000+0000",
+                "updated": "2026-01-02T11:00:00.000+0000",
+                "labels": ["backend", "urgent"],
+                "parent": { "key": "APP-1", "fields": { "summary": "Epic root" } },
+                "attachment": [
+                    {
+                        "id": "11",
+                        "filename": "spec.pdf",
+                        "mimeType": "application/pdf",
+                        "size": 1024,
+                        "author": { "displayName": "Bob" },
+                        "created": "2026-01-01T12:00:00.000+0000",
+                        "content": "https://jira.example.com/secure/attachment/11/spec.pdf"
+                    },
+                    {
+                        "id": "12",
+                        "filename": "ext.png",
+                        "content": "https://cdn.other.example/ext.png"
+                    }
+                ]
+            }
+        }))
+        .unwrap();
+        let (detail, _) = client.issue_detail_from(issue, None, None);
+        assert_eq!(detail.reporter_name.as_deref(), Some("Alice"));
+        assert_eq!(
+            detail.reporter_avatar.as_deref(),
+            Some("https://jira.example.com/avatar.png")
+        );
+        assert_eq!(
+            detail.created_at.as_deref(),
+            Some("2026-01-01T10:00:00.000+0000")
+        );
+        assert_eq!(
+            detail.updated_at_remote.as_deref(),
+            Some("2026-01-02T11:00:00.000+0000")
+        );
+        assert_eq!(detail.parent_key.as_deref(), Some("APP-1"));
+        assert_eq!(detail.parent_summary.as_deref(), Some("Epic root"));
+        assert_eq!(detail.labels, vec!["backend", "urgent"]);
+        assert_eq!(detail.attachments.len(), 2);
+        assert!(detail.attachments[0].downloadable);
+        assert!(!detail.attachments[1].downloadable);
+        assert!(detail.capabilities.can_edit_issue);
+        assert!(detail.capabilities.can_download_attachments);
+    }
+
+    #[tokio::test]
+    async fn download_attachment_allows_same_origin_and_refuses_cross_origin_or_redirect_leaks() {
+        let (origin, handle) = serve_once(
+            "200 OK",
+            "Content-Type: text/plain; charset=utf-8\r\n",
+            b"hello attachment".to_vec(),
+        )
+        .await;
+        let client = JiraClient::new(
+            JiraKind::DataCenter,
+            JiraAuthMethod::Pat,
+            &origin,
+            None,
+            None,
+            None,
+            "super-secret-token",
+            "conn-1",
+            None,
+        )
+        .unwrap();
+        let ok = client
+            .download_attachment(&format!("{origin}/att/1"), 1024)
+            .await
+            .unwrap();
+        let req = handle.await.unwrap();
+        assert!(req.contains("Bearer super-secret-token"));
+        match ok {
+            AttachmentFetch::Downloaded { bytes, mime_type } => {
+                assert_eq!(bytes, b"hello attachment");
+                assert_eq!(mime_type.as_deref(), Some("text/plain"));
+            }
+            AttachmentFetch::BrowserOnly { .. } => panic!("expected downloaded payload"),
+        }
+
+        let cross_hit = Arc::new(AtomicBool::new(false));
+        let cross_listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let cross_addr = cross_listener.local_addr().unwrap();
+        let cross_url = format!("http://127.0.0.1:{}/secret", cross_addr.port());
+        let hit_flag = Arc::clone(&cross_hit);
+        tokio::spawn(async move {
+            if let Ok((mut s, _)) = cross_listener.accept().await {
+                hit_flag.store(true, Ordering::SeqCst);
+                let _ = s.shutdown().await;
+            }
+        });
+        let cross = client.download_attachment(&cross_url, 1024).await.unwrap();
+        assert!(matches!(cross, AttachmentFetch::BrowserOnly { .. }));
+        assert!(!cross_hit.load(Ordering::SeqCst));
+
+        let (redir_origin, redir_handle) = serve_once(
+            "302 Found",
+            &format!("Location: {cross_url}\r\n"),
+            Vec::new(),
+        )
+        .await;
+        let redir_client = JiraClient::new(
+            JiraKind::DataCenter,
+            JiraAuthMethod::Pat,
+            &redir_origin,
+            None,
+            None,
+            None,
+            "super-secret-token",
+            "conn-1",
+            None,
+        )
+        .unwrap();
+        let redir = redir_client
+            .download_attachment(&format!("{redir_origin}/att/2"), 1024)
+            .await
+            .unwrap();
+        let _ = redir_handle.await.unwrap();
+        assert!(matches!(redir, AttachmentFetch::BrowserOnly { .. }));
+        assert!(!cross_hit.load(Ordering::SeqCst));
+    }
+
+    #[tokio::test]
+    async fn download_attachment_rejects_oversized_payload() {
+        let (origin, handle) = serve_once(
+            "200 OK",
+            "Content-Type: application/octet-stream\r\n",
+            vec![0u8; 64],
+        )
+        .await;
+        let client = JiraClient::new(
+            JiraKind::DataCenter,
+            JiraAuthMethod::Pat,
+            &origin,
+            None,
+            None,
+            None,
+            "secret-pat",
+            "conn-1",
+            None,
+        )
+        .unwrap();
+        let err = client
+            .download_attachment(&format!("{origin}/att/big"), 16)
+            .await
+            .err()
+            .expect("expected size cap error");
+        let _ = handle.await.unwrap();
+        assert!(err.to_string().contains("limit"));
+    }
+
+    #[tokio::test]
+    async fn remote_links_and_update_issue_match_cloud_and_dc_contracts() {
+        let (links_origin, links_handle) = serve_once(
+            "200 OK",
+            "Content-Type: application/json\r\n",
+            serde_json::to_vec(&json!([{
+                "id": 42,
+                "relationship": "mentioned in",
+                "object": {
+                    "url": "https://docs.example.com/rfc",
+                    "title": "RFC 12",
+                    "summary": "Design doc",
+                    "icon": { "url16x16": "https://docs.example.com/icon.png" }
+                }
+            }]))
+            .unwrap(),
+        )
+        .await;
+        let dc = JiraClient::new(
+            JiraKind::DataCenter,
+            JiraAuthMethod::Pat,
+            &links_origin,
+            None,
+            None,
+            None,
+            "dc-pat",
+            "conn-dc",
+            None,
+        )
+        .unwrap();
+        let links = dc.remote_links("APP-1").await.unwrap();
+        let _ = links_handle.await.unwrap();
+        assert_eq!(links.len(), 1);
+        assert_eq!(links[0].id, "42");
+        assert_eq!(links[0].title, "RFC 12");
+
+        let (upd_origin, upd_handle) = serve_once("204 No Content", "", Vec::new()).await;
+        let cloud = JiraClient::new(
+            JiraKind::Cloud,
+            JiraAuthMethod::ApiToken,
+            &upd_origin,
+            None,
+            None,
+            Some("dev@example.com"),
+            "cloud-tok",
+            "conn-cloud",
+            None,
+        )
+        .unwrap();
+        cloud
+            .update_issue(
+                "APP-1",
+                &JiraIssueUpdateInput {
+                    summary: Some("Updated".to_owned()),
+                    description_text: Some("Body".to_owned()),
+                    priority_name: Some("Medium".to_owned()),
+                    labels: Some(vec!["one".to_owned()]),
+                    client_op_id: None,
+                },
+            )
+            .await
+            .unwrap();
+        let req = upd_handle.await.unwrap();
+        assert!(req.starts_with("PUT /rest/api/3/issue/APP-1 "));
+        assert!(req.contains("\"type\":\"doc\""));
+        assert!(req.contains("\"summary\":\"Updated\""));
+        assert!(req.contains("\"name\":\"Medium\""));
+    }
+
+    #[tokio::test]
+    async fn issue_permissions_and_dc_assign_match_rest_contracts() {
+        let (perm_origin, perm_handle) = serve_once(
+            "200 OK",
+            "Content-Type: application/json\r\n",
+            serde_json::to_vec(&json!({
+                "permissions": {
+                    "EDIT_ISSUE": { "havePermission": false },
+                    "ADD_COMMENTS": { "havePermission": true },
+                    "ASSIGN_ISSUES": { "havePermission": false },
+                    "TRANSITION_ISSUES": { "havePermission": true }
+                }
+            }))
+            .unwrap(),
+        )
+        .await;
+        let dc = JiraClient::new(
+            JiraKind::DataCenter,
+            JiraAuthMethod::Pat,
+            &perm_origin,
+            None,
+            None,
+            None,
+            "dc-pat",
+            "conn-dc",
+            None,
+        )
+        .unwrap();
+        let caps = dc.issue_permissions("10001").await.unwrap();
+        let perm_req = perm_handle.await.unwrap();
+        assert!(perm_req.starts_with("GET /rest/api/2/mypermissions?issueId=10001"));
+        assert!(!caps.can_edit_issue);
+        assert!(caps.can_comment);
+        assert!(!caps.can_assign);
+        assert!(caps.can_transition);
+
+        let (assign_origin, assign_handle) = serve_once("204 No Content", "", Vec::new()).await;
+        let dc_assign = JiraClient::new(
+            JiraKind::DataCenter,
+            JiraAuthMethod::Pat,
+            &assign_origin,
+            None,
+            None,
+            None,
+            "dc-pat",
+            "conn-dc",
+            None,
+        )
+        .unwrap();
+        dc_assign.assign_issue("APP-1", Some("jdoe")).await.unwrap();
+        let assign_req = assign_handle.await.unwrap();
+        assert!(assign_req.starts_with("PUT /rest/api/2/issue/APP-1/assignee "));
+        assert!(assign_req.contains("\"name\":\"jdoe\""));
+        assert!(!assign_req.contains("accountId"));
     }
 }

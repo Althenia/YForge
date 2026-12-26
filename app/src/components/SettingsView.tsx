@@ -884,7 +884,7 @@ export function SettingsView(props: { section: string }) {
             <PlatformSettings />
           </Match>
           <Match when={section() === "jira"}>
-            <JiraSettings />
+            <JiraSettings onManageIntegrations={() => app.openSettings("platforms")} />
           </Match>
           <Match when={section() === "git-hosts"}>
             <GitHostsSettings />

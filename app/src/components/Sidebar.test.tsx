@@ -637,6 +637,14 @@ const site = (overrides: Partial<JiraConnection> = {}): JiraConnection => ({
   enabled: true,
   last_synced_at: null,
   sync_error: null,
+  capabilities: {
+    can_search: true,
+    can_comment: true,
+    can_transition: true,
+    can_edit_issue: true,
+    can_assign: true,
+    can_download_attachments: true,
+  },
   created_at: 1,
   ...overrides,
 });
@@ -673,7 +681,7 @@ function mountJira(connections: JiraConnection[], issues: Record<string, JiraIss
   );
   return mount(selection, shape, testUiPrefs(), (calls) => ({
     state: createJiraIssues(),
-    chips: createIssueChips(() => shape.branches),
+    chips: createIssueChips(() => [...shape.branches, ...(shape.remote_branches ?? [])]),
     openSettings: () => calls.push(["jira-settings"]),
     openBoard: () => calls.push(["jira-board"]),
     select: (key, connectionId) => calls.push(["jira-select", key, connectionId]),
@@ -796,17 +804,35 @@ describe("sidebar Jira issues", () => {
     expect(names(issuesSection(host) as HTMLElement)).toEqual(["ABC-9 Cookie banner copy, In Progress"]);
   });
 
-  it("marks an issue key in a branch name with a chip that carries the summary and status", async () => {
-    const shape = { ...snapshot, branches: ["fix/ABC-142-retry-login", "main"] } as RepoSnapshot;
-    const { host } = mountJira([site()], { j1: [] }, shape);
+  it("marks an issue key in local and remote branch names with interactive chips that open the issue inspector", async () => {
+    const shape = {
+      ...snapshot,
+      branches: ["fix/ABC-142-retry-login", "main"],
+      remote_branches: ["origin/feature/ABC-142-retry", "origin/main"],
+      remotes: ["origin"],
+    } as RepoSnapshot;
+    const { host, calls } = mountJira([site()], { j1: [] }, shape);
     await flush(80);
 
-    const row = host.querySelector('[data-nav="branch:fix/ABC-142-retry-login"]') as HTMLElement;
-    const chip = row.querySelector(".chip.key") as HTMLElement;
-    expect(chip.textContent).toBe("ABC-142");
-    expect(chip.querySelector(".mono")).not.toBeNull();
-    expect(chip.getAttribute("data-tip")).toBe("ABC-142 · Retry login · In Progress");
+    const localRow = host.querySelector('[data-nav="branch:fix/ABC-142-retry-login"]') as HTMLElement;
+    const localChip = localRow.querySelector("button.chip.key") as HTMLButtonElement;
+    expect(localChip).not.toBeNull();
+    expect(localChip.textContent).toBe("ABC-142");
+    expect(localChip.querySelector(".mono")).not.toBeNull();
+    expect(localChip.getAttribute("data-tip")).toBe("ABC-142 · Retry login · In Progress");
     expect(host.querySelector('[data-nav="branch:main"] .chip.key')).toBeNull();
+
+    localChip.click();
+    await flush();
+    expect(calls).toContainEqual(["jira-select", "ABC-142", undefined]);
+
+    const remoteRow = host.querySelector('[data-nav="remote:origin/feature/ABC-142-retry"]') as HTMLElement;
+    const remoteChip = remoteRow?.querySelector("button.chip.key") as HTMLButtonElement | null;
+    expect(remoteChip).not.toBeNull();
+    expect(remoteChip?.textContent).toBe("ABC-142");
+    remoteChip?.click();
+    await flush();
+    expect(calls.filter((call) => call[0] === "jira-select" && call[1] === "ABC-142")).toHaveLength(2);
   });
 });
 

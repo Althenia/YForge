@@ -43,7 +43,9 @@ import { createRepositories } from "../state/repositories";
 
 function jiraAuthLabel(method: JiraConnection["auth_method"]): string {
   switch (method) {
+    case "mcp_oauth":
     case "oauth_cloud":
+    case "oauth":
       return "Atlassian OAuth";
     case "oauth_dc":
       return "OAuth 2.0";

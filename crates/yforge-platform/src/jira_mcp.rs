@@ -3,6 +3,7 @@ use std::path::Path;
 
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use yforge_core::{AtlassianOAuthStage, CancelToken};
 
 use crate::error::{PlatformError, Result};
@@ -25,7 +26,15 @@ const AUTHORIZE_PATH: &str = "/authorize";
 const TOKEN_PATH: &str = "/oauth/token";
 const REQUIRED_SCOPE: &str = "read:jira:agent-interface";
 const OFFLINE_SCOPE: &str = "offline_access";
-const REQUESTED_SCOPES: &str = "read:jira:agent-interface offline_access";
+const CANONICAL_MCP_SCOPES: &[&str] = &[
+    "read:me",
+    "read:account",
+    "offline_access",
+    "email",
+    "read:jira:agent-interface",
+    "write:jira:agent-interface",
+    "search:jira:agent-interface",
+];
 const TOKEN_AUTH_METHOD: &str = "client_secret_post";
 const CALLBACK_PATH: &str = "/oauth/callback";
 const CLIENT_NAME: &str = "YForge";
@@ -37,6 +46,204 @@ pub struct JiraMcpIssue {
     pub key: String,
     pub summary: String,
     pub status: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct JiraMcpUser {
+    pub account_id: String,
+    pub display_name: String,
+    #[serde(default)]
+    pub email: Option<String>,
+    #[serde(default)]
+    pub avatar_url: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct JiraMcpSiteResource {
+    pub cloud_id: String,
+    pub url: String,
+    pub name: String,
+    #[serde(default)]
+    pub avatar_url: Option<String>,
+    #[serde(default)]
+    pub scopes: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct JiraMcpCapabilities {
+    #[serde(default)]
+    pub can_search: bool,
+    #[serde(default)]
+    pub can_comment: bool,
+    #[serde(default)]
+    pub can_transition: bool,
+    #[serde(default)]
+    pub can_edit_issue: bool,
+    #[serde(default)]
+    pub can_assign: bool,
+    #[serde(default)]
+    pub can_download_attachments: bool,
+    #[serde(default)]
+    pub available_tools: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct JiraMcpConnectResult {
+    pub user: JiraMcpUser,
+    pub sites: Vec<JiraMcpSiteResource>,
+    pub capabilities: JiraMcpCapabilities,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct JiraMcpAccountSummary {
+    pub account_id: String,
+    pub display_name: String,
+    #[serde(default)]
+    pub email: Option<String>,
+    #[serde(default)]
+    pub avatar_url: Option<String>,
+    pub sites: Vec<JiraMcpSiteResource>,
+    pub capabilities: JiraMcpCapabilities,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct JiraMcpAttachment {
+    pub id: String,
+    pub filename: String,
+    pub mime_type: String,
+    pub size_bytes: u64,
+    #[serde(default)]
+    pub author_name: Option<String>,
+    pub created_at: String,
+    #[serde(default)]
+    pub content_url: Option<String>,
+    #[serde(default)]
+    pub thumbnail_url: Option<String>,
+    pub downloadable: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct JiraMcpComment {
+    pub id: String,
+    pub author_name: String,
+    #[serde(default)]
+    pub author_account_id: Option<String>,
+    #[serde(default)]
+    pub author_avatar: Option<String>,
+    #[serde(default)]
+    pub body_adf: Option<Value>,
+    pub body_text: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct JiraMcpIssueSummary {
+    pub key: String,
+    pub summary: String,
+    pub status: String,
+    pub status_category: String,
+    pub issue_type: String,
+    pub project: String,
+    #[serde(default)]
+    pub assignee: Option<String>,
+    pub updated_at: String,
+    pub web_url: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct JiraMcpIssueDetail {
+    pub key: String,
+    pub summary: String,
+    #[serde(default)]
+    pub description_adf: Option<Value>,
+    pub description_text: String,
+    pub status: String,
+    pub status_category: String,
+    pub issue_type: String,
+    pub project_key: String,
+    #[serde(default)]
+    pub priority: Option<String>,
+    #[serde(default)]
+    pub assignee_name: Option<String>,
+    #[serde(default)]
+    pub assignee_account_id: Option<String>,
+    #[serde(default)]
+    pub assignee_avatar: Option<String>,
+    #[serde(default)]
+    pub reporter_name: Option<String>,
+    #[serde(default)]
+    pub reporter_avatar: Option<String>,
+    #[serde(default)]
+    pub created_at: Option<String>,
+    #[serde(default)]
+    pub updated_at: Option<String>,
+    #[serde(default)]
+    pub labels: Vec<String>,
+    #[serde(default)]
+    pub parent_key: Option<String>,
+    #[serde(default)]
+    pub parent_summary: Option<String>,
+    #[serde(default)]
+    pub attachments: Vec<JiraMcpAttachment>,
+    #[serde(default)]
+    pub comments: Vec<JiraMcpComment>,
+    pub web_url: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct JiraMcpSearchResult {
+    pub issues: Vec<JiraMcpIssueSummary>,
+    #[serde(default)]
+    pub next_page_token: Option<String>,
+    #[serde(default)]
+    pub total: Option<u32>,
+    pub is_last: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct JiraMcpProject {
+    #[serde(default)]
+    pub id: Option<String>,
+    pub key: String,
+    pub name: String,
+    #[serde(default)]
+    pub avatar_url: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct JiraMcpTransition {
+    pub id: String,
+    pub name: String,
+    pub to_status: String,
+    pub to_category: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct JiraMcpRemoteLink {
+    pub id: String,
+    pub title: String,
+    pub url: String,
+    #[serde(default)]
+    pub relationship: Option<String>,
+    #[serde(default)]
+    pub icon_url: Option<String>,
+    #[serde(default)]
+    pub summary: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct JiraMcpIssueEditInput {
+    #[serde(default)]
+    pub summary: Option<String>,
+    #[serde(default)]
+    pub description_text: Option<String>,
+    #[serde(default)]
+    pub priority_name: Option<String>,
+    #[serde(default)]
+    pub labels: Option<Vec<String>>,
+    #[serde(default)]
+    pub assignee_account_id: Option<String>,
 }
 
 #[derive(Clone)]
@@ -135,6 +342,7 @@ struct DiscoveredEndpoints {
     registration_endpoint: String,
     authorization_endpoint: String,
     token_endpoint: String,
+    requested_scopes: String,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -174,7 +382,7 @@ impl McpClientRegistration {
             && !self.secret_expired(now_ms() / 1000)
     }
 
-    fn matches_conn(&self, conn: &McpConnectionRecord) -> bool {
+    fn matches_conn(&self, conn: &McpAccountRecord) -> bool {
         self.issuer == conn.issuer
             && self.resource == conn.resource
             && self.client_id == conn.client_id
@@ -187,7 +395,7 @@ impl McpClientRegistration {
 }
 
 #[derive(Clone, Serialize, Deserialize)]
-struct McpConnectionRecord {
+struct LegacyMcpConnectionRecord {
     site: String,
     cloud_id: String,
     issuer: String,
@@ -202,11 +410,52 @@ struct McpConnectionRecord {
     scopes: String,
 }
 
-impl McpConnectionRecord {
+#[derive(Clone, Serialize, Deserialize)]
+struct McpAccountRecord {
+    user: JiraMcpUser,
+    sites: Vec<JiraMcpSiteResource>,
+    #[serde(default)]
+    capabilities: JiraMcpCapabilities,
+    issuer: String,
+    resource: String,
+    client_id: String,
+    token_endpoint: String,
+    access_token: String,
+    #[serde(default)]
+    refresh_token: Option<String>,
+    #[serde(default)]
+    expires_at: Option<i64>,
+    scopes: String,
+}
+
+impl McpAccountRecord {
     fn expired(&self, now: i64) -> bool {
         self.expires_at
             .is_some_and(|expires_at| expires_at.saturating_sub(EXPIRY_BUFFER_MS) <= now)
     }
+
+    fn primary_site(&self) -> Option<&JiraMcpSiteResource> {
+        self.sites.first()
+    }
+
+    fn summary(&self) -> JiraMcpAccountSummary {
+        JiraMcpAccountSummary {
+            account_id: self.user.account_id.clone(),
+            display_name: self.user.display_name.clone(),
+            email: self.user.email.clone(),
+            avatar_url: self.user.avatar_url.clone(),
+            sites: self.sites.clone(),
+            capabilities: self.capabilities.clone(),
+        }
+    }
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+struct McpAccountIndex {
+    #[serde(default)]
+    account_ids: Vec<String>,
+    #[serde(default)]
+    active_account_id: Option<String>,
 }
 
 #[cfg(test)]
@@ -253,12 +502,24 @@ fn profile_key(dir: &Path) -> Result<String> {
     Ok(base64url_encode(&sha256(&input)))
 }
 
+fn encode_account_key(account_id: &str) -> String {
+    base64url_encode(&sha256(account_id.as_bytes()))
+}
+
 fn reg_key(profile: &str) -> String {
     format!("jira.mcp.reg.{profile}")
 }
 
-fn conn_key(profile: &str) -> String {
+fn legacy_conn_key(profile: &str) -> String {
     format!("jira.mcp.conn.{profile}")
+}
+
+fn account_conn_key(profile: &str, account_id: &str) -> String {
+    format!("jira.mcp.conn.{profile}.{}", encode_account_key(account_id))
+}
+
+fn index_key(profile: &str) -> String {
+    format!("jira.mcp.index.{profile}")
 }
 
 fn lock_key(profile: &str) -> String {
@@ -267,6 +528,24 @@ fn lock_key(profile: &str) -> String {
 
 fn has_scope(scope_str: &str, wanted: &str) -> bool {
     scope_str.split_whitespace().any(|item| item == wanted)
+}
+
+fn select_requested_scopes(scopes_supported: Option<&[String]>) -> Result<String> {
+    let Some(supported) = scopes_supported else {
+        return Ok(CANONICAL_MCP_SCOPES.join(" "));
+    };
+    let has = |name: &str| supported.iter().any(|s| s == name);
+    if !has(REQUIRED_SCOPE) || !has(OFFLINE_SCOPE) {
+        return Err(PlatformError::invalid(
+            "protected resource metadata does not advertise the required Jira MCP scopes",
+        ));
+    }
+    let chosen: Vec<&str> = CANONICAL_MCP_SCOPES
+        .iter()
+        .copied()
+        .filter(|scope| has(scope))
+        .collect();
+    Ok(chosen.join(" "))
 }
 
 fn validate_issuer(issuer: &str, auth_origin: &str) -> Result<(String, String)> {
@@ -435,14 +714,7 @@ async fn discover_endpoints(
             "protected resource metadata did not match the expected Atlassian MCP resource",
         ));
     }
-    if let Some(scopes) = pr_meta.scopes_supported {
-        if !scopes.iter().any(|s| s == REQUIRED_SCOPE) || !scopes.iter().any(|s| s == OFFLINE_SCOPE)
-        {
-            return Err(PlatformError::invalid(
-                "protected resource metadata does not advertise the required Jira MCP scopes",
-            ));
-        }
-    }
+    let requested_scopes = select_requested_scopes(pr_meta.scopes_supported.as_deref())?;
     let (issuer, issuer_segment) = pr_meta
         .authorization_servers
         .iter()
@@ -509,6 +781,7 @@ async fn discover_endpoints(
         registration_endpoint,
         authorization_endpoint,
         token_endpoint,
+        requested_scopes,
     })
 }
 
@@ -527,7 +800,7 @@ async fn register_client(
         "grant_types": ["authorization_code", "refresh_token"],
         "response_types": ["code"],
         "token_endpoint_auth_method": TOKEN_AUTH_METHOD,
-        "scope": REQUESTED_SCOPES,
+        "scope": discovered.requested_scopes,
     }))
     .map_err(|_| PlatformError::invalid("failed encoding client registration request"))?;
     let response = http
@@ -590,7 +863,9 @@ async fn register_client(
         authorization_endpoint: discovered.authorization_endpoint.clone(),
         registration_endpoint: discovered.registration_endpoint.clone(),
         token_endpoint_auth_method: TOKEN_AUTH_METHOD.to_owned(),
-        scopes: reply.scope.unwrap_or_else(|| REQUESTED_SCOPES.to_owned()),
+        scopes: reply
+            .scope
+            .unwrap_or_else(|| discovered.requested_scopes.clone()),
         redirect_uri: redirect_uri.to_owned(),
     };
     if registration.secret_expired(now_ms() / 1000) {
@@ -690,13 +965,35 @@ fn save_registration(
         .map_err(host_cred_error)
 }
 
-fn load_connection(
-    service: &PlatformService,
-    profile: &str,
-) -> Result<Option<McpConnectionRecord>> {
+fn load_index(service: &PlatformService, profile: &str) -> Result<McpAccountIndex> {
     let Some(raw) = service
         .atlassian_secrets
-        .get(&conn_key(profile))
+        .get(&index_key(profile))
+        .map_err(host_cred_error)?
+    else {
+        return Ok(McpAccountIndex::default());
+    };
+    Ok(serde_json::from_str(&raw).unwrap_or_default())
+}
+
+fn save_index(service: &PlatformService, profile: &str, index: &McpAccountIndex) -> Result<()> {
+    let json = serde_json::to_string(index).map_err(|_| PlatformError::Secrets {
+        detail: "failed encoding Jira MCP account index".to_owned(),
+    })?;
+    service
+        .atlassian_secrets
+        .set(&index_key(profile), &json)
+        .map_err(host_cred_error)
+}
+
+fn load_account_record(
+    service: &PlatformService,
+    profile: &str,
+    account_id: &str,
+) -> Result<Option<McpAccountRecord>> {
+    let Some(raw) = service
+        .atlassian_secrets
+        .get(&account_conn_key(profile, account_id))
         .map_err(host_cred_error)?
     else {
         return Ok(None);
@@ -704,36 +1001,96 @@ fn load_connection(
     serde_json::from_str(&raw)
         .map(Some)
         .map_err(|_| PlatformError::Secrets {
-            detail: "stored Jira MCP connection is unreadable; reconnect Jira".to_owned(),
+            detail: "stored Jira MCP account connection is unreadable; reconnect Jira".to_owned(),
         })
 }
 
-fn save_connection(
+fn save_account_record(
     service: &PlatformService,
     profile: &str,
-    connection: &McpConnectionRecord,
+    record: &McpAccountRecord,
 ) -> Result<()> {
-    let json = serde_json::to_string(connection).map_err(|_| PlatformError::Secrets {
-        detail: "failed encoding Jira MCP connection".to_owned(),
+    let json = serde_json::to_string(record).map_err(|_| PlatformError::Secrets {
+        detail: "failed encoding Jira MCP account connection".to_owned(),
     })?;
     service
         .atlassian_secrets
-        .set(&conn_key(profile), &json)
+        .set(&account_conn_key(profile, &record.user.account_id), &json)
         .map_err(host_cred_error)
 }
 
-fn commit_registration_and_connection(
+fn migrate_legacy_if_present(service: &PlatformService, profile: &str) -> Result<McpAccountIndex> {
+    let mut index = load_index(service, profile)?;
+    let Some(raw) = service
+        .atlassian_secrets
+        .get(&legacy_conn_key(profile))
+        .map_err(host_cred_error)?
+    else {
+        return Ok(index);
+    };
+    let Ok(legacy) = serde_json::from_str::<LegacyMcpConnectionRecord>(&raw) else {
+        return Ok(index);
+    };
+    let digest = base64url_encode(&sha256(legacy.cloud_id.as_bytes()));
+    let suffix = &digest[..digest.len().min(12)];
+    let account_id = format!("legacy-{suffix}");
+    let existing = load_account_record(service, profile, &account_id)?;
+    if existing.is_none() {
+        let host = yforge_core::jira_site_host(&legacy.site);
+        let record = McpAccountRecord {
+            user: JiraMcpUser {
+                account_id: account_id.clone(),
+                display_name: host.clone(),
+                email: None,
+                avatar_url: None,
+            },
+            sites: vec![JiraMcpSiteResource {
+                cloud_id: legacy.cloud_id,
+                url: legacy.site,
+                name: host,
+                avatar_url: None,
+                scopes: legacy
+                    .scopes
+                    .split_whitespace()
+                    .map(str::to_owned)
+                    .collect(),
+            }],
+            capabilities: JiraMcpCapabilities::default(),
+            issuer: legacy.issuer,
+            resource: legacy.resource,
+            client_id: legacy.client_id,
+            token_endpoint: legacy.token_endpoint,
+            access_token: legacy.access_token,
+            refresh_token: legacy.refresh_token,
+            expires_at: legacy.expires_at,
+            scopes: legacy.scopes,
+        };
+        save_account_record(service, profile, &record)?;
+    }
+    if !index.account_ids.iter().any(|id| id == &account_id) {
+        index.account_ids.push(account_id.clone());
+    }
+    if index.active_account_id.is_none() {
+        index.active_account_id = Some(account_id);
+    }
+    save_index(service, profile, &index)?;
+    let _ = service.atlassian_secrets.delete(&legacy_conn_key(profile));
+    Ok(index)
+}
+
+fn commit_registration_and_account(
     service: &PlatformService,
     profile: &str,
     previous_reg: Option<&McpClientRegistration>,
     next_reg: &McpClientRegistration,
     persist_reg_now: bool,
-    conn: &McpConnectionRecord,
+    record: &McpAccountRecord,
 ) -> Result<()> {
+    let mut index = migrate_legacy_if_present(service, profile)?;
     if persist_reg_now {
         save_registration(service, profile, next_reg)?;
     }
-    if let Err(error) = save_connection(service, profile, conn) {
+    if let Err(error) = save_account_record(service, profile, record) {
         if persist_reg_now {
             match previous_reg {
                 Some(prev) => {
@@ -746,16 +1103,26 @@ fn commit_registration_and_connection(
         }
         return Err(error);
     }
-    Ok(())
+    if !index
+        .account_ids
+        .iter()
+        .any(|id| id == &record.user.account_id)
+    {
+        index.account_ids.push(record.user.account_id.clone());
+    }
+    if index.active_account_id.is_none() {
+        index.active_account_id = Some(record.user.account_id.clone());
+    }
+    save_index(service, profile, &index)
 }
 
-async fn refresh_connection(
+async fn refresh_account(
     service: &PlatformService,
     profile: &str,
     origins: &McpOrigins,
-    current: &McpConnectionRecord,
+    current: &McpAccountRecord,
     cancel: &CancelToken,
-) -> Result<McpConnectionRecord> {
+) -> Result<McpAccountRecord> {
     check_cancel(cancel)?;
     let expected_token_url = origins.expected_token_url();
     if current.token_endpoint != expected_token_url {
@@ -809,20 +1176,84 @@ async fn refresh_connection(
         &current.scopes,
     )
     .map_err(|error| redacted(error, &secrets))?;
-    let updated = McpConnectionRecord {
-        site: current.site.clone(),
-        cloud_id: current.cloud_id.clone(),
-        issuer: current.issuer.clone(),
-        resource: current.resource.clone(),
-        client_id: current.client_id.clone(),
-        token_endpoint: expected_token_url,
-        access_token,
-        refresh_token: next_refresh,
-        expires_at,
-        scopes,
-    };
-    save_connection(service, profile, &updated)?;
+    let mut updated = current.clone();
+    updated.token_endpoint = expected_token_url;
+    updated.access_token = access_token;
+    updated.refresh_token = next_refresh;
+    updated.expires_at = expires_at;
+    updated.scopes = scopes;
+    save_account_record(service, profile, &updated)?;
     Ok(updated)
+}
+
+async fn ensure_valid_account(
+    service: &PlatformService,
+    profile: &str,
+    origins: &McpOrigins,
+    account_id: Option<&str>,
+) -> Result<McpAccountRecord> {
+    let index = migrate_legacy_if_present(service, profile)?;
+    let target_id = account_id
+        .map(str::to_owned)
+        .or(index.active_account_id)
+        .or_else(|| index.account_ids.first().cloned())
+        .ok_or_else(|| {
+            PlatformError::invalid("no Jira MCP connection is active; connect a Jira site first")
+        })?;
+    let mut conn = load_account_record(service, profile, &target_id)?.ok_or_else(|| {
+        PlatformError::invalid("no Jira MCP connection is active; connect a Jira site first")
+    })?;
+    if conn.resource != origins.resource_url {
+        return Err(PlatformError::AuthFailed {
+            host: yforge_core::jira_site_host(&origins.mcp_origin),
+            detail: "stored Jira MCP connection targets a different resource; reconnect Jira"
+                .to_owned(),
+        });
+    }
+    if validate_issuer(&conn.issuer, &origins.auth_origin).is_err() {
+        return Err(PlatformError::AuthFailed {
+            host: yforge_core::jira_site_host(&origins.auth_origin),
+            detail: "stored Jira MCP connection uses an untrusted issuer; reconnect Jira"
+                .to_owned(),
+        });
+    }
+    if conn.token_endpoint != origins.expected_token_url() {
+        return Err(PlatformError::AuthFailed {
+            host: yforge_core::jira_site_host(&origins.auth_origin),
+            detail: "stored Jira MCP connection uses an untrusted token endpoint; reconnect Jira"
+                .to_owned(),
+        });
+    }
+    if !has_scope(&conn.scopes, REQUIRED_SCOPE) {
+        return Err(PlatformError::AuthFailed {
+            host: yforge_core::jira_site_host(&origins.mcp_origin),
+            detail: "stored Jira MCP connection lacks required Jira scope; reconnect Jira"
+                .to_owned(),
+        });
+    }
+    if conn.expired(now_ms()) {
+        let cancel = CancelToken::new();
+        conn = refresh_account(service, profile, origins, &conn, &cancel).await?;
+    }
+    Ok(conn)
+}
+
+fn site_url_for_cloud(conn: &McpAccountRecord, cloud_id: &str) -> String {
+    conn.sites
+        .iter()
+        .find(|site| site.cloud_id == cloud_id)
+        .map(|site| site.url.clone())
+        .unwrap_or_default()
+}
+
+fn redact_with_conn<T>(result: Result<T>, conn: &McpAccountRecord) -> Result<T> {
+    result.map_err(|error| {
+        let mut secrets = vec![conn.access_token.as_str()];
+        if let Some(ref rt) = conn.refresh_token {
+            secrets.push(rt.as_str());
+        }
+        redacted(error, &secrets)
+    })
 }
 
 impl PlatformService {
@@ -832,25 +1263,28 @@ impl PlatformService {
         self
     }
 
-    pub async fn jira_mcp_connect(
+    pub async fn jira_mcp_connect_cloud(
         &self,
         dir: &Path,
-        site_url: &str,
+        site_url: Option<&str>,
         cancel: &CancelToken,
         on_stage: &(dyn Fn(AtlassianOAuthStage) + Send + Sync),
-    ) -> Result<String> {
-        let site = normalize_site_origin(site_url)?;
+    ) -> Result<JiraMcpConnectResult> {
+        let target_site = match site_url.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(raw) => Some(normalize_site_origin(raw)?),
+            None => None,
+        };
         check_cancel(cancel)?;
         let origins = McpOrigins::for_service(self)?;
         let profile = profile_key(dir)?;
         let lock = self.refresh_lock_for(&lock_key(&profile));
         let _guard = lock.lock().await;
 
+        let index = migrate_legacy_if_present(self, &profile)?;
         let discovered = discover_endpoints(&origins, cancel).await?;
         check_cancel(cancel)?;
 
         let auth_host = yforge_core::jira_site_host(&origins.auth_origin);
-        let existing_conn = load_connection(self, &profile)?;
         let previous_reg = load_registration(self, &profile)?;
         let reusable_reg = previous_reg.as_ref().filter(|reg| reg.matches(&discovered));
         let preferred_port = reusable_reg.and_then(|reg| parse_loopback_port(&reg.redirect_uri));
@@ -863,7 +1297,7 @@ impl PlatformService {
                 true,
             ),
         };
-        let defer_reg_save = if newly_registered && existing_conn.is_none() {
+        let defer_reg_save = if newly_registered && index.account_ids.is_empty() {
             save_registration(self, &profile, &registration)?;
             false
         } else {
@@ -877,7 +1311,7 @@ impl PlatformService {
             &registration.authorization_endpoint,
             &[
                 ("client_id", &registration.client_id),
-                ("scope", REQUESTED_SCOPES),
+                ("scope", &discovered.requested_scopes),
                 ("redirect_uri", &redirect_uri),
                 ("state", &state),
                 ("response_type", "code"),
@@ -936,26 +1370,37 @@ impl PlatformService {
         )
         .await
         .map_err(|error| redacted(error, &secret_list))?;
-        let (access_token, refresh_token, expires_at, scopes) =
-            parse_token_reply(&auth_host, status, &text, None, REQUESTED_SCOPES)
-                .map_err(|error| redacted(error, &secret_list))?;
+        let (access_token, refresh_token, expires_at, scopes) = parse_token_reply(
+            &auth_host,
+            status,
+            &text,
+            None,
+            &discovered.requested_scopes,
+        )
+        .map_err(|error| redacted(error, &secret_list))?;
 
         on_stage(AtlassianOAuthStage::DiscoveringSites);
         check_cancel(cancel)?;
-        let cloud_id = jira_mcp_rpc::cloud_id(&registration.resource, &access_token, &site)
-            .await
-            .map_err(|error| {
-                let mut secrets = vec![access_token.as_str(), registration.client_secret.as_str()];
-                if let Some(ref rt) = refresh_token {
-                    secrets.push(rt.as_str());
-                }
-                redacted(error, &secrets)
-            })?;
+        let discovery = jira_mcp_rpc::discover_connection(
+            &registration.resource,
+            &access_token,
+            target_site.as_deref(),
+            &scopes,
+        )
+        .await
+        .map_err(|error| {
+            let mut secrets = vec![access_token.as_str(), registration.client_secret.as_str()];
+            if let Some(ref rt) = refresh_token {
+                secrets.push(rt.as_str());
+            }
+            redacted(error, &secrets)
+        })?;
         check_cancel(cancel)?;
 
-        let conn = McpConnectionRecord {
-            site: site.clone(),
-            cloud_id,
+        let record = McpAccountRecord {
+            user: discovery.user.clone(),
+            sites: discovery.sites.clone(),
+            capabilities: discovery.capabilities.clone(),
             issuer: registration.issuer.clone(),
             resource: registration.resource.clone(),
             client_id: registration.client_id.clone(),
@@ -965,25 +1410,69 @@ impl PlatformService {
             expires_at,
             scopes,
         };
-        commit_registration_and_connection(
+        commit_registration_and_account(
             self,
             &profile,
             previous_reg.as_ref(),
             &registration,
             defer_reg_save,
-            &conn,
+            &record,
         )?;
         on_stage(AtlassianOAuthStage::Completed);
-        Ok(site)
+        Ok(JiraMcpConnectResult {
+            user: discovery.user,
+            sites: discovery.sites,
+            capabilities: discovery.capabilities,
+        })
+    }
+
+    pub async fn jira_mcp_connect(
+        &self,
+        dir: &Path,
+        site_url: &str,
+        cancel: &CancelToken,
+        on_stage: &(dyn Fn(AtlassianOAuthStage) + Send + Sync),
+    ) -> Result<String> {
+        let result = self
+            .jira_mcp_connect_cloud(dir, Some(site_url), cancel, on_stage)
+            .await?;
+        result
+            .sites
+            .first()
+            .map(|site| site.url.clone())
+            .ok_or_else(|| PlatformError::NotFound {
+                detail: "no matching Atlassian cloud site was returned".to_owned(),
+            })
+    }
+
+    pub fn jira_mcp_accounts(&self, dir: &Path) -> Result<Vec<JiraMcpAccountSummary>> {
+        let profile = profile_key(dir)?;
+        let index = migrate_legacy_if_present(self, &profile)?;
+        let mut summaries = Vec::new();
+        for account_id in &index.account_ids {
+            if let Some(record) = load_account_record(self, &profile, account_id)? {
+                summaries.push(record.summary());
+            }
+        }
+        Ok(summaries)
     }
 
     pub fn jira_mcp_site(&self, dir: &Path) -> Result<Option<String>> {
         let profile = profile_key(dir)?;
-        let Some(conn) = load_connection(self, &profile)? else {
+        let index = migrate_legacy_if_present(self, &profile)?;
+        let target_id = index
+            .active_account_id
+            .or_else(|| index.account_ids.first().cloned());
+        let Some(account_id) = target_id else {
             return Ok(None);
         };
-        let site = valid_atlassian_cloud_origin(&conn.site)?;
-        Ok(Some(site))
+        let Some(conn) = load_account_record(self, &profile, &account_id)? else {
+            return Ok(None);
+        };
+        let Some(primary) = conn.primary_site() else {
+            return Ok(None);
+        };
+        Ok(Some(valid_atlassian_cloud_origin(&primary.url)?))
     }
 
     pub async fn jira_mcp_issue(&self, dir: &Path, key: &str) -> Result<JiraMcpIssue> {
@@ -992,65 +1481,298 @@ impl PlatformService {
         let profile = profile_key(dir)?;
         let lock = self.refresh_lock_for(&lock_key(&profile));
         let _guard = lock.lock().await;
-
-        let mut conn = load_connection(self, &profile)?.ok_or_else(|| {
-            PlatformError::invalid("no Jira MCP connection is active; connect a Jira site first")
-        })?;
-        if conn.resource != origins.resource_url {
-            return Err(PlatformError::AuthFailed {
-                host: yforge_core::jira_site_host(&origins.mcp_origin),
-                detail: "stored Jira MCP connection targets a different resource; reconnect Jira"
-                    .to_owned(),
-            });
-        }
-        if validate_issuer(&conn.issuer, &origins.auth_origin).is_err() {
-            return Err(PlatformError::AuthFailed {
-                host: yforge_core::jira_site_host(&origins.auth_origin),
-                detail: "stored Jira MCP connection uses an untrusted issuer; reconnect Jira"
-                    .to_owned(),
-            });
-        }
-        if conn.token_endpoint != origins.expected_token_url() {
-            return Err(PlatformError::AuthFailed {
-                host: yforge_core::jira_site_host(&origins.auth_origin),
-                detail:
-                    "stored Jira MCP connection uses an untrusted token endpoint; reconnect Jira"
-                        .to_owned(),
-            });
-        }
-        if !has_scope(&conn.scopes, REQUIRED_SCOPE) {
-            return Err(PlatformError::AuthFailed {
-                host: yforge_core::jira_site_host(&origins.mcp_origin),
-                detail: "stored Jira MCP connection lacks required Jira scope; reconnect Jira"
-                    .to_owned(),
-            });
-        }
-        if conn.expired(now_ms()) {
-            let cancel = CancelToken::new();
-            conn = refresh_connection(self, &profile, &origins, &conn, &cancel).await?;
-        }
-        jira_mcp_rpc::issue(
-            &conn.resource,
-            &conn.access_token,
-            &conn.cloud_id,
-            &issue_key,
+        let conn = ensure_valid_account(self, &profile, &origins, None).await?;
+        let cloud_id = conn
+            .primary_site()
+            .map(|site| site.cloud_id.clone())
+            .ok_or_else(|| {
+                PlatformError::invalid("stored Jira MCP connection has no accessible site")
+            })?;
+        redact_with_conn(
+            jira_mcp_rpc::issue(&conn.resource, &conn.access_token, &cloud_id, &issue_key).await,
+            &conn,
         )
-        .await
-        .map_err(|error| {
-            let mut secrets = vec![conn.access_token.as_str()];
-            if let Some(ref rt) = conn.refresh_token {
-                secrets.push(rt.as_str());
-            }
-            redacted(error, &secrets)
-        })
+    }
+
+    pub async fn jira_mcp_issue_detail(
+        &self,
+        dir: &Path,
+        account_id: &str,
+        cloud_id: &str,
+        key: &str,
+    ) -> Result<JiraMcpIssueDetail> {
+        let issue_key = validate_issue_key(key)?;
+        let origins = McpOrigins::for_service(self)?;
+        let profile = profile_key(dir)?;
+        let lock = self.refresh_lock_for(&lock_key(&profile));
+        let _guard = lock.lock().await;
+        let conn = ensure_valid_account(self, &profile, &origins, Some(account_id)).await?;
+        let site_url = site_url_for_cloud(&conn, cloud_id);
+        redact_with_conn(
+            jira_mcp_rpc::issue_detail(
+                &conn.resource,
+                &conn.access_token,
+                cloud_id,
+                &issue_key,
+                &site_url,
+            )
+            .await,
+            &conn,
+        )
+    }
+
+    pub async fn jira_mcp_search_issues(
+        &self,
+        dir: &Path,
+        account_id: &str,
+        cloud_id: &str,
+        jql: &str,
+        max_results: Option<u32>,
+        next_page_token: Option<&str>,
+    ) -> Result<JiraMcpSearchResult> {
+        let origins = McpOrigins::for_service(self)?;
+        let profile = profile_key(dir)?;
+        let lock = self.refresh_lock_for(&lock_key(&profile));
+        let _guard = lock.lock().await;
+        let conn = ensure_valid_account(self, &profile, &origins, Some(account_id)).await?;
+        let site_url = site_url_for_cloud(&conn, cloud_id);
+        redact_with_conn(
+            jira_mcp_rpc::search_issues(
+                &conn.resource,
+                &conn.access_token,
+                cloud_id,
+                jql,
+                max_results,
+                next_page_token,
+                &site_url,
+            )
+            .await,
+            &conn,
+        )
+    }
+
+    pub async fn jira_mcp_list_projects(
+        &self,
+        dir: &Path,
+        account_id: &str,
+        cloud_id: &str,
+    ) -> Result<Vec<JiraMcpProject>> {
+        let origins = McpOrigins::for_service(self)?;
+        let profile = profile_key(dir)?;
+        let lock = self.refresh_lock_for(&lock_key(&profile));
+        let _guard = lock.lock().await;
+        let conn = ensure_valid_account(self, &profile, &origins, Some(account_id)).await?;
+        redact_with_conn(
+            jira_mcp_rpc::list_projects(&conn.resource, &conn.access_token, cloud_id).await,
+            &conn,
+        )
+    }
+
+    pub async fn jira_mcp_list_transitions(
+        &self,
+        dir: &Path,
+        account_id: &str,
+        cloud_id: &str,
+        key: &str,
+    ) -> Result<Vec<JiraMcpTransition>> {
+        let issue_key = validate_issue_key(key)?;
+        let origins = McpOrigins::for_service(self)?;
+        let profile = profile_key(dir)?;
+        let lock = self.refresh_lock_for(&lock_key(&profile));
+        let _guard = lock.lock().await;
+        let conn = ensure_valid_account(self, &profile, &origins, Some(account_id)).await?;
+        redact_with_conn(
+            jira_mcp_rpc::list_transitions(
+                &conn.resource,
+                &conn.access_token,
+                cloud_id,
+                &issue_key,
+            )
+            .await,
+            &conn,
+        )
+    }
+
+    pub async fn jira_mcp_list_comments(
+        &self,
+        dir: &Path,
+        account_id: &str,
+        cloud_id: &str,
+        key: &str,
+    ) -> Result<Vec<JiraMcpComment>> {
+        let issue_key = validate_issue_key(key)?;
+        let origins = McpOrigins::for_service(self)?;
+        let profile = profile_key(dir)?;
+        let lock = self.refresh_lock_for(&lock_key(&profile));
+        let _guard = lock.lock().await;
+        let conn = ensure_valid_account(self, &profile, &origins, Some(account_id)).await?;
+        redact_with_conn(
+            jira_mcp_rpc::list_comments(&conn.resource, &conn.access_token, cloud_id, &issue_key)
+                .await,
+            &conn,
+        )
+    }
+
+    pub async fn jira_mcp_list_assignable_users(
+        &self,
+        dir: &Path,
+        account_id: &str,
+        cloud_id: &str,
+        key: Option<&str>,
+    ) -> Result<Vec<JiraMcpUser>> {
+        let origins = McpOrigins::for_service(self)?;
+        let profile = profile_key(dir)?;
+        let lock = self.refresh_lock_for(&lock_key(&profile));
+        let _guard = lock.lock().await;
+        let conn = ensure_valid_account(self, &profile, &origins, Some(account_id)).await?;
+        redact_with_conn(
+            jira_mcp_rpc::list_assignable_users(&conn.resource, &conn.access_token, cloud_id, key)
+                .await,
+            &conn,
+        )
+    }
+
+    pub async fn jira_mcp_list_remote_links(
+        &self,
+        dir: &Path,
+        account_id: &str,
+        cloud_id: &str,
+        key: &str,
+    ) -> Result<Vec<JiraMcpRemoteLink>> {
+        let issue_key = validate_issue_key(key)?;
+        let origins = McpOrigins::for_service(self)?;
+        let profile = profile_key(dir)?;
+        let lock = self.refresh_lock_for(&lock_key(&profile));
+        let _guard = lock.lock().await;
+        let conn = ensure_valid_account(self, &profile, &origins, Some(account_id)).await?;
+        redact_with_conn(
+            jira_mcp_rpc::list_remote_links(
+                &conn.resource,
+                &conn.access_token,
+                cloud_id,
+                &issue_key,
+            )
+            .await,
+            &conn,
+        )
+    }
+
+    pub async fn jira_mcp_add_or_edit_comment(
+        &self,
+        dir: &Path,
+        account_id: &str,
+        cloud_id: &str,
+        key: &str,
+        body: &str,
+        comment_id: Option<&str>,
+    ) -> Result<JiraMcpComment> {
+        let issue_key = validate_issue_key(key)?;
+        let origins = McpOrigins::for_service(self)?;
+        let profile = profile_key(dir)?;
+        let lock = self.refresh_lock_for(&lock_key(&profile));
+        let _guard = lock.lock().await;
+        let conn = ensure_valid_account(self, &profile, &origins, Some(account_id)).await?;
+        redact_with_conn(
+            jira_mcp_rpc::add_or_edit_comment(
+                &conn.resource,
+                &conn.access_token,
+                cloud_id,
+                &issue_key,
+                body,
+                comment_id,
+            )
+            .await,
+            &conn,
+        )
+    }
+
+    pub async fn jira_mcp_transition_issue(
+        &self,
+        dir: &Path,
+        account_id: &str,
+        cloud_id: &str,
+        key: &str,
+        transition_id: &str,
+    ) -> Result<()> {
+        let issue_key = validate_issue_key(key)?;
+        let origins = McpOrigins::for_service(self)?;
+        let profile = profile_key(dir)?;
+        let lock = self.refresh_lock_for(&lock_key(&profile));
+        let _guard = lock.lock().await;
+        let conn = ensure_valid_account(self, &profile, &origins, Some(account_id)).await?;
+        redact_with_conn(
+            jira_mcp_rpc::transition_issue(
+                &conn.resource,
+                &conn.access_token,
+                cloud_id,
+                &issue_key,
+                transition_id,
+            )
+            .await,
+            &conn,
+        )
+    }
+
+    pub async fn jira_mcp_edit_issue(
+        &self,
+        dir: &Path,
+        account_id: &str,
+        cloud_id: &str,
+        key: &str,
+        input: &JiraMcpIssueEditInput,
+    ) -> Result<()> {
+        let issue_key = validate_issue_key(key)?;
+        let origins = McpOrigins::for_service(self)?;
+        let profile = profile_key(dir)?;
+        let lock = self.refresh_lock_for(&lock_key(&profile));
+        let _guard = lock.lock().await;
+        let conn = ensure_valid_account(self, &profile, &origins, Some(account_id)).await?;
+        redact_with_conn(
+            jira_mcp_rpc::edit_issue(
+                &conn.resource,
+                &conn.access_token,
+                cloud_id,
+                &issue_key,
+                input,
+            )
+            .await,
+            &conn,
+        )
+    }
+
+    pub async fn jira_mcp_disconnect_account(&self, dir: &Path, account_id: &str) -> Result<()> {
+        let profile = profile_key(dir)?;
+        let lock = self.refresh_lock_for(&lock_key(&profile));
+        let _guard = lock.lock().await;
+        let mut index = migrate_legacy_if_present(self, &profile)?;
+        self.atlassian_secrets
+            .delete(&account_conn_key(&profile, account_id))
+            .map_err(host_cred_error)?;
+        index.account_ids.retain(|id| id != account_id);
+        if index.active_account_id.as_deref() == Some(account_id) {
+            index.active_account_id = index.account_ids.first().cloned();
+        }
+        save_index(self, &profile, &index)
     }
 
     pub async fn jira_mcp_disconnect(&self, dir: &Path) -> Result<()> {
         let profile = profile_key(dir)?;
         let lock = self.refresh_lock_for(&lock_key(&profile));
         let _guard = lock.lock().await;
-        self.atlassian_secrets
-            .delete(&conn_key(&profile))
-            .map_err(host_cred_error)
+        let mut index = migrate_legacy_if_present(self, &profile)?;
+        let target = index
+            .active_account_id
+            .clone()
+            .or_else(|| index.account_ids.first().cloned());
+        if let Some(account_id) = target {
+            self.atlassian_secrets
+                .delete(&account_conn_key(&profile, &account_id))
+                .map_err(host_cred_error)?;
+            index.account_ids.retain(|id| id != &account_id);
+            index.active_account_id = index.account_ids.first().cloned();
+            save_index(self, &profile, &index)?;
+        }
+        let _ = self.atlassian_secrets.delete(&legacy_conn_key(&profile));
+        Ok(())
     }
 }

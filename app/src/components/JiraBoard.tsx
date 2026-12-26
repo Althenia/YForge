@@ -34,12 +34,14 @@ export type JiraBoardProps = {
   repoPath: string;
   connections: readonly JiraConnection[];
   branches: readonly string[];
+  remoteBranches?: readonly string[];
   currentBranch?: string;
   pulls: readonly PullRequest[];
   selectedIssueKey?: string;
   onSelectIssue: (key: string, connectionId: string) => void;
   onCreateBranch: (issue: JiraIssue) => void;
   onCheckoutBranch: (branch: string) => void;
+  onCheckoutRemoteBranch?: (branch: string) => void;
   onSelectPull: (number: number) => void;
   onOpenInBrowser: (issue: Pick<JiraIssue, "web_url">) => void;
   onOpenSettings: () => void;
@@ -113,6 +115,10 @@ export function JiraBoard(props: JiraBoardProps) {
   const [draggingKey, setDraggingKey] = createSignal<string | undefined>();
   const [dragOverColumn, setDragOverColumn] = createSignal<string | undefined>();
   const [boardError, setBoardError] = createSignal<string | undefined>();
+  const [searchingJira, setSearchingJira] = createSignal(false);
+  const [searchResults, setSearchResults] = createSignal<JiraIssue[] | undefined>();
+  const allBranches = createMemo(() => [...props.branches, ...(props.remoteBranches ?? [])]);
+  const remoteBranchSet = createMemo(() => new Set(props.remoteBranches ?? []));
 
   createEffect(() => {
     writeBoardContext(props.scope ?? queryClient, props.repoPath, {
@@ -257,7 +263,7 @@ export function JiraBoard(props: JiraBoardProps) {
       backlogOnly: sprintChoice() === SPRINT_BACKLOG,
       currentUserName: selectedConnection()?.display_name,
       currentAccountId: selectedConnection()?.account_id,
-      branches: props.branches,
+      branches: allBranches(),
       pulls: props.pulls,
     });
   });
@@ -392,11 +398,31 @@ export function JiraBoard(props: JiraBoardProps) {
     void moveIssueToColumn(issue, targetColumn);
   };
 
+  const handleSearchJira = () => {
+    const connId = selectedConnectionId();
+    const needle = query().trim();
+    if (connId === "" || needle === "" || searchingJira()) return;
+    setSearchingJira(true);
+    setBoardError(undefined);
+    void client
+      .jiraIssuesSearch(connId, needle, null, null, 25)
+      .then((res) => {
+        setSearchResults(res.issues);
+      })
+      .catch((error) => {
+        setBoardError(platformFailure(error).message);
+      })
+      .finally(() => {
+        setSearchingJira(false);
+      });
+  };
+
   const hasActiveFilters = () => query().trim() !== "" || assignedToMe() || linkedToRepo();
   const clearFilters = () => {
     setQuery("");
     setAssignedToMe(false);
     setLinkedToRepo(false);
+    setSearchResults(undefined);
   };
   const visibleIssueCount = createMemo(() => columns().reduce((sum, col) => sum + col.issues.length, 0));
   const snapshotFailure = () => (snapshotQuery.error == null ? undefined : platformFailure(snapshotQuery.error).message);
@@ -446,15 +472,31 @@ export function JiraBoard(props: JiraBoardProps) {
                 aria-label="Filter board issues"
                 placeholder="Filter issues…"
                 value={query()}
-                onInput={(event) => setQuery(event.currentTarget.value)}
+                onInput={(event) => {
+                  setQuery(event.currentTarget.value);
+                  if (event.currentTarget.value.trim() === "") setSearchResults(undefined);
+                }}
                 onKeyDown={(event) => {
                   if (event.key === "Escape" && query() !== "") {
                     event.preventDefault();
                     setQuery("");
+                    setSearchResults(undefined);
+                  } else if (event.key === "Enter" && query().trim() !== "") {
+                    event.preventDefault();
+                    handleSearchJira();
                   }
                 }}
               />
             </label>
+            <button
+              type="button"
+              class="btn sm"
+              disabled={searchingJira() || query().trim() === ""}
+              aria-busy={searchingJira()}
+              onClick={handleSearchJira}
+            >
+              {searchingJira() ? "Searching…" : "Search Jira"}
+            </button>
             <button
               type="button"
               class="btn sm jira-filter-pill"
@@ -562,6 +604,47 @@ export function JiraBoard(props: JiraBoardProps) {
           )}
         </Show>
 
+        <Show when={searchResults()}>
+          {(results) => (
+            <section class="jira-search-results" aria-label="Jira search results">
+              <div class="jira-search-results-head">
+                <strong>
+                  Search results ({results().length})
+                </strong>
+                <button type="button" class="btn sm" onClick={() => setSearchResults(undefined)}>
+                  Clear search
+                </button>
+              </div>
+              <Show when={results().length > 0} fallback={<p class="field-note">No Jira issues matched your search.</p>}>
+                <div class="jira-search-results-list">
+                  <For each={results()}>
+                    {(item) => (
+                      <button
+                        type="button"
+                        class="jira-search-result"
+                        data-search-issue-key={item.key}
+                        onClick={() => props.onSelectIssue(item.key, item.connection_id || selectedConnectionId())}
+                      >
+                        <span class="mono">{item.key}</span>
+                        <span class="jira-search-result-summary">{item.summary}</span>
+                        <span
+                          class="chip"
+                          classList={{
+                            "chip-info": statusTone(item.status_category) === "info",
+                            "chip-success": statusTone(item.status_category) === "ok",
+                          }}
+                        >
+                          {item.status}
+                        </span>
+                      </button>
+                    )}
+                  </For>
+                </div>
+              </Show>
+            </section>
+          )}
+        </Show>
+
         <Show
           when={!snapshotQuery.isPending || snapshotQuery.data !== undefined || snapshotFailure() !== undefined}
           fallback={
@@ -618,7 +701,7 @@ export function JiraBoard(props: JiraBoardProps) {
                       <For each={column.issues}>
                         {(issue) => {
                           const tone = () => statusTone(issue.status_category);
-                          const branches = () => linkedBranchesForIssue(issue.key, props.branches);
+                          const branches = () => linkedBranchesForIssue(issue.key, allBranches());
                           const pulls = () => linkedPullsForIssue(issue.key, props.pulls);
                           const prevColumn = () => (colIndex() > 0 ? columns()[colIndex() - 1] : undefined);
                           const nextColumn = () => (colIndex() < columns().length - 1 ? columns()[colIndex() + 1] : undefined);
@@ -733,7 +816,11 @@ export function JiraBoard(props: JiraBoardProps) {
                                               class="btn sm"
                                               onClick={(event) => {
                                                 event.stopPropagation();
-                                                props.onCheckoutBranch(branch);
+                                                if (remoteBranchSet().has(branch) && props.onCheckoutRemoteBranch) {
+                                                  props.onCheckoutRemoteBranch(branch);
+                                                } else {
+                                                  props.onCheckoutBranch(branch);
+                                                }
                                               }}
                                             >
                                               Checkout

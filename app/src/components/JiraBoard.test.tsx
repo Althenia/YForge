@@ -292,4 +292,55 @@ describe("Jira board center view", () => {
     await vi.waitFor(() => expect(view.host.textContent).toContain("ABC-155"));
     expect(view.host.querySelector<HTMLInputElement>('input[aria-label="Filter board issues"]')?.value).toBe("ABC-155");
   });
+
+  it("supports cross-project Jira search via jira_issues_search and selects matching remote issues", async () => {
+    const calls: Array<{ cmd: string; args: unknown }> = [];
+    mockIPC((cmd, args) => {
+      calls.push({ cmd, args });
+      if (cmd === "jira_repo_binding_get") return null;
+      if (cmd === "jira_boards_list") return [board1];
+      if (cmd === "jira_board_snapshot") return snapshot();
+      if (cmd === "jira_issues_search") {
+        return {
+          issues: [
+            {
+              key: "OPS-99",
+              summary: "Rotate staging webhook secret",
+              status: "To Do",
+              status_category: "todo",
+              issue_type: "Task",
+              project: "OPS",
+              assignee: "Sam Lee",
+              updated_at: "2026-10-01T09:30:00.000+0000",
+              web_url: "https://your-site.atlassian.net/browse/OPS-99",
+              connection_id: "j1",
+            },
+          ],
+          total: 1,
+          capped: false,
+        };
+      }
+      return null;
+    });
+
+    const onSelectIssue = vi.fn();
+    const { host } = mount({
+      remoteBranches: ["origin/feature/ABC-155-remote"],
+      onSelectIssue,
+    });
+    await vi.waitFor(() => expect(host.textContent).toContain("ABC-155"));
+    expect(host.textContent).toContain("origin/feature/ABC-155-remote");
+
+    const search = host.querySelector<HTMLInputElement>('input[aria-label="Filter board issues"]')!;
+    type(search, "OPS-99");
+    await flush();
+    buttonNamed(host, "Search Jira")?.click();
+
+    await vi.waitFor(() => expect(calls.some((entry) => entry.cmd === "jira_issues_search")).toBe(true));
+    await vi.waitFor(() => expect(host.textContent).toContain("OPS-99"));
+    const resultBtn = host.querySelector<HTMLButtonElement>('[data-search-issue-key="OPS-99"]');
+    expect(resultBtn).not.toBeNull();
+    resultBtn?.click();
+    expect(onSelectIssue).toHaveBeenCalledWith("OPS-99", "j1");
+  });
 });

@@ -104,3 +104,48 @@
   min-width: 0;
   color: var(--colors-text);
 }
+
+.jira-cloud-card,
+.jira-dc-card,
+.jira-account-card {
+  display: grid;
+  gap: var(--spacing-3);
+}
+
+.jira-cloud-cta,
+.jira-cloud-footer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-2);
+}
+
+.jira-accounts-list,
+.jira-account-sites,
+.jira-standalone-list,
+.jira-dc-form {
+  display: grid;
+  gap: var(--spacing-2-5);
+}
+
+.jira-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--rounded-pill);
+  background: var(--colors-surface-2);
+  border: 1px solid var(--colors-rule);
+  color: var(--colors-text);
+  font: var(--font-ui-small);
+  font-weight: 600;
+  overflow: hidden;
+  flex: none;
+}
+
+.jira-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}

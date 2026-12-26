@@ -215,6 +215,11 @@ impl Http {
                 .get("retry-after")
                 .and_then(|value| value.to_str().ok())
                 .and_then(|value| value.trim().parse::<u64>().ok());
+            let auth_denied_reason = response
+                .headers()
+                .get("x-authentication-denied-reason")
+                .and_then(|value| value.to_str().ok())
+                .map(str::to_owned);
             let header: Vec<Option<String>> = headers
                 .iter()
                 .map(|name| {
@@ -240,14 +245,29 @@ impl Http {
             }
             return match status {
                 StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
+                    let detail =
+                        self.classify_auth_error(status, auth_denied_reason.as_deref(), &text);
                     Err(PlatformError::AuthFailed {
                         host: self.host.clone(),
-                        detail: self.message(&text),
+                        detail,
                     })
                 }
                 StatusCode::NOT_FOUND => Err(PlatformError::NotFound {
                     detail: missing.to_owned(),
                 }),
+                StatusCode::BAD_REQUEST => {
+                    let raw = self.message(&text);
+                    let detail = if raw.trim().is_empty() {
+                        "bad request (HTTP 400); check the request fields".to_owned()
+                    } else {
+                        raw
+                    };
+                    Err(PlatformError::Api {
+                        host: self.host.clone(),
+                        status: status.as_u16(),
+                        detail,
+                    })
+                }
                 status if !status.is_success() => Err(PlatformError::Api {
                     host: self.host.clone(),
                     status: status.as_u16(),
@@ -262,6 +282,28 @@ impl Http {
         unreachable!("exchange loop always returns")
     }
 
+    fn classify_auth_error(
+        &self,
+        status: StatusCode,
+        denied_reason: Option<&str>,
+        text: &str,
+    ) -> String {
+        if let Some(reason) = denied_reason {
+            if reason.to_ascii_uppercase().contains("CAPTCHA") {
+                return "CAPTCHA challenge required by Jira; sign in through the Jira web interface and try again".to_owned();
+            }
+        }
+        let msg = self.message(text);
+        if !msg.trim().is_empty() {
+            return msg;
+        }
+        if status == StatusCode::UNAUTHORIZED {
+            "authentication failed (HTTP 401); check your credentials or token".to_owned()
+        } else {
+            "access denied (HTTP 403); check your Jira permissions".to_owned()
+        }
+    }
+
     pub(crate) fn unexpected(&self, error: &serde_json::Error) -> PlatformError {
         PlatformError::Api {
             host: self.host.clone(),
@@ -272,5 +314,45 @@ impl Http {
 
     pub(crate) fn decode<T: DeserializeOwned>(&self, value: Value) -> Result<T> {
         serde_json::from_value(value).map_err(|error| self.unexpected(&error))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use reqwest::StatusCode;
+
+    use super::Http;
+
+    #[test]
+    fn classify_auth_error_detects_captcha_and_redacts_token() {
+        let http = Http::bearer(
+            "jira.example.com",
+            "top-secret-pat",
+            "https://jira.example.com/rest/api/2".to_owned(),
+            "application/json",
+        )
+        .unwrap();
+
+        let captcha = http.classify_auth_error(
+            StatusCode::UNAUTHORIZED,
+            Some("CAPTCHA_CHALLENGE; login-url=https://jira.example.com/login.jsp"),
+            "{\"message\":\"bad token top-secret-pat\"}",
+        );
+        assert!(captcha.contains("CAPTCHA"));
+        assert!(!captcha.contains("top-secret-pat"));
+
+        let unauth_empty = http.classify_auth_error(StatusCode::UNAUTHORIZED, None, "");
+        assert!(unauth_empty.contains("HTTP 401"));
+
+        let forbidden_empty = http.classify_auth_error(StatusCode::FORBIDDEN, None, "   ");
+        assert!(forbidden_empty.contains("HTTP 403"));
+
+        let leaked = http.classify_auth_error(
+            StatusCode::FORBIDDEN,
+            None,
+            "{\"errorMessages\":[\"denied for top-secret-pat\"]}",
+        );
+        assert!(leaked.contains("<redacted>"));
+        assert!(!leaked.contains("top-secret-pat"));
     }
 }

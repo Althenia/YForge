@@ -17,6 +17,14 @@ export const jiraBoardConnectionFixture: JiraConnection = {
   enabled: true,
   last_synced_at: 1700000000,
   sync_error: null,
+  capabilities: {
+    can_search: true,
+    can_comment: true,
+    can_transition: true,
+    can_edit_issue: true,
+    can_assign: true,
+    can_download_attachments: true,
+  },
   created_at: 1,
 };
 
@@ -97,6 +105,16 @@ export const jiraBoardSnapshotFixture = (overrides: Partial<JiraBoardSnapshot> =
       updated_at: "2026-10-01T09:00:00.000+0000",
       web_url: "https://your-site.atlassian.net/browse/ABC-101",
       synced_at: 1700000000,
+      attachments: [],
+      remote_links: [],
+      capabilities: {
+        can_search: true,
+        can_comment: true,
+        can_transition: true,
+        can_edit_issue: true,
+        can_assign: true,
+        can_download_attachments: true,
+      },
     },
     {
       connection_id: "j1",
@@ -120,6 +138,16 @@ export const jiraBoardSnapshotFixture = (overrides: Partial<JiraBoardSnapshot> =
       updated_at: "2026-10-01T09:30:00.000+0000",
       web_url: "https://your-site.atlassian.net/browse/ABC-155",
       synced_at: 1700000000,
+      attachments: [],
+      remote_links: [],
+      capabilities: {
+        can_search: true,
+        can_comment: true,
+        can_transition: true,
+        can_edit_issue: true,
+        can_assign: true,
+        can_download_attachments: true,
+      },
     },
   ],
   sync_state: {

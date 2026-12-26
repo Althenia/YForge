@@ -145,13 +145,17 @@ import type { AtlassianOAuthEvent } from "./bindings/AtlassianOAuthEvent";
 import type { AtlassianOAuthOptions } from "./bindings/AtlassianOAuthOptions";
 import type { AtlassianSignInResult } from "./bindings/AtlassianSignInResult";
 import type { JiraAssignableUser } from "./bindings/JiraAssignableUser";
+import type { JiraAttachmentDownload } from "./bindings/JiraAttachmentDownload";
 import type { JiraBoard } from "./bindings/JiraBoard";
 import type { JiraBoardSnapshot } from "./bindings/JiraBoardSnapshot";
+import type { JiraIssueDraft } from "./bindings/JiraIssueDraft";
 import type { JiraIssueFull } from "./bindings/JiraIssueFull";
 import type { JiraIssueList } from "./bindings/JiraIssueList";
 import type { JiraIssueLookup } from "./bindings/JiraIssueLookup";
+import type { JiraIssueUpdateInput } from "./bindings/JiraIssueUpdateInput";
 import type { JiraKind } from "./bindings/JiraKind";
 import type { JiraOutboxItem } from "./bindings/JiraOutboxItem";
+import type { JiraRelatedBranch } from "./bindings/JiraRelatedBranch";
 import type { JiraStatusCategory } from "./bindings/JiraStatusCategory";
 import type { JiraTransition } from "./bindings/JiraTransition";
 import type { RepoJiraBinding } from "./bindings/RepoJiraBinding";
@@ -195,6 +199,19 @@ export const ATLASSIAN_OAUTH_STAGE_EVENT = "atlassian-oauth-stage";
 export type OpenWith = "editor" | "terminal" | "finder";
 
 export type PrListState = "open" | "all";
+
+export type AtlassianAccountSummary = {
+  account: AtlassianAccount;
+  connections: JiraConnection[];
+  status: string;
+  warning?: string | null;
+};
+
+export type JiraCloudConnectResult = {
+  account: AtlassianAccount;
+  connections: JiraConnection[];
+  selected_connection_id: string | null;
+};
 
 export class IpcError extends Error {
   readonly kind: ErrorKind;
@@ -486,6 +503,28 @@ export const client = {
   jiraMcpSite: () => call<string | null>("jira_mcp_site"),
   jiraMcpIssue: (key: string) => call<JiraMcpIssue>("jira_mcp_issue", { key }),
   jiraMcpDisconnect: () => call<null>("jira_mcp_disconnect"),
+  jiraCloudConnect: (runId: string, siteUrl: string | null = null) =>
+    call<JiraCloudConnectResult>("jira_cloud_connect", { runId, siteUrl }),
+  jiraAccountsList: () => call<AtlassianAccountSummary[]>("jira_accounts_list"),
+  jiraAccountDisconnect: (accountId: string) => call<null>("jira_account_disconnect", { accountId }),
+  jiraIssuesSearch: (
+    connectionId: string,
+    query: string,
+    projectKey: string | null = null,
+    jql: string | null = null,
+    limit: number | null = null,
+  ) => call<JiraIssueList>("jira_issues_search", { connectionId, query, projectKey, jql, limit }),
+  jiraIssueUpdate: (connectionId: string, issueKey: string, update: JiraIssueUpdateInput) =>
+    call<JiraIssueFull>("jira_issue_update", { connectionId, issueKey, update }),
+  jiraDraftGet: (connectionId: string, issueKey: string, kind: string) =>
+    call<JiraIssueDraft | null>("jira_draft_get", { connectionId, issueKey, kind }),
+  jiraDraftSave: (draft: JiraIssueDraft) => call<JiraIssueDraft>("jira_draft_save", { draft }),
+  jiraDraftDelete: (connectionId: string, issueKey: string, kind: string) =>
+    call<null>("jira_draft_delete", { connectionId, issueKey, kind }),
+  jiraAttachmentDownload: (connectionId: string, issueKey: string, attachmentId: string) =>
+    call<JiraAttachmentDownload>("jira_attachment_download", { connectionId, issueKey, attachmentId }),
+  jiraIssueBranches: (repoPath: string, issueKey: string) =>
+    call<JiraRelatedBranch[]>("jira_issue_branches", { repoPath, issueKey }),
   jiraConnectionSetEnabled: (id: string, enabled: boolean) => call<null>("jira_connection_set_enabled", { id, enabled }),
   jiraRepoBindingGet: (repoPath: string) => call<RepoJiraBinding | null>("jira_repo_binding_get", { repoPath }),
   jiraRepoBindingSet: (
@@ -522,23 +561,41 @@ export const client = {
     toStatusId: string,
     toStatusName: string,
     toStatusCategory: JiraStatusCategory,
+    clientOpId?: string,
   ) =>
-    call<JiraIssueFull>("jira_issue_transition", {
-      connectionId,
-      issueKey,
-      transitionId,
-      toStatusId,
-      toStatusName,
-      toStatusCategory,
-    }),
-  jiraCommentAdd: (connectionId: string, issueKey: string, bodyText: string) =>
-    call<JiraIssueFull>("jira_comment_add", { connectionId, issueKey, bodyText }),
-  jiraCommentEdit: (connectionId: string, issueKey: string, commentId: string, bodyText: string) =>
-    call<JiraIssueFull>("jira_comment_edit", { connectionId, issueKey, commentId, bodyText }),
+    call<JiraIssueFull>(
+      "jira_issue_transition",
+      clientOpId === undefined
+        ? { connectionId, issueKey, transitionId, toStatusId, toStatusName, toStatusCategory }
+        : { connectionId, issueKey, transitionId, toStatusId, toStatusName, toStatusCategory, clientOpId },
+    ),
+  jiraCommentAdd: (connectionId: string, issueKey: string, bodyText: string, clientOpId?: string) =>
+    call<JiraIssueFull>(
+      "jira_comment_add",
+      clientOpId === undefined ? { connectionId, issueKey, bodyText } : { connectionId, issueKey, bodyText, clientOpId },
+    ),
+  jiraCommentEdit: (connectionId: string, issueKey: string, commentId: string, bodyText: string, clientOpId?: string) =>
+    call<JiraIssueFull>(
+      "jira_comment_edit",
+      clientOpId === undefined
+        ? { connectionId, issueKey, commentId, bodyText }
+        : { connectionId, issueKey, commentId, bodyText, clientOpId },
+    ),
   jiraCommentDelete: (connectionId: string, issueKey: string, commentId: string) =>
     call<JiraIssueFull>("jira_comment_delete", { connectionId, issueKey, commentId }),
-  jiraIssueAssign: (connectionId: string, issueKey: string, accountId: string | null, displayName: string | null = null) =>
-    call<JiraIssueFull>("jira_issue_assign", { connectionId, issueKey, accountId, displayName }),
+  jiraIssueAssign: (
+    connectionId: string,
+    issueKey: string,
+    accountId: string | null,
+    displayName: string | null = null,
+    clientOpId?: string,
+  ) =>
+    call<JiraIssueFull>(
+      "jira_issue_assign",
+      clientOpId === undefined
+        ? { connectionId, issueKey, accountId, displayName }
+        : { connectionId, issueKey, accountId, displayName, clientOpId },
+    ),
   jiraAssignableUsers: (connectionId: string, projectKey: string) =>
     call<JiraAssignableUser[]>("jira_assignable_users", { connectionId, projectKey }),
   jiraOutboxList: (connectionId: string, issueKey: string | null = null) =>

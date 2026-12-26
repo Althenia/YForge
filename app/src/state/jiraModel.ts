@@ -85,7 +85,10 @@ export const connectionSubtitle = (connection: JiraConnection): string => `${jir
 
 export function authMethodLabel(method: JiraAuthMethod): string {
   switch (method) {
+    case "mcp_oauth":
+      return "Atlassian Cloud";
     case "oauth_cloud":
+    case "oauth":
       return "Atlassian OAuth";
     case "oauth_dc":
       return "Data Center OAuth";
@@ -97,7 +100,7 @@ export function authMethodLabel(method: JiraAuthMethod): string {
 }
 
 export function tokenNote(connection: JiraConnection): string {
-  if (connection.auth_method === "oauth_cloud") {
+  if (connection.auth_method === "mcp_oauth" || connection.auth_method === "oauth_cloud" || connection.auth_method === "oauth") {
     return connection.email
       ? `Signed in with Atlassian OAuth as ${connection.email} (refresh token in secure platform storage)`
       : "Signed in with Atlassian OAuth (refresh token in secure platform storage)";
@@ -226,15 +229,34 @@ export function outboxOpLabel(op: JiraOutboxOp): string {
       return "Delete comment";
     case "assign":
       return "Assignee change";
+    case "edit_issue":
+      return "Issue update";
   }
+}
+
+export const ISSUE_KEY_PATTERN = /(^|\W|_)([A-Za-z][A-Za-z0-9]+-\d+)(?=\W|_|$)/g;
+
+export function extractIssueKeys(text: string): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  ISSUE_KEY_PATTERN.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = ISSUE_KEY_PATTERN.exec(text)) !== null) {
+    const key = (match[2] ?? "").toUpperCase();
+    if (key !== "" && !seen.has(key)) {
+      seen.add(key);
+      out.push(key);
+    }
+  }
+  return out;
 }
 
 const escapeRegExp = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 function issueKeyMatcher(issueKey: string): RegExp | undefined {
-  const trimmed = issueKey.trim();
+  const trimmed = issueKey.trim().toUpperCase();
   if (trimmed === "") return undefined;
-  return new RegExp(`(^|[^A-Za-z0-9])${escapeRegExp(trimmed)}(?![A-Za-z0-9])`, "i");
+  return new RegExp(`(^|\\W|_)${escapeRegExp(trimmed)}(?=\\W|_|$)`, "i");
 }
 
 export function linkedBranchesForIssue(issueKey: string, branches: readonly string[]): string[] {
@@ -285,6 +307,37 @@ export function expandBranchTemplate(template: string, issue: Pick<JiraIssue, "k
     .replace(/\/-/g, "/")
     .replace(/-\//g, "/")
     .replace(/^[-/.]+|[-/.]+$/g, "");
+}
+
+export function defaultBranchNameForIssue(issue: Pick<JiraIssue, "key" | "summary">): string {
+  return expandBranchTemplate("{key}-{slug}", { key: issue.key.trim().toUpperCase(), summary: issue.summary });
+}
+
+export function friendlyJiraError(error: unknown): string {
+  const raw =
+    error instanceof Error
+      ? error.message
+      : typeof error === "object" && error !== null && "message" in error && typeof (error as { message?: unknown }).message === "string"
+        ? (error as { message: string }).message
+        : String(error ?? "Request failed");
+  const redacted = raw
+    .replace(/Bearer\s+[A-Za-z0-9._~+/=-]+/gi, "Bearer [redacted]")
+    .replace(/Basic\s+[A-Za-z0-9+/=]+/gi, "Basic [redacted]")
+    .replace(/(token|secret|password|authorization)\s*[:=]\s*[^\s,;]+/gi, "$1=[redacted]");
+  const lowered = redacted.toLowerCase();
+  if (lowered.includes("captcha") || lowered.includes("x-seraph-loginreason")) {
+    return "Jira requires a browser verification check (CAPTCHA). Sign in to Jira in your browser, then retry.";
+  }
+  if (lowered.includes("401") || lowered.includes("unauthorized") || lowered.includes("token expired")) {
+    return "Your Jira session expired or was rejected (401). Reconnect in Settings → Jira and retry.";
+  }
+  if (lowered.includes("inaccessible") || lowered.includes("site access") || lowered.includes("no accessible")) {
+    return "This Jira site is inaccessible for the connected account. Check site permissions or reconnect in Settings → Jira.";
+  }
+  if (lowered.includes("403") || lowered.includes("forbidden") || lowered.includes("permission denied")) {
+    return redacted || "Permission denied by Jira (403). Your account cannot perform this action on this issue.";
+  }
+  return redacted;
 }
 
 export type BoardFilters = {
@@ -395,6 +448,8 @@ export type AdfBlock =
   | { type: "orderedList"; items: AdfBlock[][] }
   | { type: "codeBlock"; language?: string; text: string }
   | { type: "blockquote"; blocks: AdfBlock[] }
+  | { type: "media"; id?: string; url?: string; alt?: string; filename?: string }
+  | { type: "table"; headers: string[]; rows: string[][] }
   | { type: "rule" };
 
 type RawAdfMark = { type?: unknown; attrs?: Record<string, unknown> };
@@ -491,11 +546,57 @@ function parseAdfBlocks(nodes: RawAdfNode[]): AdfBlock[] {
       if (inner.length > 0) blocks.push({ type: "blockquote", blocks: inner });
     } else if (type === "rule") {
       blocks.push({ type: "rule" });
+    } else if (type === "mediaSingle" || type === "mediaGroup") {
+      for (const child of children) {
+        if (child.type === "media") {
+          const id = typeof child.attrs?.id === "string" && child.attrs.id.trim() !== "" ? child.attrs.id.trim() : undefined;
+          const url = safeHref(child.attrs?.url);
+          const alt = typeof child.attrs?.alt === "string" && child.attrs.alt.trim() !== "" ? child.attrs.alt.trim() : undefined;
+          const filename =
+            typeof child.attrs?.filename === "string" && child.attrs.filename.trim() !== ""
+              ? child.attrs.filename.trim()
+              : typeof child.attrs?.__fileName === "string" && child.attrs.__fileName.trim() !== ""
+                ? child.attrs.__fileName.trim()
+                : undefined;
+          blocks.push({
+            type: "media",
+            ...(id === undefined ? {} : { id }),
+            ...(url === undefined ? {} : { url }),
+            ...(alt === undefined ? {} : { alt }),
+            ...(filename === undefined ? {} : { filename }),
+          });
+        }
+      }
+    } else if (type === "media") {
+      const id = typeof node.attrs?.id === "string" && node.attrs.id.trim() !== "" ? node.attrs.id.trim() : undefined;
+      const url = safeHref(node.attrs?.url);
+      const alt = typeof node.attrs?.alt === "string" && node.attrs.alt.trim() !== "" ? node.attrs.alt.trim() : undefined;
+      const filename =
+        typeof node.attrs?.filename === "string" && node.attrs.filename.trim() !== ""
+          ? node.attrs.filename.trim()
+          : typeof node.attrs?.__fileName === "string" && node.attrs.__fileName.trim() !== ""
+            ? node.attrs.__fileName.trim()
+            : undefined;
+      blocks.push({
+        type: "media",
+        ...(id === undefined ? {} : { id }),
+        ...(url === undefined ? {} : { url }),
+        ...(alt === undefined ? {} : { alt }),
+        ...(filename === undefined ? {} : { filename }),
+      });
     } else if (type === "table") {
+      const headers: string[] = [];
+      const rows: string[][] = [];
       for (const row of children) {
         const cells = asNodeList(row.content);
-        const rowText = cells.map((cell) => collectPlainText(asNodeList(cell.content)).trim()).filter((cell) => cell !== "").join(" | ");
-        if (rowText !== "") blocks.push({ type: "paragraph", inlines: [{ type: "text", text: rowText }] });
+        if (cells.length === 0) continue;
+        const texts = cells.map((cell) => collectPlainText(asNodeList(cell.content)).trim());
+        const isHeaderRow = headers.length === 0 && cells.every((cell) => cell.type === "tableHeader");
+        if (isHeaderRow) headers.push(...texts);
+        else rows.push(texts);
+      }
+      if (headers.length > 0 || rows.length > 0) {
+        blocks.push({ type: "table", headers, rows });
       }
     } else if (children.length > 0) {
       blocks.push(...parseAdfBlocks(children));

@@ -35,7 +35,12 @@ pub use git_hosts::{
     GitHostRegistrations,
 };
 pub use jira::{adf_to_plain_text, text_to_adf};
-pub use jira_mcp::JiraMcpIssue;
+pub use jira_mcp::{
+    JiraMcpAccountSummary, JiraMcpAttachment, JiraMcpCapabilities, JiraMcpComment,
+    JiraMcpConnectResult, JiraMcpIssue, JiraMcpIssueDetail, JiraMcpIssueEditInput,
+    JiraMcpIssueSummary, JiraMcpProject, JiraMcpRemoteLink, JiraMcpSearchResult,
+    JiraMcpSiteResource, JiraMcpTransition, JiraMcpUser,
+};
 pub use jira_service::{jira_field_problem, NewJiraConnection};
 pub use oauth::{OAuthEndpoints, OAuthRecord};
 pub use service::{

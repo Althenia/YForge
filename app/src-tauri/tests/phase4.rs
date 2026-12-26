@@ -709,7 +709,7 @@ fn worktrees_are_created_listed_removed_and_integrated_through_commands() {
     let refused_remove = call(
         &h,
         "worktree_remove",
-        json!({ "path": repo.path(), "worktree": feat.to_string_lossy(), "force": false }),
+        json!({ "path": repo.path(), "worktree": feat.to_string_lossy(), "force": false, "deleteBranch": false }),
     )
     .unwrap_err();
     assert_eq!(refused_remove["kind"], "worktree_dirty");
@@ -737,7 +737,7 @@ fn worktrees_are_created_listed_removed_and_integrated_through_commands() {
     call(
         &h,
         "worktree_remove",
-        json!({ "path": repo.path(), "worktree": existing.to_string_lossy(), "force": false }),
+        json!({ "path": repo.path(), "worktree": existing.to_string_lossy(), "force": false, "deleteBranch": false }),
     )
     .unwrap();
     assert!(!existing.exists());

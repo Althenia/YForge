@@ -42,17 +42,23 @@ pub use history::{activity_history, append_activity, clear_activity, mark_activi
 pub(crate) use hook_approvals::{approve_hook_hash, approved_hook_hash};
 pub use jira::{
     atlassian_account_get, atlassian_account_remove, atlassian_account_upsert,
-    atlassian_accounts_list, jira_board_update_columns, jira_boards_list, jira_boards_replace,
+    atlassian_accounts_list, jira_attachments_list, jira_attachments_replace,
+    jira_board_update_columns, jira_boards_list, jira_boards_replace,
     jira_comment_delete_by_outbox, jira_comment_delete_local, jira_comments_list,
     jira_comments_replace, jira_connection_add, jira_connection_remove,
     jira_connection_set_enabled, jira_connection_set_sync_status, jira_connection_update,
-    jira_connection_upsert_oauth, jira_connections_list, jira_issue_find_any, jira_issue_get,
-    jira_issues_list_for_board, jira_issues_upsert, jira_outbox_delete,
-    jira_outbox_enqueue_add_comment, jira_outbox_enqueue_assign,
+    jira_connection_upsert_oauth, jira_connections_list, jira_draft_delete, jira_draft_get,
+    jira_draft_save, jira_issue_find_any, jira_issue_get, jira_issues_list_for_board,
+    jira_issues_search_cached, jira_issues_upsert, jira_outbox_delete,
+    jira_outbox_enqueue_add_comment, jira_outbox_enqueue_add_comment_idempotent,
+    jira_outbox_enqueue_assign, jira_outbox_enqueue_assign_idempotent,
     jira_outbox_enqueue_delete_comment, jira_outbox_enqueue_edit_comment,
-    jira_outbox_enqueue_transition, jira_outbox_list, jira_outbox_mark, jira_sprints_list,
-    jira_sprints_replace, jira_sync_state_get, jira_sync_state_set, repo_jira_binding_get,
-    repo_jira_binding_remove, repo_jira_binding_set, repo_jira_bindings_list,
+    jira_outbox_enqueue_edit_comment_idempotent, jira_outbox_enqueue_edit_issue,
+    jira_outbox_enqueue_transition, jira_outbox_enqueue_transition_idempotent,
+    jira_outbox_find_by_client_op, jira_outbox_list, jira_outbox_mark, jira_remote_links_list,
+    jira_remote_links_replace, jira_sprints_list, jira_sprints_replace, jira_sync_state_get,
+    jira_sync_state_set, repo_jira_binding_get, repo_jira_binding_remove, repo_jira_binding_set,
+    repo_jira_bindings_list,
 };
 pub use platform::{
     platform_connection_add, platform_connection_remove, platform_connection_save_meta,
@@ -122,6 +128,7 @@ fn migrations() -> Migrations<'static> {
         M::up(include_str!("ai_routing.sql")),
         M::up(include_str!("ai_model_settings.sql")),
         M::up(include_str!("jira_sync_v2.sql")),
+        M::up(include_str!("jira_sync_v3.sql")),
     ])
 }
 const AUTO_FETCH_CHOICES: [u32; 4] = [0, 5, 10, 30];

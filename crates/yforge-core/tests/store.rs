@@ -361,7 +361,7 @@ fn reopening_keeps_the_schema_version_data_and_wal_journal() {
     let journal: String = connection
         .query_row("PRAGMA journal_mode", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 21);
+    assert_eq!(version, 22);
     assert_eq!(journal, "wal");
 }
 
@@ -594,7 +594,7 @@ fn a_version_seven_database_keeps_its_tabs_and_gains_groups() {
     let version: i64 = database(dir.path())
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 21);
+    assert_eq!(version, 22);
     save_session(
         dir.path(),
         &session_with(
@@ -647,7 +647,7 @@ fn a_version_eight_database_keeps_its_data_and_gains_jira_connections() {
     let version: i64 = database(dir.path())
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 21);
+    assert_eq!(version, 22);
 }
 
 #[test]
@@ -699,7 +699,7 @@ fn a_version_nine_database_keeps_its_data_and_gains_git_hosts() {
     let version: i64 = database(dir.path())
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 21);
+    assert_eq!(version, 22);
 }
 
 #[test]
@@ -718,8 +718,88 @@ fn start_storage_migrates_an_existing_unversioned_file_without_leaving_the_safet
     let version: i64 = connection
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!((kept.as_str(), version), ("kept", 21));
+    assert_eq!((kept.as_str(), version), ("kept", 22));
     assert!(!dir.path().join("yforge.db.pre-migration").exists());
+}
+
+#[test]
+fn a_version_twenty_one_database_migrates_to_twenty_two_preserving_jira_rows() {
+    let dir = tempfile::tempdir().unwrap();
+    let connection = database(dir.path());
+    for migration in [
+        include_str!("../src/store/schema.sql"),
+        include_str!("../src/store/switch_stashes.sql"),
+        include_str!("../src/store/ai_providers.sql"),
+        include_str!("../src/store/repo_ui_prefs.sql"),
+        include_str!("../src/store/platform_connections.sql"),
+        include_str!("../src/store/ai_v2.sql"),
+        include_str!("../src/store/ai_feature_switch.sql"),
+        include_str!("../src/store/tab_groups.sql"),
+        include_str!("../src/store/jira_connections.sql"),
+        include_str!("../src/store/git_hosts.sql"),
+        include_str!("../src/store/repo_aliases.sql"),
+        include_str!("../src/store/scanned_folders.sql"),
+        include_str!("../src/store/ai_features_more.sql"),
+        include_str!("../src/store/hook_approvals.sql"),
+        include_str!("../src/store/profiles.sql"),
+        include_str!("../src/store/ai_pull_request.sql"),
+        include_str!("../src/store/secrets.sql"),
+        include_str!("../src/store/platform_oauth.sql"),
+        include_str!("../src/store/ai_routing.sql"),
+        include_str!("../src/store/ai_model_settings.sql"),
+        include_str!("../src/store/jira_sync_v2.sql"),
+    ] {
+        connection.execute_batch(migration).unwrap();
+    }
+    connection
+        .execute_batch(
+            "PRAGMA user_version = 21;
+             INSERT INTO atlassian_accounts (id, account_id, display_name, email, avatar_url, auth_kind, client_id, exchange_url, callback_port, scopes, created_at, updated_at)
+             VALUES ('atlassian-acct-1', 'acct-1', 'Alex Rivera', 'alex@example.com', NULL, 'hosted', 'client-1', NULL, 0, 'offline_access', 100, 100);
+             INSERT INTO jira_connections (id, kind, auth_method, account_id, cloud_id, site, email, display_name, projects, enabled, last_synced_at, sync_error, created_at)
+             VALUES ('jira-cloud-1', 'cloud', 'oauth_cloud', 'atlassian-acct-1', 'cloud-1', 'https://acme.atlassian.net', NULL, 'Acme', '[]', 1, NULL, NULL, 100);
+             INSERT INTO jira_issues (connection_id, issue_key, issue_id, summary, description_adf, description_text, status_id, status_name, status_category, issue_type, priority, project_key, assignee_id, assignee_name, sprint_id, board_id, labels_json, parent_key, updated_at, web_url, synced_at)
+             VALUES ('jira-cloud-1', 'ENG-1', '10001', 'Keep me', NULL, 'Preserved text', '10000', 'To Do', 'todo', 'Story', 'High', 'ENG', NULL, NULL, NULL, NULL, '[\"core\"]', NULL, '2026-12-20T00:00:00Z', 'https://acme.atlassian.net/browse/ENG-1', 100);
+             INSERT INTO jira_outbox (id, connection_id, issue_key, op, payload_json, status, attempts, next_retry_at, last_error, created_at, updated_at)
+             VALUES ('outbox-1', 'jira-cloud-1', 'ENG-1', 'transition', '{}', 'pending', 0, 0, NULL, 100, 100);",
+        )
+        .unwrap();
+    drop(connection);
+
+    start_storage(dir.path()).unwrap();
+
+    let accounts = yforge_core::atlassian_accounts_list(dir.path()).unwrap();
+    assert_eq!(accounts.len(), 1);
+    assert_eq!(accounts[0].id, "atlassian-acct-1");
+    assert_eq!(
+        accounts[0].auth_kind,
+        yforge_core::AtlassianAuthKind::Hosted
+    );
+
+    let connections = yforge_core::jira_connections_list(dir.path()).unwrap();
+    assert_eq!(connections.len(), 1);
+    assert_eq!(connections[0].id, "jira-cloud-1");
+    assert!(connections[0].capabilities.can_download_attachments);
+    assert!(connections[0].capabilities.can_edit_issue);
+
+    let issue = yforge_core::jira_issue_get(dir.path(), "jira-cloud-1", "ENG-1")
+        .unwrap()
+        .unwrap();
+    assert_eq!(issue.summary, "Keep me");
+    assert_eq!(issue.labels, ["core"]);
+    assert_eq!(issue.reporter_name, None);
+    assert!(issue.attachments.is_empty());
+    assert!(issue.remote_links.is_empty());
+
+    let outbox = yforge_core::jira_outbox_list(dir.path(), "jira-cloud-1", None).unwrap();
+    assert_eq!(outbox.len(), 1);
+    assert_eq!(outbox[0].id, "outbox-1");
+    assert_eq!(outbox[0].client_op_id, None);
+
+    let version: i64 = database(dir.path())
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(version, 22);
 }
 
 fn key_file(dir: &std::path::Path, name: &str) -> String {

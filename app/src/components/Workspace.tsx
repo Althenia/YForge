@@ -169,7 +169,11 @@ export function Workspace(props: { view: Extract<WorkspaceView, { status: "ready
       app.showInspector();
       select({ kind: "issue", key, connectionId });
     },
-    chips: createIssueChips(() => [...session.snapshot().branches, ...platform.pulls().map(pullText)]),
+    chips: createIssueChips(() => [
+      ...session.snapshot().branches,
+      ...session.snapshot().remote_branches,
+      ...platform.pulls().map(pullText),
+    ]),
     openSettings: () => app.openSettings("jira"),
     openBoard: () => openPanel({ kind: "jira_board" }),
     openInBrowser: (issue) => {
@@ -625,12 +629,14 @@ export function Workspace(props: { view: Extract<WorkspaceView, { status: "ready
                 repoPath={session.path}
                 connections={jira.state.connections()}
                 branches={session.snapshot().branches}
+                remoteBranches={session.snapshot().remote_branches}
                 currentBranch={checkedOutBranch()}
                 pulls={platform.pulls()}
                 selectedIssueKey={selectedIssueKey()}
                 onSelectIssue={(key, connectionId) => jira.select(key, connectionId)}
                 onCreateBranch={(issue) => void actions.openCreateBranchFromIssue(issue, { left: 240, top: 120 })}
                 onCheckoutBranch={(branch) => actions.checkout({ kind: "local_branch", name: branch })}
+                onCheckoutRemoteBranch={(branch) => actions.checkout({ kind: "remote_branch", name: branch })}
                 onSelectPull={(number) => {
                   app.showInspector();
                   select({ kind: "pull", number });

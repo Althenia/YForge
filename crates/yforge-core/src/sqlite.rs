@@ -92,9 +92,29 @@ impl Database {
 
     pub(crate) fn open(&self, dir: &Path) -> Result<Connection, CoreError> {
         let mut conn = self.connect(dir, BUSY_TIMEOUT)?;
-        (self.migrations)()
-            .to_latest(&mut conn)
-            .map_err(|error| failure(&self.path(dir), error))?;
+        let path = self.path(dir);
+        let migrations = (self.migrations)();
+        let pending = migrations
+            .pending_migrations(&conn)
+            .map_err(|error| failure(&path, error))?;
+        if pending > 0 {
+            conn.pragma_update(None, "foreign_keys", false)
+                .map_err(|error| failure(&path, error))?;
+            let result = migrations.to_latest(&mut conn);
+            let restore = conn.pragma_update(None, "foreign_keys", true);
+            result.map_err(|error| failure(&path, error))?;
+            restore.map_err(|error| failure(&path, error))?;
+            let mut stmt = conn
+                .prepare("PRAGMA foreign_key_check")
+                .map_err(|error| failure(&path, error))?;
+            if stmt.exists([]).map_err(|error| failure(&path, error))? {
+                return Err(failure(&path, "foreign key check failed after migration"));
+            }
+        } else if pending < 0 {
+            migrations
+                .to_latest(&mut conn)
+                .map_err(|error| failure(&path, error))?;
+        }
         Ok(conn)
     }
 

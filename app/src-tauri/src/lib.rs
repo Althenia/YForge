@@ -23,26 +23,28 @@ use yforge_ai::{Ai, AiError, CachedStore, SecretStore, Selection, SqliteSecrets}
 use yforge_core::{
     ActivityEntry, AiFeature, AiFeatureConfig, AiFeatureSummary, AiModelSelection, AiModelSettings,
     AiSignInEvent, AiSignInMethod, AiSignInStage, AmendInfo, AppInfo, AppSettings, AppUiPrefs,
-    AtlassianAccount, AtlassianOAuthEvent, AtlassianOAuthOptions, AtlassianOAuthStage,
-    AtlassianSignInResult, AuthReply, BatchOutcome, BlameRun, CachedPassphrases, CancelToken,
-    ChangeArea, CheckoutOutcome, CheckoutTarget, CliInstall, CommitDetails, CommitDraft,
-    ComposeGroup, ComposeProposal, ConflictFile, ConflictProposal, ConflictSide, CoreError,
-    CrashRecord, CrashReport, CreatePull, DiffHunk, ErrorKind, ErrorPayload, Explanation,
-    FileAtRevision, FileDiff, FileRevision, FolderRemoved, FolderScan, ForceLease, ForcePushPlan,
-    GitHost, GitHostDraft, GitHostProblem, GitHostProvider, GitHostSignInEvent,
-    GitHostSignInMethod, GitHostSignInOptions, GraphPage, GraphVisibility, Identity, IdentityField,
-    IntegrationPreview, JiraAssignableUser, JiraBoard, JiraBoardSnapshot, JiraConnection,
-    JiraIssueFull, JiraIssueList, JiraIssueLookup, JiraKind, JiraOutboxItem, JiraStatusCategory,
-    JiraTransition, LaunchpadPulls, LostCommit, ManagedRepo, MatchedRepo, MergeMode, MessageEdit,
-    ModelInfo, OperationKind, OperationOutcome, OperationProgress, PassphraseStore, Planned,
-    PlatformConnection, PlatformKind, PlatformOAuthMethod, PlatformOAuthStage, PlatformSignInEvent,
-    PrDetail, Progress, ProviderInput, ProviderKind, ProviderStatus, ProviderSummary,
-    ProviderUpdate, PullList, PullMode, PullOutcome, PullReport, PullRequest, PushTarget,
-    RebaseOutcome, RebasePlan, RebaseResult, RebaseStep, RecentRepo, RecentStatus, RecomposeGroup,
-    RecomposePreview, RecomposeProposal, RecomposeResult, ReflogEntry, RemoteInfo, RepoAlias,
-    RepoChanged, RepoJiraBinding, RepoRemoved, RepoSettings, RepoSnapshot, RepoUiPrefs,
-    RepoWatcher, Repositories, Rescan, ResetMode, RevisionRange, ScannedFolder, SearchResult,
-    Secrets, SnapshotChange, SnapshotInfo, SqlitePassphrases, SshKey, StashDetails, StashDraft,
+    AtlassianAccount, AtlassianAccountSummary, AtlassianOAuthEvent, AtlassianOAuthOptions,
+    AtlassianOAuthStage, AtlassianSignInResult, AuthReply, BatchOutcome, BlameRun,
+    CachedPassphrases, CancelToken, ChangeArea, CheckoutOutcome, CheckoutTarget, CliInstall,
+    CommitDetails, CommitDraft, ComposeGroup, ComposeProposal, ConflictFile, ConflictProposal,
+    ConflictSide, CoreError, CrashRecord, CrashReport, CreatePull, DiffHunk, ErrorKind,
+    ErrorPayload, Explanation, FileAtRevision, FileDiff, FileRevision, FolderRemoved, FolderScan,
+    ForceLease, ForcePushPlan, GitHost, GitHostDraft, GitHostProblem, GitHostProvider,
+    GitHostSignInEvent, GitHostSignInMethod, GitHostSignInOptions, GraphPage, GraphVisibility,
+    Identity, IdentityField, IntegrationPreview, JiraAssignableUser, JiraAttachmentDownload,
+    JiraBoard, JiraBoardSnapshot, JiraCloudConnectResult, JiraConnection, JiraIssueDraft,
+    JiraIssueFull, JiraIssueList, JiraIssueLookup, JiraIssueUpdateInput, JiraKind, JiraOutboxItem,
+    JiraRelatedBranch, JiraStatusCategory, JiraTransition, LaunchpadPulls, LostCommit, ManagedRepo,
+    MatchedRepo, MergeMode, MessageEdit, ModelInfo, OperationKind, OperationOutcome,
+    OperationProgress, PassphraseStore, Planned, PlatformConnection, PlatformKind,
+    PlatformOAuthMethod, PlatformOAuthStage, PlatformSignInEvent, PrDetail, Progress,
+    ProviderInput, ProviderKind, ProviderStatus, ProviderSummary, ProviderUpdate, PullList,
+    PullMode, PullOutcome, PullReport, PullRequest, PushTarget, RebaseOutcome, RebasePlan,
+    RebaseResult, RebaseStep, RecentRepo, RecentStatus, RecomposeGroup, RecomposePreview,
+    RecomposeProposal, RecomposeResult, ReflogEntry, RemoteInfo, RepoAlias, RepoChanged,
+    RepoJiraBinding, RepoRemoved, RepoSettings, RepoSnapshot, RepoUiPrefs, RepoWatcher,
+    Repositories, Rescan, ResetMode, RevisionRange, ScannedFolder, SearchResult, Secrets,
+    SnapshotChange, SnapshotInfo, SqlitePassphrases, SshKey, StashDetails, StashDraft,
     StashRestore, StashTarget, Submodule, SwitchStash, TabSession, TagDeletion, UrlIdentity,
     UsageRecord, WorktreeIntegration, WorktreeRemoval, WorktreeStatus,
 };
@@ -51,7 +53,9 @@ use yforge_core::{
     PullRequestDraft,
 };
 use yforge_platform::{
-    CustomAtlassianOAuth, GitHostAuth, GitHostRegistrations, JiraMcpIssue, NewConnection,
+    CustomAtlassianOAuth, GitHostAuth, GitHostRegistrations, JiraMcpAccountSummary, JiraMcpComment,
+    JiraMcpConnectResult, JiraMcpIssue, JiraMcpIssueDetail, JiraMcpIssueEditInput, JiraMcpProject,
+    JiraMcpRemoteLink, JiraMcpSearchResult, JiraMcpTransition, JiraMcpUser, NewConnection,
     NewJiraConnection, NewOAuthConnection, PlatformService, PrFilter,
 };
 
@@ -6078,6 +6082,7 @@ async fn jira_connections_list(
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 async fn jira_connection_add(
     data: State<'_, DataDir>,
     platform: State<'_, PlatformState>,
@@ -6307,6 +6312,12 @@ async fn atlassian_oauth_start<R: Runtime>(
                     "atlassian_oauth_start run_id={operation} stage={}",
                     atlassian_oauth_stage_name(&stage)
                 );
+                let Some(stage) = sanitize_atlassian_oauth_stage(stage) else {
+                    return;
+                };
+                if matches!(stage, AtlassianOAuthStage::Exchanging) {
+                    focus_main_window(&emitter);
+                }
                 if let AtlassianOAuthStage::Browser { url } = &stage {
                     open(url);
                 }
@@ -6374,7 +6385,93 @@ fn sanitize_atlassian_oauth_stage(stage: AtlassianOAuthStage) -> Option<Atlassia
     }
 }
 
+fn focus_main_window<R: Runtime>(app: &AppHandle<R>) {
+    if let Some(window) = app.get_webview_window("main") {
+        for result in [window.unminimize(), window.show(), window.set_focus()] {
+            if let Err(error) = result {
+                log::warn!("could not focus the main window: {error}");
+            }
+        }
+    }
+}
+
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
+async fn jira_mcp_connect_cloud<R: Runtime>(
+    app: AppHandle<R>,
+    data: State<'_, DataDir>,
+    platform: State<'_, PlatformState>,
+    opener: State<'_, BrowserOpener>,
+    operations: State<'_, Operations>,
+    site_url: Option<String>,
+    run_id: String,
+) -> Result<JiraMcpConnectResult, ErrorPayload> {
+    log::debug!(
+        "jira_mcp_connect_cloud run_id={run_id} has_site_url={}",
+        site_url.is_some()
+    );
+    let token = operations.running.register(&run_id, CancelToken::new())?;
+    let emitter = app.clone();
+    let open = opener.0.clone();
+    let operation = run_id.clone();
+    let result = platform
+        .0
+        .jira_mcp_connect_cloud(
+            &data_dir(&data),
+            site_url.as_deref(),
+            &token,
+            &move |stage| {
+                log::debug!(
+                    "jira_mcp_connect_cloud run_id={operation} stage={}",
+                    atlassian_oauth_stage_name(&stage)
+                );
+                let Some(stage) = sanitize_atlassian_oauth_stage(stage) else {
+                    return;
+                };
+                if matches!(stage, AtlassianOAuthStage::Exchanging) {
+                    focus_main_window(&emitter);
+                }
+                if let AtlassianOAuthStage::Browser { url } = &stage {
+                    open(url);
+                }
+                let event = AtlassianOAuthEvent {
+                    operation: operation.clone(),
+                    stage,
+                };
+                if let Err(error) = emitter.emit(ATLASSIAN_OAUTH_STAGE_EVENT, event) {
+                    log::warn!("could not emit {ATLASSIAN_OAUTH_STAGE_EVENT}: {error}");
+                }
+            },
+        )
+        .await
+        .map_err(platform_payload);
+    operations.running.finish(&run_id);
+    log_outcome("jira_mcp_connect_cloud", &result, |outcome| {
+        format!(
+            "account_id={} sites={}",
+            outcome.user.account_id,
+            outcome.sites.len()
+        )
+    });
+    result
+}
+
+#[tauri::command]
+async fn jira_mcp_accounts(
+    data: State<'_, DataDir>,
+    platform: State<'_, PlatformState>,
+) -> Result<Vec<JiraMcpAccountSummary>, ErrorPayload> {
+    let service = platform.0.clone();
+    let dir = data_dir(&data);
+    let result = blocking(move || service.jira_mcp_accounts(&dir).map_err(CoreError::from)).await;
+    log_outcome("jira_mcp_accounts", &result, |accounts| {
+        format!("accounts={}", accounts.len())
+    });
+    result
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
 async fn jira_mcp_connect<R: Runtime>(
     app: AppHandle<R>,
     data: State<'_, DataDir>,
@@ -6399,6 +6496,9 @@ async fn jira_mcp_connect<R: Runtime>(
             let Some(stage) = sanitize_atlassian_oauth_stage(stage) else {
                 return;
             };
+            if matches!(stage, AtlassianOAuthStage::Exchanging) {
+                focus_main_window(&emitter);
+            }
             if let AtlassianOAuthStage::Browser { url } = &stage {
                 open(url);
             }
@@ -6446,6 +6546,247 @@ async fn jira_mcp_issue(
     log_outcome("jira_mcp_issue", &result, |issue| {
         format!("key={}", issue.key)
     });
+    result
+}
+
+#[tauri::command]
+async fn jira_mcp_issue_detail(
+    data: State<'_, DataDir>,
+    platform: State<'_, PlatformState>,
+    account_id: String,
+    cloud_id: String,
+    key: String,
+) -> Result<JiraMcpIssueDetail, ErrorPayload> {
+    log::debug!("jira_mcp_issue_detail");
+    let result = platform
+        .0
+        .jira_mcp_issue_detail(&data_dir(&data), &account_id, &cloud_id, &key)
+        .await
+        .map_err(platform_payload);
+    log_outcome("jira_mcp_issue_detail", &result, |issue| {
+        format!("key={}", issue.key)
+    });
+    result
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+async fn jira_mcp_search_issues(
+    data: State<'_, DataDir>,
+    platform: State<'_, PlatformState>,
+    account_id: String,
+    cloud_id: String,
+    jql: String,
+    max_results: Option<u32>,
+    next_page_token: Option<String>,
+) -> Result<JiraMcpSearchResult, ErrorPayload> {
+    log::debug!("jira_mcp_search_issues");
+    let result = platform
+        .0
+        .jira_mcp_search_issues(
+            &data_dir(&data),
+            &account_id,
+            &cloud_id,
+            &jql,
+            max_results,
+            next_page_token.as_deref(),
+        )
+        .await
+        .map_err(platform_payload);
+    log_outcome("jira_mcp_search_issues", &result, |res| {
+        format!("issues={} is_last={}", res.issues.len(), res.is_last)
+    });
+    result
+}
+
+#[tauri::command]
+async fn jira_mcp_list_projects(
+    data: State<'_, DataDir>,
+    platform: State<'_, PlatformState>,
+    account_id: String,
+    cloud_id: String,
+) -> Result<Vec<JiraMcpProject>, ErrorPayload> {
+    log::debug!("jira_mcp_list_projects");
+    let result = platform
+        .0
+        .jira_mcp_list_projects(&data_dir(&data), &account_id, &cloud_id)
+        .await
+        .map_err(platform_payload);
+    log_outcome("jira_mcp_list_projects", &result, |items| {
+        format!("count={}", items.len())
+    });
+    result
+}
+
+#[tauri::command]
+async fn jira_mcp_list_transitions(
+    data: State<'_, DataDir>,
+    platform: State<'_, PlatformState>,
+    account_id: String,
+    cloud_id: String,
+    key: String,
+) -> Result<Vec<JiraMcpTransition>, ErrorPayload> {
+    log::debug!("jira_mcp_list_transitions");
+    let result = platform
+        .0
+        .jira_mcp_list_transitions(&data_dir(&data), &account_id, &cloud_id, &key)
+        .await
+        .map_err(platform_payload);
+    log_outcome("jira_mcp_list_transitions", &result, |items| {
+        format!("count={}", items.len())
+    });
+    result
+}
+
+#[tauri::command]
+async fn jira_mcp_list_comments(
+    data: State<'_, DataDir>,
+    platform: State<'_, PlatformState>,
+    account_id: String,
+    cloud_id: String,
+    key: String,
+) -> Result<Vec<JiraMcpComment>, ErrorPayload> {
+    log::debug!("jira_mcp_list_comments");
+    let result = platform
+        .0
+        .jira_mcp_list_comments(&data_dir(&data), &account_id, &cloud_id, &key)
+        .await
+        .map_err(platform_payload);
+    log_outcome("jira_mcp_list_comments", &result, |items| {
+        format!("count={}", items.len())
+    });
+    result
+}
+
+#[tauri::command]
+async fn jira_mcp_list_assignable_users(
+    data: State<'_, DataDir>,
+    platform: State<'_, PlatformState>,
+    account_id: String,
+    cloud_id: String,
+    key: Option<String>,
+) -> Result<Vec<JiraMcpUser>, ErrorPayload> {
+    log::debug!("jira_mcp_list_assignable_users");
+    let result = platform
+        .0
+        .jira_mcp_list_assignable_users(&data_dir(&data), &account_id, &cloud_id, key.as_deref())
+        .await
+        .map_err(platform_payload);
+    log_outcome("jira_mcp_list_assignable_users", &result, |items| {
+        format!("count={}", items.len())
+    });
+    result
+}
+
+#[tauri::command]
+async fn jira_mcp_list_remote_links(
+    data: State<'_, DataDir>,
+    platform: State<'_, PlatformState>,
+    account_id: String,
+    cloud_id: String,
+    key: String,
+) -> Result<Vec<JiraMcpRemoteLink>, ErrorPayload> {
+    log::debug!("jira_mcp_list_remote_links");
+    let result = platform
+        .0
+        .jira_mcp_list_remote_links(&data_dir(&data), &account_id, &cloud_id, &key)
+        .await
+        .map_err(platform_payload);
+    log_outcome("jira_mcp_list_remote_links", &result, |items| {
+        format!("count={}", items.len())
+    });
+    result
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+async fn jira_mcp_add_or_edit_comment(
+    data: State<'_, DataDir>,
+    platform: State<'_, PlatformState>,
+    account_id: String,
+    cloud_id: String,
+    key: String,
+    body: String,
+    comment_id: Option<String>,
+) -> Result<JiraMcpComment, ErrorPayload> {
+    log::debug!("jira_mcp_add_or_edit_comment");
+    let result = platform
+        .0
+        .jira_mcp_add_or_edit_comment(
+            &data_dir(&data),
+            &account_id,
+            &cloud_id,
+            &key,
+            &body,
+            comment_id.as_deref(),
+        )
+        .await
+        .map_err(platform_payload);
+    log_outcome("jira_mcp_add_or_edit_comment", &result, |comment| {
+        format!("id={}", comment.id)
+    });
+    result
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+async fn jira_mcp_transition_issue(
+    data: State<'_, DataDir>,
+    platform: State<'_, PlatformState>,
+    account_id: String,
+    cloud_id: String,
+    key: String,
+    transition_id: String,
+) -> Result<(), ErrorPayload> {
+    log::debug!("jira_mcp_transition_issue");
+    let result = platform
+        .0
+        .jira_mcp_transition_issue(
+            &data_dir(&data),
+            &account_id,
+            &cloud_id,
+            &key,
+            &transition_id,
+        )
+        .await
+        .map_err(platform_payload);
+    log_outcome("jira_mcp_transition_issue", &result, |()| String::new());
+    result
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+async fn jira_mcp_edit_issue(
+    data: State<'_, DataDir>,
+    platform: State<'_, PlatformState>,
+    account_id: String,
+    cloud_id: String,
+    key: String,
+    input: JiraMcpIssueEditInput,
+) -> Result<(), ErrorPayload> {
+    log::debug!("jira_mcp_edit_issue");
+    let result = platform
+        .0
+        .jira_mcp_edit_issue(&data_dir(&data), &account_id, &cloud_id, &key, &input)
+        .await
+        .map_err(platform_payload);
+    log_outcome("jira_mcp_edit_issue", &result, |()| String::new());
+    result
+}
+
+#[tauri::command]
+async fn jira_mcp_disconnect_account(
+    data: State<'_, DataDir>,
+    platform: State<'_, PlatformState>,
+    account_id: String,
+) -> Result<(), ErrorPayload> {
+    log::debug!("jira_mcp_disconnect_account account_id={account_id}");
+    let result = platform
+        .0
+        .jira_mcp_disconnect_account(&data_dir(&data), &account_id)
+        .await
+        .map_err(platform_payload);
+    log_outcome("jira_mcp_disconnect_account", &result, |()| String::new());
     result
 }
 
@@ -6643,6 +6984,7 @@ async fn jira_board_snapshot(
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 async fn jira_board_sync(
     data: State<'_, DataDir>,
     platform: State<'_, PlatformState>,
@@ -6733,13 +7075,14 @@ async fn jira_issue_transition(
     to_status_id: String,
     to_status_name: String,
     to_status_category: JiraStatusCategory,
+    client_op_id: Option<String>,
 ) -> Result<JiraIssueFull, ErrorPayload> {
     log::debug!(
         "jira_issue_transition connection_id={connection_id} issue_key={issue_key} transition_id={transition_id} to_status_id={to_status_id}"
     );
     let result = platform
         .0
-        .jira_issue_transition(
+        .jira_issue_transition_idempotent(
             &data_dir(&data),
             &connection_id,
             &issue_key,
@@ -6747,6 +7090,7 @@ async fn jira_issue_transition(
             &to_status_id,
             &to_status_name,
             to_status_category,
+            client_op_id.as_deref(),
         )
         .await
         .map_err(platform_payload);
@@ -6762,12 +7106,14 @@ async fn jira_issue_transition(
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 async fn jira_comment_add(
     data: State<'_, DataDir>,
     platform: State<'_, PlatformState>,
     connection_id: String,
     issue_key: String,
     body_text: String,
+    client_op_id: Option<String>,
 ) -> Result<JiraIssueFull, ErrorPayload> {
     log::debug!(
         "jira_comment_add connection_id={connection_id} issue_key={issue_key} body_len={}",
@@ -6775,7 +7121,13 @@ async fn jira_comment_add(
     );
     let result = platform
         .0
-        .jira_comment_add(&data_dir(&data), &connection_id, &issue_key, &body_text)
+        .jira_comment_add_idempotent(
+            &data_dir(&data),
+            &connection_id,
+            &issue_key,
+            &body_text,
+            client_op_id.as_deref(),
+        )
         .await
         .map_err(platform_payload);
     log_outcome("jira_comment_add", &result, |full| {
@@ -6790,6 +7142,7 @@ async fn jira_comment_add(
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 async fn jira_comment_edit(
     data: State<'_, DataDir>,
     platform: State<'_, PlatformState>,
@@ -6797,6 +7150,7 @@ async fn jira_comment_edit(
     issue_key: String,
     comment_id: String,
     body_text: String,
+    client_op_id: Option<String>,
 ) -> Result<JiraIssueFull, ErrorPayload> {
     log::debug!(
         "jira_comment_edit connection_id={connection_id} issue_key={issue_key} comment_id={comment_id} body_len={}",
@@ -6804,12 +7158,13 @@ async fn jira_comment_edit(
     );
     let result = platform
         .0
-        .jira_comment_edit(
+        .jira_comment_edit_idempotent(
             &data_dir(&data),
             &connection_id,
             &issue_key,
             &comment_id,
             &body_text,
+            client_op_id.as_deref(),
         )
         .await
         .map_err(platform_payload);
@@ -6852,6 +7207,7 @@ async fn jira_comment_delete(
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 async fn jira_issue_assign(
     data: State<'_, DataDir>,
     platform: State<'_, PlatformState>,
@@ -6859,18 +7215,20 @@ async fn jira_issue_assign(
     issue_key: String,
     account_id: Option<String>,
     display_name: Option<String>,
+    client_op_id: Option<String>,
 ) -> Result<JiraIssueFull, ErrorPayload> {
     log::debug!(
         "jira_issue_assign connection_id={connection_id} issue_key={issue_key} account_id={account_id:?}"
     );
     let result = platform
         .0
-        .jira_issue_assign(
+        .jira_issue_assign_idempotent(
             &data_dir(&data),
             &connection_id,
             &issue_key,
             account_id.as_deref(),
             display_name.as_deref(),
+            client_op_id.as_deref(),
         )
         .await
         .map_err(platform_payload);
@@ -6979,6 +7337,265 @@ async fn jira_outbox_discard(
     })
     .await;
     log_outcome("jira_outbox_discard", &result, |()| String::new());
+    result
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+async fn jira_cloud_connect<R: Runtime>(
+    app: AppHandle<R>,
+    data: State<'_, DataDir>,
+    platform: State<'_, PlatformState>,
+    opener: State<'_, BrowserOpener>,
+    operations: State<'_, Operations>,
+    run_id: String,
+    site_url: Option<String>,
+) -> Result<JiraCloudConnectResult, ErrorPayload> {
+    log::debug!(
+        "jira_cloud_connect run_id={run_id} has_site_url={}",
+        site_url.is_some()
+    );
+    let token = operations.running.register(&run_id, CancelToken::new())?;
+    let emitter = app.clone();
+    let open = opener.0.clone();
+    let operation = run_id.clone();
+    let result = platform
+        .0
+        .jira_cloud_connect(
+            &data_dir(&data),
+            site_url.as_deref(),
+            &token,
+            &move |stage| {
+                log::debug!(
+                    "jira_cloud_connect run_id={operation} stage={}",
+                    atlassian_oauth_stage_name(&stage)
+                );
+                let Some(stage) = sanitize_atlassian_oauth_stage(stage) else {
+                    return;
+                };
+                if matches!(stage, AtlassianOAuthStage::Exchanging) {
+                    focus_main_window(&emitter);
+                }
+                if let AtlassianOAuthStage::Browser { url } = &stage {
+                    open(url);
+                }
+                let event = AtlassianOAuthEvent {
+                    operation: operation.clone(),
+                    stage,
+                };
+                if let Err(error) = emitter.emit(ATLASSIAN_OAUTH_STAGE_EVENT, event) {
+                    log::warn!("could not emit {ATLASSIAN_OAUTH_STAGE_EVENT}: {error}");
+                }
+            },
+        )
+        .await
+        .map_err(platform_payload);
+    operations.running.finish(&run_id);
+    log_outcome("jira_cloud_connect", &result, |outcome| {
+        format!(
+            "account_id={} connections={}",
+            outcome.account.id,
+            outcome.connections.len()
+        )
+    });
+    result
+}
+
+#[tauri::command]
+async fn jira_accounts_list(
+    data: State<'_, DataDir>,
+    platform: State<'_, PlatformState>,
+) -> Result<Vec<AtlassianAccountSummary>, ErrorPayload> {
+    let service = platform.0.clone();
+    let dir = data_dir(&data);
+    let result = blocking(move || service.jira_accounts_list(&dir).map_err(CoreError::from)).await;
+    log_outcome("jira_accounts_list", &result, |accounts| {
+        format!("accounts={}", accounts.len())
+    });
+    result
+}
+
+#[tauri::command]
+async fn jira_account_disconnect(
+    data: State<'_, DataDir>,
+    platform: State<'_, PlatformState>,
+    account_id: String,
+) -> Result<(), ErrorPayload> {
+    log::debug!("jira_account_disconnect account_id={account_id}");
+    let result = platform
+        .0
+        .jira_account_disconnect(&data_dir(&data), &account_id)
+        .await
+        .map_err(platform_payload);
+    log_outcome("jira_account_disconnect", &result, |()| String::new());
+    result
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+async fn jira_issues_search(
+    data: State<'_, DataDir>,
+    platform: State<'_, PlatformState>,
+    connection_id: String,
+    query: Option<String>,
+    project_key: Option<String>,
+    jql: Option<String>,
+    limit: Option<u32>,
+) -> Result<JiraIssueList, ErrorPayload> {
+    log::debug!(
+        "jira_issues_search connection_id={connection_id} has_query={} has_jql={} limit={limit:?}",
+        query.is_some(),
+        jql.is_some()
+    );
+    let result = platform
+        .0
+        .jira_issues_search(
+            &data_dir(&data),
+            &connection_id,
+            query.as_deref(),
+            project_key.as_deref(),
+            jql.as_deref(),
+            limit.map(|v| v as usize),
+        )
+        .await
+        .map_err(platform_payload);
+    log_outcome("jira_issues_search", &result, |list| {
+        format!("issues={} capped={}", list.issues.len(), list.capped)
+    });
+    result
+}
+
+#[tauri::command]
+async fn jira_issue_update(
+    data: State<'_, DataDir>,
+    platform: State<'_, PlatformState>,
+    connection_id: String,
+    issue_key: String,
+    update: JiraIssueUpdateInput,
+) -> Result<JiraIssueFull, ErrorPayload> {
+    log::debug!("jira_issue_update connection_id={connection_id} issue_key={issue_key}");
+    let result = platform
+        .0
+        .jira_issue_update(&data_dir(&data), &connection_id, &issue_key, &update)
+        .await
+        .map_err(platform_payload);
+    log_outcome("jira_issue_update", &result, |full| {
+        format!(
+            "key={} outbox={}",
+            full.issue.key,
+            full.pending_outbox.len()
+        )
+    });
+    result
+}
+
+#[tauri::command]
+async fn jira_draft_get(
+    data: State<'_, DataDir>,
+    platform: State<'_, PlatformState>,
+    connection_id: String,
+    issue_key: String,
+    kind: String,
+) -> Result<Option<JiraIssueDraft>, ErrorPayload> {
+    log::debug!("jira_draft_get connection_id={connection_id} issue_key={issue_key} kind={kind}");
+    let service = platform.0.clone();
+    let dir = data_dir(&data);
+    let result = blocking(move || {
+        service
+            .jira_draft_get(&dir, &connection_id, &issue_key, &kind)
+            .map_err(CoreError::from)
+    })
+    .await;
+    log_outcome("jira_draft_get", &result, |draft| {
+        format!("present={}", draft.is_some())
+    });
+    result
+}
+
+#[tauri::command]
+async fn jira_draft_save(
+    data: State<'_, DataDir>,
+    platform: State<'_, PlatformState>,
+    draft: JiraIssueDraft,
+) -> Result<JiraIssueDraft, ErrorPayload> {
+    log::debug!(
+        "jira_draft_save connection_id={} issue_key={} kind={}",
+        draft.connection_id,
+        draft.issue_key,
+        draft.kind
+    );
+    let service = platform.0.clone();
+    let dir = data_dir(&data);
+    let result = blocking(move || {
+        service
+            .jira_draft_save(&dir, &draft)
+            .map_err(CoreError::from)
+    })
+    .await;
+    log_outcome("jira_draft_save", &result, |saved| {
+        format!("updated_at={}", saved.updated_at)
+    });
+    result
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+async fn jira_draft_delete(
+    data: State<'_, DataDir>,
+    platform: State<'_, PlatformState>,
+    connection_id: String,
+    issue_key: String,
+    kind: String,
+) -> Result<(), ErrorPayload> {
+    log::debug!(
+        "jira_draft_delete connection_id={connection_id} issue_key={issue_key} kind={kind}"
+    );
+    let service = platform.0.clone();
+    let dir = data_dir(&data);
+    let result = blocking(move || {
+        service
+            .jira_draft_delete(&dir, &connection_id, &issue_key, &kind)
+            .map_err(CoreError::from)
+    })
+    .await;
+    log_outcome("jira_draft_delete", &result, |()| String::new());
+    result
+}
+
+#[tauri::command]
+async fn jira_attachment_download(
+    data: State<'_, DataDir>,
+    platform: State<'_, PlatformState>,
+    connection_id: String,
+    issue_key: String,
+    attachment_id: String,
+) -> Result<JiraAttachmentDownload, ErrorPayload> {
+    log::debug!(
+        "jira_attachment_download connection_id={connection_id} issue_key={issue_key} attachment_id={attachment_id}"
+    );
+    let result = platform
+        .0
+        .jira_attachment_download(&data_dir(&data), &connection_id, &issue_key, &attachment_id)
+        .await
+        .map_err(platform_payload);
+    log_outcome("jira_attachment_download", &result, |dl| {
+        format!("mode={}", dl.mode)
+    });
+    result
+}
+
+#[tauri::command]
+async fn jira_issue_branches(
+    repo_path: String,
+    issue_key: String,
+) -> Result<Vec<JiraRelatedBranch>, ErrorPayload> {
+    log::debug!("jira_issue_branches issue_key={issue_key}");
+    let result =
+        blocking(move || yforge_core::jira_branches_for_issue(Path::new(&repo_path), &issue_key))
+            .await;
+    log_outcome("jira_issue_branches", &result, |branches| {
+        format!("branches={}", branches.len())
+    });
     result
 }
 
@@ -7440,8 +8057,21 @@ fn register_parts<R: Runtime>(
             atlassian_oauth_start,
             atlassian_oauth_cancel,
             jira_mcp_connect,
+            jira_mcp_connect_cloud,
+            jira_mcp_accounts,
             jira_mcp_site,
             jira_mcp_issue,
+            jira_mcp_issue_detail,
+            jira_mcp_search_issues,
+            jira_mcp_list_projects,
+            jira_mcp_list_transitions,
+            jira_mcp_list_comments,
+            jira_mcp_list_assignable_users,
+            jira_mcp_list_remote_links,
+            jira_mcp_add_or_edit_comment,
+            jira_mcp_transition_issue,
+            jira_mcp_edit_issue,
+            jira_mcp_disconnect_account,
             jira_mcp_disconnect,
             atlassian_account_remove,
             jira_connection_set_enabled,
@@ -7463,6 +8093,16 @@ fn register_parts<R: Runtime>(
             jira_outbox_flush,
             jira_outbox_retry,
             jira_outbox_discard,
+            jira_cloud_connect,
+            jira_accounts_list,
+            jira_account_disconnect,
+            jira_issues_search,
+            jira_issue_update,
+            jira_draft_get,
+            jira_draft_save,
+            jira_draft_delete,
+            jira_attachment_download,
+            jira_issue_branches,
             launchpad_wips
         ])
 }
@@ -7632,5 +8272,24 @@ mod tests {
             sanitize_atlassian_oauth_stage(AtlassianOAuthStage::Exchanging),
             Some(AtlassianOAuthStage::Exchanging)
         ));
+        assert!(
+            sanitize_atlassian_oauth_stage(AtlassianOAuthStage::Browser {
+                url: "https://auth.atlassian.com/authorize?refresh_token=leaked".into(),
+            })
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn jira_issue_branches_lookup_handles_empty_key_without_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let status = std::process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(dir.path())
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let branches = yforge_core::jira_branches_for_issue(dir.path(), "   ").unwrap();
+        assert!(branches.is_empty());
     }
 }

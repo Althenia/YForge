@@ -1,9 +1,11 @@
 import { useQueryClient } from "@tanstack/solid-query";
 import { createEffect, createMemo, createSignal, For, Match, on, Show, Switch } from "solid-js";
+import type { JiraAttachment } from "../ipc/bindings/JiraAttachment";
 import type { JiraConnection } from "../ipc/bindings/JiraConnection";
 import type { JiraIssue } from "../ipc/bindings/JiraIssue";
 import type { JiraIssueFull } from "../ipc/bindings/JiraIssueFull";
 import type { JiraOutboxItem } from "../ipc/bindings/JiraOutboxItem";
+import type { JiraRelatedBranch } from "../ipc/bindings/JiraRelatedBranch";
 import type { JiraTransition } from "../ipc/bindings/JiraTransition";
 import type { PullRequest } from "../ipc/bindings/PullRequest";
 import { client } from "../ipc/client";
@@ -12,6 +14,7 @@ import { useNow } from "../state/clock";
 import {
   adfBlocks,
   detailToIssue,
+  friendlyJiraError,
   issueFacts,
   jiraEpochSeconds,
   linkedBranchesForIssue,
@@ -23,11 +26,12 @@ import {
 } from "../state/jiraModel";
 import {
   jiraAssignableUsersOptions,
+  jiraDraftOptions,
+  jiraIssueBranchesOptions,
   jiraIssueDetailOptions,
   jiraOutboxOptions,
   jiraTransitionsOptions,
 } from "../state/jiraQueries";
-import { platformFailure } from "../state/platformModel";
 import { useQuery } from "../state/query";
 import { jiraKeys } from "../state/queryKeys";
 import { Icon } from "./Icon";
@@ -41,15 +45,26 @@ export type JiraIssueInspectorProps = {
   onOpen: (issue: JiraIssue) => void;
   repoPath?: string;
   branches?: readonly string[];
+  remoteBranches?: readonly string[];
   currentBranch?: string;
   pulls?: readonly PullRequest[];
   onCreateBranch?: (issue: JiraIssue) => void;
   onCheckoutBranch?: (branch: string) => void;
+  onCheckoutRemoteBranch?: (branch: string) => void;
   onSelectPull?: (number: number) => void;
 };
 
 const CURRENT_STATUS_VALUE = "__current__";
 const CURRENT_ASSIGNEE_PREFIX = "__current_assignee__:";
+
+let opSequence = 0;
+const nextClientOpId = (prefix: string): string => `${prefix}-${Date.now()}-${(opSequence += 1)}`;
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
 
 function renderFormattedText(inline: Extract<AdfInline, { type: "text" }>) {
   let content: unknown = inline.text;
@@ -168,6 +183,57 @@ function AdfBlocksView(props: { blocks: readonly AdfBlock[] }) {
                 <AdfBlocksView blocks={(block as Extract<AdfBlock, { type: "blockquote" }>).blocks} />
               </blockquote>
             </Match>
+            <Match when={block.type === "media"}>
+              {(() => {
+                const media = block as Extract<AdfBlock, { type: "media" }>;
+                const label = media.filename ?? media.alt ?? media.id ?? "Attachment";
+                return (
+                  <figure class="jira-adf-media">
+                    <Icon name="file" size={14} />
+                    <span>{label}</span>
+                    <Show when={media.url}>
+                      {(url) => (
+                        <a
+                          class="jira-link"
+                          href={url()}
+                          onClick={(event) => {
+                            event.preventDefault();
+                            void client.openUrl(url());
+                          }}
+                        >
+                          Open
+                        </a>
+                      )}
+                    </Show>
+                  </figure>
+                );
+              })()}
+            </Match>
+            <Match when={block.type === "table"}>
+              {(() => {
+                const table = block as Extract<AdfBlock, { type: "table" }>;
+                return (
+                  <table class="jira-adf-table">
+                    <Show when={table.headers.length > 0}>
+                      <thead>
+                        <tr>
+                          <For each={table.headers}>{(cell) => <th>{cell}</th>}</For>
+                        </tr>
+                      </thead>
+                    </Show>
+                    <tbody>
+                      <For each={table.rows}>
+                        {(row) => (
+                          <tr>
+                            <For each={row}>{(cell) => <td>{cell}</td>}</For>
+                          </tr>
+                        )}
+                      </For>
+                    </tbody>
+                  </table>
+                );
+              })()}
+            </Match>
             <Match when={block.type === "rule"}>
               <hr class="jira-adf-rule" />
             </Match>
@@ -195,6 +261,11 @@ type JiraIssueDraftContext = {
   commentDraft: string;
   editingCommentId: string | undefined;
   editDraft: string;
+  editingDetails: boolean;
+  summaryDraft: string;
+  descriptionDraft: string;
+  priorityDraft: string;
+  labelsDraft: string;
 };
 
 const jiraIssueDrafts = new WeakMap<object, Map<string, JiraIssueDraftContext>>();
@@ -213,7 +284,7 @@ function writeIssueDraft(clientKey: object, key: string, value: JiraIssueDraftCo
     byIssue = new Map();
     jiraIssueDrafts.set(clientKey, byIssue);
   }
-  if (value.commentDraft || value.editingCommentId !== undefined) byIssue.set(key, value);
+  if (value.commentDraft || value.editingCommentId !== undefined || value.editingDetails) byIssue.set(key, value);
   else byIssue.delete(key);
 }
 
@@ -225,21 +296,36 @@ export function JiraIssueInspector(props: JiraIssueInspectorProps) {
   const [loadAssignees, setLoadAssignees] = createSignal(false);
   const [busyAction, setBusyAction] = createSignal<string | undefined>();
   const [actionError, setActionError] = createSignal<string | undefined>();
+  const [attachmentNotice, setAttachmentNotice] = createSignal<string | undefined>();
   const [commentDraft, setCommentDraft] = createSignal(initialDraft?.commentDraft ?? "");
   const [editingCommentId, setEditingCommentId] = createSignal<string | undefined>(initialDraft?.editingCommentId);
   const [editDraft, setEditDraft] = createSignal(initialDraft?.editDraft ?? "");
+  const [editingDetails, setEditingDetails] = createSignal(initialDraft?.editingDetails ?? false);
+  const [summaryDraft, setSummaryDraft] = createSignal(initialDraft?.summaryDraft ?? "");
+  const [descriptionDraft, setDescriptionDraft] = createSignal(initialDraft?.descriptionDraft ?? "");
+  const [priorityDraft, setPriorityDraft] = createSignal(initialDraft?.priorityDraft ?? "");
+  const [labelsDraft, setLabelsDraft] = createSignal(initialDraft?.labelsDraft ?? "");
+
+  let inFlight = false;
 
   createEffect(
     on(
       () => [props.connection?.id, props.issueKey] as const,
       ([connId, key]) => {
         const saved = readIssueDraft(props.scope ?? queryClient, issueDraftKey(props.repoPath, connId, key));
+        inFlight = false;
         setLoadAssignees(false);
         setBusyAction(undefined);
         setActionError(undefined);
+        setAttachmentNotice(undefined);
         setCommentDraft(saved?.commentDraft ?? "");
         setEditingCommentId(saved?.editingCommentId);
         setEditDraft(saved?.editDraft ?? "");
+        setEditingDetails(saved?.editingDetails ?? false);
+        setSummaryDraft(saved?.summaryDraft ?? "");
+        setDescriptionDraft(saved?.descriptionDraft ?? "");
+        setPriorityDraft(saved?.priorityDraft ?? "");
+        setLabelsDraft(saved?.labelsDraft ?? "");
       },
       { defer: true },
     ),
@@ -250,6 +336,11 @@ export function JiraIssueInspector(props: JiraIssueInspectorProps) {
       commentDraft: commentDraft(),
       editingCommentId: editingCommentId(),
       editDraft: editDraft(),
+      editingDetails: editingDetails(),
+      summaryDraft: summaryDraft(),
+      descriptionDraft: descriptionDraft(),
+      priorityDraft: priorityDraft(),
+      labelsDraft: labelsDraft(),
     });
   });
 
@@ -257,6 +348,17 @@ export function JiraIssueInspector(props: JiraIssueInspectorProps) {
   const detailQuery = useQuery(() => jiraIssueDetailOptions(connectionId(), props.issueKey, props.connection !== undefined));
   const transitionsQuery = useQuery(() => jiraTransitionsOptions(connectionId(), props.issueKey, props.connection !== undefined));
   const outboxQuery = useQuery(() => jiraOutboxOptions(connectionId(), props.issueKey, props.connection !== undefined));
+  const persistedCommentDraft = useQuery(() => jiraDraftOptions(connectionId(), props.issueKey, "comment", props.connection !== undefined));
+  const relatedBranchesQuery = useQuery(() =>
+    jiraIssueBranchesOptions(props.repoPath ?? "", props.issueKey, Boolean(props.repoPath)),
+  );
+
+  createEffect(() => {
+    const saved = persistedCommentDraft.data;
+    if (saved && saved.body_text && commentDraft() === "") {
+      setCommentDraft(saved.body_text);
+    }
+  });
 
   const detail = () => detailQuery.data?.issue;
   const effectiveIssue = createMemo<JiraIssue | undefined>(() => {
@@ -264,6 +366,13 @@ export function JiraIssueInspector(props: JiraIssueInspectorProps) {
     if (loaded !== undefined) return detailToIssue(loaded);
     return props.issue;
   });
+
+  const caps = () => detail()?.capabilities ?? props.connection?.capabilities;
+  const canTransition = () => caps()?.can_transition ?? true;
+  const canAssign = () => caps()?.can_assign ?? true;
+  const canComment = () => caps()?.can_comment ?? true;
+  const canEditIssue = () => caps()?.can_edit_issue ?? false;
+  const canDownloadAttachments = () => caps()?.can_download_attachments ?? true;
 
   const projectKey = () => effectiveIssue()?.project ?? "";
   const assignableQuery = useQuery(() =>
@@ -278,14 +387,48 @@ export function JiraIssueInspector(props: JiraIssueInspectorProps) {
 
   const outboxItems = createMemo<readonly JiraOutboxItem[]>(() => outboxQuery.data ?? detailQuery.data?.pending_outbox ?? []);
   const comments = createMemo(() => detailQuery.data?.comments ?? []);
+  const attachments = createMemo<readonly JiraAttachment[]>(() => detail()?.attachments ?? []);
+  const remoteLinks = createMemo(() => detail()?.remote_links ?? []);
 
-  const linkedBranches = createMemo(() => linkedBranchesForIssue(props.issueKey, props.branches ?? []));
+  const relatedBranches = createMemo<readonly JiraRelatedBranch[]>(() => {
+    const fromIpc = relatedBranchesQuery.data;
+    if (Array.isArray(fromIpc) && fromIpc.length > 0) return fromIpc;
+    const local = linkedBranchesForIssue(props.issueKey, props.branches ?? []).map(
+      (name): JiraRelatedBranch => ({
+        name,
+        full_ref: `refs/heads/${name}`,
+        is_remote: false,
+        remote_name: null,
+        is_head: name === props.currentBranch,
+        tip_oid: "",
+        upstream: null,
+      }),
+    );
+    const seen = new Set(local.map((entry) => entry.name));
+    const remote = linkedBranchesForIssue(props.issueKey, props.remoteBranches ?? [])
+      .filter((name) => !seen.has(name))
+      .map(
+        (name): JiraRelatedBranch => ({
+          name,
+          full_ref: `refs/remotes/${name}`,
+          is_remote: true,
+          remote_name: name.split("/")[0] ?? null,
+          is_head: false,
+          tip_oid: "",
+          upstream: null,
+        }),
+      );
+    return [...local, ...remote];
+  });
+
   const linkedPulls = createMemo(() => linkedPullsForIssue(props.issueKey, props.pulls ?? []));
   const showGitContext = () =>
     props.branches !== undefined ||
+    props.remoteBranches !== undefined ||
     props.pulls !== undefined ||
     props.onCreateBranch !== undefined ||
     props.onCheckoutBranch !== undefined ||
+    props.onCheckoutRemoteBranch !== undefined ||
     props.onSelectPull !== undefined;
 
   const applyFull = (full: JiraIssueFull) => {
@@ -298,14 +441,37 @@ export function JiraIssueInspector(props: JiraIssueInspectorProps) {
   };
 
   const runMutation = async (label: string, work: () => Promise<void>) => {
+    if (inFlight || busyAction() !== undefined) return;
+    inFlight = true;
     setBusyAction(label);
     setActionError(undefined);
     try {
       await work();
     } catch (error) {
-      setActionError(platformFailure(error).message);
+      setActionError(friendlyJiraError(error));
     } finally {
+      inFlight = false;
       setBusyAction(undefined);
+    }
+  };
+
+  const persistCommentDraft = (text: string) => {
+    setCommentDraft(text);
+    const conn = props.connection;
+    if (conn === undefined) return;
+    if (text.trim() === "") {
+      void client.jiraDraftDelete(conn.id, props.issueKey, "comment").catch(() => undefined);
+    } else {
+      void client
+        .jiraDraftSave({
+          connection_id: conn.id,
+          issue_key: props.issueKey,
+          kind: "comment",
+          body_text: text,
+          payload_json: null,
+          updated_at: Math.floor(Date.now() / 1000),
+        })
+        .catch(() => undefined);
     }
   };
 
@@ -315,6 +481,71 @@ export function JiraIssueInspector(props: JiraIssueInspectorProps) {
     void runMutation("refresh", async () => {
       const full = await client.jiraIssueGet(conn.id, props.issueKey, true);
       applyFull(full);
+    });
+  };
+
+  const openDetailsEditor = () => {
+    const current = detail();
+    const issue = effectiveIssue();
+    setSummaryDraft(current?.summary ?? issue?.summary ?? "");
+    setDescriptionDraft(current?.description_text ?? "");
+    setPriorityDraft(current?.priority ?? "");
+    setLabelsDraft((current?.labels ?? []).join(", "));
+    setEditingDetails(true);
+  };
+
+  const handleSaveDetails = (event?: Event) => {
+    event?.preventDefault();
+    const conn = props.connection;
+    if (conn === undefined || !canEditIssue() || inFlight || busyAction() !== undefined) return;
+    const summary = summaryDraft().trim();
+    if (summary === "") {
+      setActionError("Summary cannot be empty.");
+      return;
+    }
+    const labels = labelsDraft()
+      .split(",")
+      .map((entry) => entry.trim())
+      .filter((entry) => entry !== "");
+    const priority = priorityDraft().trim();
+    const description = descriptionDraft();
+    void client
+      .jiraDraftSave({
+        connection_id: conn.id,
+        issue_key: props.issueKey,
+        kind: "edit_issue",
+        body_text: description,
+        payload_json: JSON.stringify({ summary, priority_name: priority || null, labels }),
+        updated_at: Math.floor(Date.now() / 1000),
+      })
+      .catch(() => undefined);
+
+    void runMutation("edit-issue", async () => {
+      const full = await client.jiraIssueUpdate(conn.id, props.issueKey, {
+        summary,
+        description_text: description,
+        priority_name: priority === "" ? null : priority,
+        labels,
+        client_op_id: nextClientOpId("edit"),
+      });
+      setEditingDetails(false);
+      void client.jiraDraftDelete(conn.id, props.issueKey, "edit_issue").catch(() => undefined);
+      applyFull(full);
+    });
+  };
+
+  const handleDownloadAttachment = (attachment: JiraAttachment) => {
+    const conn = props.connection;
+    if (conn === undefined) return;
+    setAttachmentNotice(undefined);
+    void runMutation(`attachment-${attachment.id}`, async () => {
+      const result = await client.jiraAttachmentDownload(conn.id, props.issueKey, attachment.id);
+      if (result.mode === "browser_only" && result.open_url) {
+        await client.openUrl(result.open_url);
+        setAttachmentNotice(`Opened ${result.filename} in browser.`);
+      } else if (result.local_path) {
+        setAttachmentNotice(`Saved ${result.filename} to ${result.local_path}.`);
+      }
     });
   };
 
@@ -343,7 +574,7 @@ export function JiraIssueInspector(props: JiraIssueInspectorProps) {
 
   const handleTransition = (transitionId: string) => {
     const conn = props.connection;
-    if (conn === undefined || transitionId === CURRENT_STATUS_VALUE) return;
+    if (conn === undefined || !canTransition() || transitionId === CURRENT_STATUS_VALUE) return;
     const target = transitions().find((item) => item.id === transitionId);
     if (target === undefined || target.has_required_fields) return;
     void runMutation("transition", async () => {
@@ -354,6 +585,7 @@ export function JiraIssueInspector(props: JiraIssueInspectorProps) {
         target.to_status_id,
         target.to_status_name,
         target.to_status_category,
+        nextClientOpId("tr"),
       );
       applyFull(full);
     });
@@ -404,48 +636,51 @@ export function JiraIssueInspector(props: JiraIssueInspectorProps) {
 
   const handleAssignSelect = (value: string) => {
     const conn = props.connection;
-    if (conn === undefined || value.startsWith(CURRENT_ASSIGNEE_PREFIX)) return;
+    if (conn === undefined || !canAssign() || value.startsWith(CURRENT_ASSIGNEE_PREFIX)) return;
     if (value === "") {
       void runMutation("assign", async () => {
-        const full = await client.jiraIssueAssign(conn.id, props.issueKey, null, null);
+        const full = await client.jiraIssueAssign(conn.id, props.issueKey, null, null, nextClientOpId("assign"));
         applyFull(full);
       });
       return;
     }
     const user = (assignableQuery.data ?? []).find((entry) => entry.account_id === value);
     void runMutation("assign", async () => {
-      const full = await client.jiraIssueAssign(conn.id, props.issueKey, value, user?.display_name ?? null);
+      const full = await client.jiraIssueAssign(conn.id, props.issueKey, value, user?.display_name ?? null, nextClientOpId("assign"));
       applyFull(full);
     });
   };
 
   const handleAssignToMe = () => {
     const conn = props.connection;
-    if (conn === undefined) return;
+    if (conn === undefined || !canAssign()) return;
     void runMutation("assign", async () => {
-      const full = await client.jiraIssueAssign(conn.id, props.issueKey, conn.account_id ?? null, conn.display_name);
+      const full = await client.jiraIssueAssign(conn.id, props.issueKey, conn.account_id ?? null, conn.display_name, nextClientOpId("assign"));
       applyFull(full);
     });
   };
 
   const handleAddComment = (event: Event) => {
     event.preventDefault();
+    if (inFlight || busyAction() !== undefined || !canComment()) return;
     const conn = props.connection;
     const text = commentDraft().trim();
     if (conn === undefined || text === "") return;
     void runMutation("comment-add", async () => {
-      const full = await client.jiraCommentAdd(conn.id, props.issueKey, text);
+      const full = await client.jiraCommentAdd(conn.id, props.issueKey, text, nextClientOpId("comment"));
       setCommentDraft("");
+      void client.jiraDraftDelete(conn.id, props.issueKey, "comment").catch(() => undefined);
       applyFull(full);
     });
   };
 
   const handleSaveComment = (commentId: string) => {
+    if (inFlight || busyAction() !== undefined || !canComment()) return;
     const conn = props.connection;
     const text = editDraft().trim();
     if (conn === undefined || text === "") return;
     void runMutation("comment-edit", async () => {
-      const full = await client.jiraCommentEdit(conn.id, props.issueKey, commentId, text);
+      const full = await client.jiraCommentEdit(conn.id, props.issueKey, commentId, text, nextClientOpId("comment-edit"));
       setEditingCommentId(undefined);
       setEditDraft("");
       applyFull(full);
@@ -453,6 +688,7 @@ export function JiraIssueInspector(props: JiraIssueInspectorProps) {
   };
 
   const handleDeleteComment = (commentId: string) => {
+    if (inFlight || busyAction() !== undefined || !canComment()) return;
     const conn = props.connection;
     if (conn === undefined) return;
     void runMutation("comment-delete", async () => {
@@ -482,7 +718,7 @@ export function JiraIssueInspector(props: JiraIssueInspectorProps) {
   };
 
   const descriptionBlocks = createMemo(() => adfBlocks(detail()?.description_adf, detail()?.description_text));
-  const detailFailure = () => (detailQuery.error == null ? undefined : platformFailure(detailQuery.error).message);
+  const detailFailure = () => (detailQuery.error == null ? undefined : friendlyJiraError(detailQuery.error));
 
   return (
     <aside class="panel inspector" aria-label="Issue" aria-busy={busyAction() !== undefined || detailQuery.isFetching}>
@@ -516,6 +752,7 @@ export function JiraIssueInspector(props: JiraIssueInspectorProps) {
                   </span>
                   <span class="chip">{issue().issue_type}</span>
                   <Show when={detail()?.priority}>{(priority) => <span class="jira-priority">{priority()}</span>}</Show>
+                  <For each={detail()?.labels ?? []}>{(label) => <span class="chip">{label}</span>}</For>
                 </div>
                 <p class="field-note">
                   {facts().assignee} · {facts().updated}
@@ -536,6 +773,12 @@ export function JiraIssueInspector(props: JiraIssueInspectorProps) {
                     >
                       <Icon name="sync" size={14} />
                       Refresh
+                    </button>
+                  </Show>
+                  <Show when={props.connection !== undefined && canEditIssue() && !editingDetails()}>
+                    <button type="button" class="btn sm" disabled={busyAction() !== undefined} onClick={openDetailsEditor}>
+                      <Icon name="edit" size={14} />
+                      Edit details
                     </button>
                   </Show>
                 </div>
@@ -604,6 +847,67 @@ export function JiraIssueInspector(props: JiraIssueInspectorProps) {
                   </section>
                 </Show>
 
+                <Show when={editingDetails()}>
+                  <form class="jira-section jira-details-editor" aria-label="Edit issue details" onSubmit={handleSaveDetails}>
+                    <h3 class="jira-section-title">Edit details</h3>
+                    <label class="field">
+                      <span class="field-label">Summary</span>
+                      <span class="input">
+                        <input
+                          type="text"
+                          aria-label="Issue summary"
+                          value={summaryDraft()}
+                          onInput={(event) => setSummaryDraft(event.currentTarget.value)}
+                        />
+                      </span>
+                    </label>
+                    <label class="field">
+                      <span class="field-label">Description</span>
+                      <textarea
+                        class="jira-textarea"
+                        aria-label="Issue description"
+                        rows={4}
+                        value={descriptionDraft()}
+                        onInput={(event) => setDescriptionDraft(event.currentTarget.value)}
+                      />
+                    </label>
+                    <div class="jira-details-grid">
+                      <label class="field">
+                        <span class="field-label">Priority</span>
+                        <span class="input">
+                          <input
+                            type="text"
+                            aria-label="Issue priority"
+                            placeholder="High, Medium, Low…"
+                            value={priorityDraft()}
+                            onInput={(event) => setPriorityDraft(event.currentTarget.value)}
+                          />
+                        </span>
+                      </label>
+                      <label class="field">
+                        <span class="field-label">Labels</span>
+                        <span class="input">
+                          <input
+                            type="text"
+                            aria-label="Issue labels"
+                            placeholder="comma-separated"
+                            value={labelsDraft()}
+                            onInput={(event) => setLabelsDraft(event.currentTarget.value)}
+                          />
+                        </span>
+                      </label>
+                    </div>
+                    <div class="jira-comment-editor-actions">
+                      <button type="submit" class="btn sm primary" disabled={busyAction() !== undefined || summaryDraft().trim() === ""}>
+                        Save details
+                      </button>
+                      <button type="button" class="btn sm" onClick={() => setEditingDetails(false)}>
+                        Cancel
+                      </button>
+                    </div>
+                  </form>
+                </Show>
+
                 <Show when={props.connection !== undefined}>
                   <section class="jira-section" aria-label="Issue fields">
                     <div class="jira-control-row">
@@ -612,8 +916,14 @@ export function JiraIssueInspector(props: JiraIssueInspectorProps) {
                         label="Status"
                         value={statusSelection().value}
                         options={statusSelection().options}
-                        disabled={busyAction() !== undefined || transitions().length === 0}
-                        disabledReason={transitions().length === 0 ? "No status transitions available" : undefined}
+                        disabled={busyAction() !== undefined || !canTransition() || transitions().length === 0}
+                        disabledReason={
+                          !canTransition()
+                            ? "Status changes are not permitted for this issue"
+                            : transitions().length === 0
+                              ? "No status transitions available"
+                              : undefined
+                        }
                         onChange={handleTransition}
                       />
                     </div>
@@ -629,10 +939,11 @@ export function JiraIssueInspector(props: JiraIssueInspectorProps) {
                           label="Assignee"
                           value={assigneeSelection().value}
                           options={assigneeSelection().options}
-                          disabled={busyAction() !== undefined}
+                          disabled={busyAction() !== undefined || !canAssign()}
+                          disabledReason={!canAssign() ? "Assignee changes are not permitted for this issue" : undefined}
                           onChange={handleAssignSelect}
                         />
-                        <Show when={!isAssignedToMe()}>
+                        <Show when={!isAssignedToMe() && canAssign()}>
                           <button
                             type="button"
                             class="btn sm"
@@ -647,6 +958,40 @@ export function JiraIssueInspector(props: JiraIssueInspectorProps) {
                         </Show>
                       </div>
                     </div>
+                    <Show when={detail()?.reporter_name || detail()?.parent_key || detail()?.created_at}>
+                      <dl class="kv jira-meta-kv">
+                        <Show when={detail()?.reporter_name}>
+                          {(reporter) => (
+                            <>
+                              <dt>Reporter</dt>
+                              <dd>{reporter()}</dd>
+                            </>
+                          )}
+                        </Show>
+                        <Show when={detail()?.parent_key}>
+                          {(parentKey) => (
+                            <>
+                              <dt>Parent</dt>
+                              <dd>
+                                <span class="mono">{parentKey()}</span>
+                                <Show when={detail()?.parent_summary}>{(sum) => ` · ${sum()}`}</Show>
+                              </dd>
+                            </>
+                          )}
+                        </Show>
+                        <Show when={detail()?.created_at}>
+                          {(created) => {
+                            const epoch = () => jiraEpochSeconds(created());
+                            return (
+                              <>
+                                <dt>Created</dt>
+                                <dd>{epoch() === undefined ? created() : `${relativeAge(epoch()!, now())} ago`}</dd>
+                              </>
+                            );
+                          }}
+                        </Show>
+                      </dl>
+                    </Show>
                   </section>
                 </Show>
 
@@ -654,19 +999,19 @@ export function JiraIssueInspector(props: JiraIssueInspectorProps) {
                   <section class="jira-section" aria-label="Linked Git context">
                     <h3 class="jira-section-title">Git</h3>
                     <div class="jira-git-list">
-                      <For each={linkedBranches()}>
+                      <For each={relatedBranches()}>
                         {(branch) => (
                           <div class="jira-git-row">
                             <span class="jira-git-ref">
-                              <Icon name="branch" size={14} />
-                              <span class="mono">{branch}</span>
+                              <Icon name={branch.is_remote ? "remote" : "branch"} size={14} />
+                              <span class="mono">{branch.name}</span>
                             </span>
                             <Show
-                              when={branch === props.currentBranch}
+                              when={branch.is_head || (!branch.is_remote && branch.name === props.currentBranch)}
                               fallback={
-                                <Show when={props.onCheckoutBranch}>
+                                <Show when={branch.is_remote ? (props.onCheckoutRemoteBranch ?? props.onCheckoutBranch) : props.onCheckoutBranch}>
                                   {(checkout) => (
-                                    <button type="button" class="btn sm" onClick={() => checkout()(branch)}>
+                                    <button type="button" class="btn sm" onClick={() => checkout()(branch.name)}>
                                       Checkout
                                     </button>
                                   )}
@@ -690,11 +1035,7 @@ export function JiraIssueInspector(props: JiraIssueInspectorProps) {
                       </Show>
                       <For each={linkedPulls()}>
                         {(pull) => (
-                          <button
-                            type="button"
-                            class="jira-git-pr-btn"
-                            onClick={() => props.onSelectPull?.(pull.number)}
-                          >
+                          <button type="button" class="jira-git-pr-btn" onClick={() => props.onSelectPull?.(pull.number)}>
                             <Icon name="pullrequest" size={14} />
                             <span class="mono">#{pull.number}</span>
                             <span class="jira-git-pr-title">{pull.title}</span>
@@ -710,6 +1051,67 @@ export function JiraIssueInspector(props: JiraIssueInspectorProps) {
                   <section class="jira-section" aria-label="Description">
                     <h3 class="jira-section-title">Description</h3>
                     <AdfBlocksView blocks={descriptionBlocks()} />
+                  </section>
+                </Show>
+
+                <Show when={attachments().length > 0 || remoteLinks().length > 0}>
+                  <section class="jira-section" aria-label="Attachments and links">
+                    <h3 class="jira-section-title">Attachments &amp; links</h3>
+                    <Show when={attachmentNotice()}>
+                      {(notice) => (
+                        <p class="field-note" role="status">
+                          {notice()}
+                        </p>
+                      )}
+                    </Show>
+                    <div class="jira-attachments-list">
+                      <For each={attachments()}>
+                        {(attachment) => (
+                          <div class="jira-git-row">
+                            <span class="jira-git-ref">
+                              <Icon name="file" size={14} />
+                              <span>{attachment.filename}</span>
+                              <span class="field-note">{formatBytes(attachment.size_bytes)}</span>
+                            </span>
+                            <Show
+                              when={attachment.downloadable && canDownloadAttachments()}
+                              fallback={
+                                <button
+                                  type="button"
+                                  class="btn sm"
+                                  onClick={() => void client.openUrl(attachment.content_url)}
+                                >
+                                  Open
+                                </button>
+                              }
+                            >
+                              <button
+                                type="button"
+                                class="btn sm"
+                                disabled={busyAction() !== undefined}
+                                onClick={() => handleDownloadAttachment(attachment)}
+                              >
+                                Download
+                              </button>
+                            </Show>
+                          </div>
+                        )}
+                      </For>
+                      <For each={remoteLinks()}>
+                        {(link) => (
+                          <div class="jira-git-row">
+                            <span class="jira-git-ref">
+                              <Icon name="open" size={14} />
+                              <span>{link.title}</span>
+                              <Show when={link.relationship}>{(rel) => <span class="field-note">{rel()}</span>}</Show>
+                            </span>
+                            <button type="button" class="btn sm" onClick={() => void client.openUrl(link.url)}>
+                              Open
+                            </button>
+                          </div>
+                        )}
+                      </For>
+                    </div>
                   </section>
                 </Show>
 
@@ -735,7 +1137,7 @@ export function JiraIssueInspector(props: JiraIssueInspectorProps) {
                                   <Show when={comment.pending_outbox_id !== null}>
                                     <span class="jira-pending-tag">Pending sync</span>
                                   </Show>
-                                  <Show when={comment.is_mine && !isEditing()}>
+                                  <Show when={comment.is_mine && canComment() && !isEditing()}>
                                     <div class="jira-comment-actions">
                                       <button
                                         type="button"
@@ -809,31 +1211,36 @@ export function JiraIssueInspector(props: JiraIssueInspectorProps) {
                         </For>
                       </div>
                     </Show>
-                    <form class="jira-comment-composer" onSubmit={handleAddComment}>
-                      <textarea
-                        class="jira-textarea"
-                        aria-label="Add comment"
-                        placeholder="Add a comment…"
-                        rows={3}
-                        value={commentDraft()}
-                        onInput={(event) => setCommentDraft(event.currentTarget.value)}
-                        onKeyDown={(event) => {
-                          if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
-                            event.preventDefault();
-                            handleAddComment(event);
-                          }
-                        }}
-                      />
-                      <div class="jira-comment-composer-actions">
-                        <button
-                          type="submit"
-                          class="btn sm primary"
-                          disabled={busyAction() !== undefined || commentDraft().trim() === ""}
-                        >
-                          Comment
-                        </button>
-                      </div>
-                    </form>
+                    <Show
+                      when={canComment()}
+                      fallback={<p class="field-note">Commenting is not permitted for this issue.</p>}
+                    >
+                      <form class="jira-comment-composer" onSubmit={handleAddComment}>
+                        <textarea
+                          class="jira-textarea"
+                          aria-label="Add comment"
+                          placeholder="Add a comment…"
+                          rows={3}
+                          value={commentDraft()}
+                          onInput={(event) => persistCommentDraft(event.currentTarget.value)}
+                          onKeyDown={(event) => {
+                            if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+                              event.preventDefault();
+                              handleAddComment(event);
+                            }
+                          }}
+                        />
+                        <div class="jira-comment-composer-actions">
+                          <button
+                            type="submit"
+                            class="btn sm primary"
+                            disabled={busyAction() !== undefined || commentDraft().trim() === ""}
+                          >
+                            Comment
+                          </button>
+                        </div>
+                      </form>
+                    </Show>
                   </section>
                 </Show>
               </div>

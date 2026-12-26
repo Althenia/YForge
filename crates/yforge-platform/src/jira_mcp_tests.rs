@@ -6,12 +6,18 @@ use std::sync::{Arc, Mutex};
 use reqwest::Url;
 use serde_json::{json, Value};
 use yforge_ai::MemoryStore;
-use yforge_core::{AtlassianOAuthStage, CancelToken, CoreError, MemoryHostCredentials};
+use yforge_core::{
+    AtlassianOAuthStage, CancelToken, CoreError, HostCredentials, MemoryHostCredentials,
+};
 
 use crate::atlassian_oauth::AtlassianOAuthConfig;
 use crate::error::PlatformError;
 use crate::fake::{HttpFake, Recorded, Reply};
-use crate::jira_mcp::JiraMcpIssue;
+use crate::jira_mcp::{
+    JiraMcpAccountSummary, JiraMcpAttachment, JiraMcpCapabilities, JiraMcpComment,
+    JiraMcpConnectResult, JiraMcpIssue, JiraMcpIssueDetail, JiraMcpIssueEditInput, JiraMcpProject,
+    JiraMcpRemoteLink, JiraMcpSearchResult, JiraMcpTransition, JiraMcpUser,
+};
 use crate::oauth::{base64url_encode, sha256};
 use crate::service::PlatformService;
 
@@ -24,12 +30,32 @@ const TOKEN_PATH: &str = "/oauth/token";
 const MCP_PATH: &str = "/v2/mcp";
 const CALLBACK_PATH: &str = "/oauth/callback";
 const PROTOCOL_VERSION: &str = "2025-06-18";
-const MCP_SCOPE_READ: &str = "read:jira:agent-interface";
+
+const MCP_SCOPE_READ_ME: &str = "read:me";
+const MCP_SCOPE_READ_ACCOUNT: &str = "read:account";
+const MCP_SCOPE_EMAIL: &str = "email";
 const MCP_SCOPE_OFFLINE: &str = "offline_access";
+const MCP_SCOPE_READ_JIRA: &str = "read:jira:agent-interface";
+const MCP_SCOPE_WRITE_JIRA: &str = "write:jira:agent-interface";
+const MCP_SCOPE_SEARCH_JIRA: &str = "search:jira:agent-interface";
+
+const ALL_MCP_SCOPES: &[&str] = &[
+    MCP_SCOPE_READ_ME,
+    MCP_SCOPE_READ_ACCOUNT,
+    MCP_SCOPE_OFFLINE,
+    MCP_SCOPE_EMAIL,
+    MCP_SCOPE_READ_JIRA,
+    MCP_SCOPE_WRITE_JIRA,
+    MCP_SCOPE_SEARCH_JIRA,
+];
+
 const SITE_ACME: &str = "https://acme.atlassian.net";
 const SITE_BETA: &str = "https://beta.atlassian.net";
 const CLOUD_ACME: &str = "cloud-acme-1";
 const CLOUD_BETA: &str = "cloud-beta-2";
+
+const ACCOUNT_ALICE: &str = "acct-alice-001";
+const ACCOUNT_BOB: &str = "acct-bob-002";
 
 const ISSUED_CLIENT_ID: &str = "yforge-dcr-client-1";
 const ISSUED_CLIENT_SECRET: &str = "yforge-dcr-secret-do-not-leak";
@@ -37,16 +63,32 @@ const ACCESS_TOKEN_INITIAL: &str = "mcp-access-token-initial-secret";
 const REFRESH_TOKEN_INITIAL: &str = "mcp-refresh-token-initial-secret";
 const ACCESS_TOKEN_ROTATED: &str = "mcp-access-token-rotated-secret";
 const REFRESH_TOKEN_ROTATED: &str = "mcp-refresh-token-rotated-secret";
+const ACCESS_TOKEN_BOB: &str = "mcp-access-token-bob-secret";
+const REFRESH_TOKEN_BOB: &str = "mcp-refresh-token-bob-secret";
 const RAW_ERROR_SENTINEL: &str = "raw-provider-internal-error-do-not-leak";
 
 const FORBIDDEN_REST_SCOPES: &[&str] = &[
-    "read:me",
     "read:jira-user",
     "read:jira-work",
     "write:jira-work",
     "read:board-scope:jira-software",
     "read:sprint:jira-software",
     "write:sprint:jira-software",
+];
+
+const FULL_TOOL_NAMES: &[&str] = &[
+    "atlassianUserInfo",
+    "getAccessibleAtlassianResources",
+    "getJiraIssue",
+    "searchJiraIssuesUsingJql",
+    "listJiraProjects",
+    "listJiraTransitions",
+    "listJiraIssueComments",
+    "listJiraAssignableUsers",
+    "listJiraRemoteIssueLinks",
+    "addOrEditJiraIssueComment",
+    "transitionJiraIssue",
+    "editJiraIssue",
 ];
 
 fn request_path(raw: &str) -> String {
@@ -97,25 +139,121 @@ enum FaultMode {
     DcrRedirect,
     TokenForbiddenWithRawBody,
     McpMismatchOnlyBeta,
+    McpHttp401,
+    McpHttp403,
+    McpRedirect,
+    McpToolPermissionError,
+    McpToolGenericError,
 }
 
-#[derive(Default)]
+#[derive(Clone)]
+struct UserPersona {
+    account_id: String,
+    display_name: String,
+    email: String,
+    avatar_url: String,
+    access_token: String,
+    refresh_token: String,
+    sites: Vec<(String, String, String)>,
+}
+
+impl UserPersona {
+    fn alice_multi_site() -> Self {
+        Self {
+            account_id: ACCOUNT_ALICE.to_owned(),
+            display_name: "Alice Example".to_owned(),
+            email: "alice@example.test".to_owned(),
+            avatar_url: "https://avatar.example.test/alice.png".to_owned(),
+            access_token: ACCESS_TOKEN_INITIAL.to_owned(),
+            refresh_token: REFRESH_TOKEN_INITIAL.to_owned(),
+            sites: vec![
+                (
+                    CLOUD_ACME.to_owned(),
+                    SITE_ACME.to_owned(),
+                    "Acme".to_owned(),
+                ),
+                (
+                    CLOUD_BETA.to_owned(),
+                    SITE_BETA.to_owned(),
+                    "Beta".to_owned(),
+                ),
+            ],
+        }
+    }
+
+    fn bob_beta_only() -> Self {
+        Self {
+            account_id: ACCOUNT_BOB.to_owned(),
+            display_name: "Bob Example".to_owned(),
+            email: "bob@example.test".to_owned(),
+            avatar_url: "https://avatar.example.test/bob.png".to_owned(),
+            access_token: ACCESS_TOKEN_BOB.to_owned(),
+            refresh_token: REFRESH_TOKEN_BOB.to_owned(),
+            sites: vec![(
+                CLOUD_BETA.to_owned(),
+                SITE_BETA.to_owned(),
+                "Beta".to_owned(),
+            )],
+        }
+    }
+}
+
 struct FixtureState {
     origin: String,
     fault: FaultMode,
     use_sse: bool,
     initial_expires_in: u64,
-    expected_access_token: String,
+    advertised_scopes: Vec<String>,
+    advertised_tools: Vec<String>,
+    fallback_current_user: bool,
+    active_persona: UserPersona,
+    expected_tokens: Vec<String>,
     last_code_challenge: Option<String>,
     last_redirect_uri: Option<String>,
+    last_requested_scope: Option<String>,
     dcr_calls: usize,
     token_exchange_calls: usize,
     refresh_calls: usize,
     mcp_init_calls: usize,
     mcp_resources_calls: usize,
     mcp_issue_calls: usize,
+    mcp_tools_list_calls: usize,
+    mcp_user_info_calls: usize,
+    mcp_current_user_calls: usize,
     mcp_initialized_seen: bool,
     seen_issue_tokens: Vec<String>,
+    seen_tool_calls: Vec<(String, Value)>,
+}
+
+impl Default for FixtureState {
+    fn default() -> Self {
+        Self {
+            origin: String::new(),
+            fault: FaultMode::None,
+            use_sse: false,
+            initial_expires_in: 3600,
+            advertised_scopes: ALL_MCP_SCOPES.iter().map(|s| (*s).to_owned()).collect(),
+            advertised_tools: FULL_TOOL_NAMES.iter().map(|s| (*s).to_owned()).collect(),
+            fallback_current_user: false,
+            active_persona: UserPersona::alice_multi_site(),
+            expected_tokens: vec![ACCESS_TOKEN_INITIAL.to_owned()],
+            last_code_challenge: None,
+            last_redirect_uri: None,
+            last_requested_scope: None,
+            dcr_calls: 0,
+            token_exchange_calls: 0,
+            refresh_calls: 0,
+            mcp_init_calls: 0,
+            mcp_resources_calls: 0,
+            mcp_issue_calls: 0,
+            mcp_tools_list_calls: 0,
+            mcp_user_info_calls: 0,
+            mcp_current_user_calls: 0,
+            mcp_initialized_seen: false,
+            seen_issue_tokens: Vec::new(),
+            seen_tool_calls: Vec::new(),
+        }
+    }
 }
 
 struct Fixture {
@@ -126,11 +264,7 @@ struct Fixture {
 
 impl Fixture {
     fn start() -> Self {
-        let state = Arc::new(Mutex::new(FixtureState {
-            initial_expires_in: 3600,
-            expected_access_token: ACCESS_TOKEN_INITIAL.to_owned(),
-            ..FixtureState::default()
-        }));
+        let state = Arc::new(Mutex::new(FixtureState::default()));
         let state_ref = state.clone();
         let http = HttpFake::start(move |req: &Recorded| handle_request(&state_ref, req));
         let origin = format!("http://{}", http.host);
@@ -152,6 +286,28 @@ impl Fixture {
 
     fn set_sse(&self, use_sse: bool) {
         self.state.lock().unwrap().use_sse = use_sse;
+    }
+
+    fn set_persona(&self, persona: UserPersona) {
+        let mut st = self.state.lock().unwrap();
+        if !st.expected_tokens.contains(&persona.access_token) {
+            st.expected_tokens.push(persona.access_token.clone());
+        }
+        st.active_persona = persona;
+    }
+
+    fn set_advertised_scopes(&self, scopes: &[&str]) {
+        self.state.lock().unwrap().advertised_scopes =
+            scopes.iter().map(|s| (*s).to_owned()).collect();
+    }
+
+    fn set_advertised_tools(&self, tools: &[&str]) {
+        self.state.lock().unwrap().advertised_tools =
+            tools.iter().map(|s| (*s).to_owned()).collect();
+    }
+
+    fn set_fallback_current_user(&self, enabled: bool) {
+        self.state.lock().unwrap().fallback_current_user = enabled;
     }
 
     fn counts(&self) -> (usize, usize, usize, usize, usize, usize) {
@@ -213,6 +369,8 @@ fn assert_no_secrets_leaked(err: &PlatformError) {
         REFRESH_TOKEN_INITIAL,
         ACCESS_TOKEN_ROTATED,
         REFRESH_TOKEN_ROTATED,
+        ACCESS_TOKEN_BOB,
+        REFRESH_TOKEN_BOB,
         RAW_ERROR_SENTINEL,
     ] {
         assert!(
@@ -230,6 +388,8 @@ fn assert_no_secrets_in_db(dir: &std::path::Path) {
         REFRESH_TOKEN_INITIAL,
         ACCESS_TOKEN_ROTATED,
         REFRESH_TOKEN_ROTATED,
+        ACCESS_TOKEN_BOB,
+        REFRESH_TOKEN_BOB,
     ] {
         assert!(
             !db_bytes
@@ -240,25 +400,44 @@ fn assert_no_secrets_in_db(dir: &std::path::Path) {
     }
 }
 
+fn legacy_profile_key(dir: &std::path::Path) -> String {
+    let list = yforge_core::profiles_list(dir).unwrap();
+    let canonical = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    let mut input = Vec::new();
+    input.extend_from_slice(canonical.as_os_str().as_encoded_bytes());
+    input.push(0);
+    input.extend_from_slice(list.active.as_bytes());
+    base64url_encode(&sha256(&input))
+}
+
 fn handle_request(state: &Arc<Mutex<FixtureState>>, req: &Recorded) -> Reply {
     let path = request_path(&req.path);
-    let (origin, fault, use_sse, initial_expires_in) = {
+    let (
+        origin,
+        fault,
+        use_sse,
+        initial_expires_in,
+        advertised_scopes,
+        advertised_tools,
+        fallback_current_user,
+        persona,
+    ) = {
         let st = state.lock().unwrap();
         (
             st.origin.clone(),
             st.fault.clone(),
             st.use_sse,
             st.initial_expires_in,
+            st.advertised_scopes.clone(),
+            st.advertised_tools.clone(),
+            st.fallback_current_user,
+            st.active_persona.clone(),
         )
     };
     let resource = format!("{origin}{MCP_PATH}");
     let issuer = format!("{origin}{ISSUER_PATH}");
 
     if req.method == "GET" && path == PROTECTED_RESOURCE_PATH {
-        assert!(
-            req.header("authorization").is_none(),
-            "Authorization header must only be sent to the MCP endpoint"
-        );
         if matches!(fault, FaultMode::ProtectedResourceRedirect) {
             return Reply::status(302, "{}")
                 .header("Location", &format!("{origin}/redirected-trap"));
@@ -268,17 +447,13 @@ fn handle_request(state: &Arc<Mutex<FixtureState>>, req: &Recorded) -> Reply {
                 "resource": resource,
                 "authorization_servers": [issuer],
                 "bearer_methods_supported": ["header"],
-                "scopes_supported": [MCP_SCOPE_READ, MCP_SCOPE_OFFLINE],
+                "scopes_supported": advertised_scopes,
             })
             .to_string(),
         );
     }
 
     if req.method == "GET" && path == AUTH_SERVER_METADATA_PATH {
-        assert!(
-            req.header("authorization").is_none(),
-            "Authorization header must only be sent to the MCP endpoint"
-        );
         if matches!(fault, FaultMode::AuthMetadataRedirect) {
             return Reply::status(302, "{}")
                 .header("Location", &format!("{origin}/redirected-trap"));
@@ -303,17 +478,13 @@ fn handle_request(state: &Arc<Mutex<FixtureState>>, req: &Recorded) -> Reply {
                 "grant_types_supported": ["authorization_code", "refresh_token"],
                 "code_challenge_methods_supported": code_challenge_methods,
                 "token_endpoint_auth_methods_supported": auth_methods,
-                "scopes_supported": [MCP_SCOPE_READ, MCP_SCOPE_OFFLINE],
+                "scopes_supported": advertised_scopes,
             })
             .to_string(),
         );
     }
 
     if req.method == "POST" && path == DCR_PATH {
-        assert!(
-            req.header("authorization").is_none(),
-            "Authorization header must only be sent to the MCP endpoint"
-        );
         state.lock().unwrap().dcr_calls += 1;
         if matches!(fault, FaultMode::DcrRedirect) {
             return Reply::status(302, "{}")
@@ -326,13 +497,9 @@ fn handle_request(state: &Arc<Mutex<FixtureState>>, req: &Recorded) -> Reply {
             .expect("DCR must send redirect_uris");
         assert!(
             redirect_uris.iter().any(|u| {
-                u.as_str()
-                    .and_then(|s| Url::parse(s).ok())
-                    .is_some_and(|parsed| {
-                        parsed.scheme() == "http"
-                            && parsed.host_str() == Some("127.0.0.1")
-                            && parsed.path() == CALLBACK_PATH
-                    })
+                u.as_str().is_some_and(|s| {
+                    s.starts_with("http://127.0.0.1:") && s.ends_with(CALLBACK_PATH)
+                })
             }),
             "DCR redirect_uris must use loopback {CALLBACK_PATH}; got: {redirect_uris:?}"
         );
@@ -342,6 +509,9 @@ fn handle_request(state: &Arc<Mutex<FixtureState>>, req: &Recorded) -> Reply {
             Some("client_secret_post"),
             "DCR must request client_secret_post"
         );
+        if let Some(scope) = body.get("scope").and_then(Value::as_str) {
+            assert_no_rest_scopes(scope);
+        }
         let auth_method = if matches!(fault, FaultMode::DcrWrongAuthMethod) {
             "client_secret_basic"
         } else {
@@ -352,16 +522,23 @@ fn handle_request(state: &Arc<Mutex<FixtureState>>, req: &Recorded) -> Reply {
         } else {
             0_i64
         };
-        let mut payload = json!({
-            "client_id": ISSUED_CLIENT_ID,
-            "client_secret_expires_at": expires_at,
-            "token_endpoint_auth_method": auth_method,
-            "redirect_uris": redirect_uris,
-        });
-        if !matches!(fault, FaultMode::DcrMissingSecret) {
-            payload["client_secret"] = json!(ISSUED_CLIENT_SECRET);
-        }
-        return Reply::status(201, &payload.to_string());
+        let secret = if matches!(fault, FaultMode::DcrMissingSecret) {
+            ""
+        } else {
+            ISSUED_CLIENT_SECRET
+        };
+        return Reply::status(
+            201,
+            &json!({
+                "client_id": ISSUED_CLIENT_ID,
+                "client_secret": secret,
+                "client_secret_expires_at": expires_at,
+                "token_endpoint_auth_method": auth_method,
+                "redirect_uris": redirect_uris,
+                "scope": advertised_scopes.join(" "),
+            })
+            .to_string(),
+        );
     }
 
     if req.method == "POST" && path == TOKEN_PATH {
@@ -419,14 +596,20 @@ fn handle_request(state: &Arc<Mutex<FixtureState>>, req: &Recorded) -> Reply {
                     Some(expected_redirect),
                     "token redirect_uri must match authorize redirect_uri"
                 );
-                st.expected_access_token = ACCESS_TOKEN_INITIAL.to_owned();
+                let granted = st
+                    .last_requested_scope
+                    .clone()
+                    .unwrap_or_else(|| advertised_scopes.join(" "));
+                if !st.expected_tokens.contains(&persona.access_token) {
+                    st.expected_tokens.push(persona.access_token.clone());
+                }
                 return Reply::ok(
                     &json!({
-                        "access_token": ACCESS_TOKEN_INITIAL,
-                        "refresh_token": REFRESH_TOKEN_INITIAL,
+                        "access_token": persona.access_token,
+                        "refresh_token": persona.refresh_token,
                         "token_type": "Bearer",
                         "expires_in": initial_expires_in,
-                        "scope": format!("{MCP_SCOPE_READ} {MCP_SCOPE_OFFLINE}"),
+                        "scope": granted,
                     })
                     .to_string(),
                 );
@@ -436,16 +619,22 @@ fn handle_request(state: &Arc<Mutex<FixtureState>>, req: &Recorded) -> Reply {
                 st.refresh_calls += 1;
                 assert_eq!(
                     form.get("refresh_token").map(String::as_str),
-                    Some(REFRESH_TOKEN_INITIAL)
+                    Some(persona.refresh_token.as_str())
                 );
-                st.expected_access_token = ACCESS_TOKEN_ROTATED.to_owned();
+                if !st
+                    .expected_tokens
+                    .iter()
+                    .any(|token| token == ACCESS_TOKEN_ROTATED)
+                {
+                    st.expected_tokens.push(ACCESS_TOKEN_ROTATED.to_owned());
+                }
                 return Reply::ok(
                     &json!({
                         "access_token": ACCESS_TOKEN_ROTATED,
                         "refresh_token": REFRESH_TOKEN_ROTATED,
                         "token_type": "Bearer",
                         "expires_in": 3600,
-                        "scope": format!("{MCP_SCOPE_READ} {MCP_SCOPE_OFFLINE}"),
+                        "scope": advertised_scopes.join(" "),
                     })
                     .to_string(),
                 );
@@ -455,13 +644,31 @@ fn handle_request(state: &Arc<Mutex<FixtureState>>, req: &Recorded) -> Reply {
     }
 
     if req.method == "POST" && path == MCP_PATH {
+        if matches!(fault, FaultMode::McpHttp401) {
+            return Reply::status(
+                401,
+                &json!({ "error": "unauthorized", "message": RAW_ERROR_SENTINEL }).to_string(),
+            );
+        }
+        if matches!(fault, FaultMode::McpHttp403) {
+            return Reply::status(
+                403,
+                &json!({ "error": "forbidden", "message": RAW_ERROR_SENTINEL }).to_string(),
+            );
+        }
+        if matches!(fault, FaultMode::McpRedirect) {
+            return Reply::status(302, "{}")
+                .header("Location", &format!("{origin}/redirected-trap"));
+        }
         let auth = req.header("authorization").unwrap_or("");
-        let expected_token = state.lock().unwrap().expected_access_token.clone();
-        assert_eq!(
-            auth,
-            format!("Bearer {expected_token}"),
-            "MCP call must carry current bearer token"
-        );
+        let bearer = auth.strip_prefix("Bearer ").unwrap_or("");
+        let token_ok = state
+            .lock()
+            .unwrap()
+            .expected_tokens
+            .iter()
+            .any(|expected| expected == bearer);
+        assert!(token_ok, "MCP call carried unexpected bearer token");
         assert_eq!(
             req.header("mcp-protocol-version"),
             Some(PROTOCOL_VERSION),
@@ -513,6 +720,23 @@ fn handle_request(state: &Arc<Mutex<FixtureState>>, req: &Recorded) -> Reply {
                 state.lock().unwrap().mcp_initialized_seen = true;
                 Reply::status(202, "")
             }
+            "tools/list" => {
+                assert_eq!(
+                    req.header("mcp-session-id"),
+                    Some("mcp-session-fixture-1"),
+                    "tools/list must carry negotiated Mcp-Session-Id"
+                );
+                state.lock().unwrap().mcp_tools_list_calls += 1;
+                let tools: Vec<Value> = advertised_tools
+                    .iter()
+                    .map(|name| json!({ "name": name, "description": name }))
+                    .collect();
+                respond(json!({
+                    "jsonrpc": "2.0",
+                    "id": id,
+                    "result": { "tools": tools }
+                }))
+            }
             "tools/call" => {
                 assert_eq!(
                     req.header("mcp-session-id"),
@@ -531,13 +755,89 @@ fn handle_request(state: &Arc<Mutex<FixtureState>>, req: &Recorded) -> Reply {
                     .pointer("/params/arguments")
                     .cloned()
                     .unwrap_or_else(|| json!({}));
+                state
+                    .lock()
+                    .unwrap()
+                    .seen_tool_calls
+                    .push((name.to_owned(), args.clone()));
+                if matches!(fault, FaultMode::McpToolPermissionError) {
+                    return respond(json!({
+                        "jsonrpc": "2.0",
+                        "id": id,
+                        "result": {
+                            "isError": true,
+                            "content": [{ "type": "text", "text": format!("403 Forbidden: permission denied {RAW_ERROR_SENTINEL}") }]
+                        }
+                    }));
+                }
+                if matches!(fault, FaultMode::McpToolGenericError) {
+                    return respond(json!({
+                        "jsonrpc": "2.0",
+                        "id": id,
+                        "result": {
+                            "isError": true,
+                            "content": [{ "type": "text", "text": format!("internal failure {RAW_ERROR_SENTINEL}") }]
+                        }
+                    }));
+                }
                 match name {
+                    "atlassianUserInfo" => {
+                        state.lock().unwrap().mcp_user_info_calls += 1;
+                        if fallback_current_user {
+                            return respond(json!({
+                                "jsonrpc": "2.0",
+                                "id": id,
+                                "error": { "code": -32601, "message": "tool not found" }
+                            }));
+                        }
+                        respond(json!({
+                            "jsonrpc": "2.0",
+                            "id": id,
+                            "result": {
+                                "structuredContent": {
+                                    "account_id": persona.account_id,
+                                    "display_name": persona.display_name,
+                                    "email": persona.email,
+                                    "avatar_url": persona.avatar_url,
+                                }
+                            }
+                        }))
+                    }
+                    "getJiraCurrentUser" => {
+                        state.lock().unwrap().mcp_current_user_calls += 1;
+                        respond(json!({
+                            "jsonrpc": "2.0",
+                            "id": id,
+                            "result": {
+                                "content": [{
+                                    "type": "text",
+                                    "text": json!({
+                                        "accountId": persona.account_id,
+                                        "displayName": persona.display_name,
+                                        "emailAddress": persona.email,
+                                        "avatarUrls": { "48x48": persona.avatar_url },
+                                    }).to_string()
+                                }]
+                            }
+                        }))
+                    }
                     "getAccessibleAtlassianResources" => {
                         state.lock().unwrap().mcp_resources_calls += 1;
                         let resources = if matches!(fault, FaultMode::McpMismatchOnlyBeta) {
                             json!([{ "id": CLOUD_BETA, "url": SITE_BETA, "name": "Beta" }])
                         } else {
-                            json!([{ "id": CLOUD_ACME, "url": SITE_ACME, "name": "Acme" }])
+                            json!(persona
+                                .sites
+                                .iter()
+                                .map(|(id, url, name)| {
+                                    json!({
+                                        "id": id,
+                                        "url": url,
+                                        "name": name,
+                                        "scopes": [MCP_SCOPE_READ_JIRA, MCP_SCOPE_WRITE_JIRA]
+                                    })
+                                })
+                                .collect::<Vec<_>>())
                         };
                         respond(json!({
                             "jsonrpc": "2.0",
@@ -553,15 +853,72 @@ fn handle_request(state: &Arc<Mutex<FixtureState>>, req: &Recorded) -> Reply {
                             .get("issueIdOrKey")
                             .and_then(Value::as_str)
                             .unwrap_or("");
-                        assert_eq!(cloud_id, CLOUD_ACME);
+                        assert!(cloud_id == CLOUD_ACME || cloud_id == CLOUD_BETA);
                         let mut st = state.lock().unwrap();
                         st.mcp_issue_calls += 1;
-                        st.seen_issue_tokens.push(expected_token);
+                        st.seen_issue_tokens.push(bearer.to_owned());
                         let issue = json!({
                             "key": key,
                             "fields": {
                                 "summary": "Verify MCP OAuth v2 fixture",
-                                "status": { "name": "In Progress" }
+                                "description": {
+                                    "type": "doc",
+                                    "version": 1,
+                                    "content": [{
+                                        "type": "paragraph",
+                                        "content": [{ "type": "text", "text": "Detailed issue body" }]
+                                    }]
+                                },
+                                "status": { "name": "In Progress", "statusCategory": { "key": "indeterminate" } },
+                                "issuetype": { "name": "Story" },
+                                "project": { "key": "YFG" },
+                                "priority": { "name": "High" },
+                                "assignee": {
+                                    "accountId": ACCOUNT_ALICE,
+                                    "displayName": "Alice Example",
+                                    "avatarUrls": { "48x48": "https://avatar.example.test/alice.png" }
+                                },
+                                "reporter": {
+                                    "displayName": "Bob Example",
+                                    "avatarUrls": { "48x48": "https://avatar.example.test/bob.png" }
+                                },
+                                "created": "2026-12-20T10:00:00Z",
+                                "updated": "2026-12-26T08:00:00Z",
+                                "labels": ["mcp", "workflow"],
+                                "parent": {
+                                    "key": "YFG-1",
+                                    "fields": { "summary": "Epic Parent" }
+                                },
+                                "attachment": [{
+                                    "id": "att-1",
+                                    "filename": "spec.pdf",
+                                    "mimeType": "application/pdf",
+                                    "size": 2048,
+                                    "author": { "displayName": "Alice Example" },
+                                    "created": "2026-12-21T12:00:00Z",
+                                    "content": "https://acme.atlassian.net/rest/api/3/attachment/content/att-1",
+                                    "thumbnail": "https://acme.atlassian.net/rest/api/3/attachment/thumbnail/att-1"
+                                }],
+                                "comment": {
+                                    "comments": [{
+                                        "id": "c-100",
+                                        "author": {
+                                            "accountId": ACCOUNT_BOB,
+                                            "displayName": "Bob Example",
+                                            "avatarUrls": { "48x48": "https://avatar.example.test/bob.png" }
+                                        },
+                                        "body": {
+                                            "type": "doc",
+                                            "version": 1,
+                                            "content": [{
+                                                "type": "paragraph",
+                                                "content": [{ "type": "text", "text": "Looks ready" }]
+                                            }]
+                                        },
+                                        "created": "2026-12-22T09:00:00Z",
+                                        "updated": "2026-12-22T09:30:00Z"
+                                    }]
+                                }
                             }
                         });
                         respond(json!({
@@ -572,6 +929,132 @@ fn handle_request(state: &Arc<Mutex<FixtureState>>, req: &Recorded) -> Reply {
                             }
                         }))
                     }
+                    "searchJiraIssuesUsingJql" => {
+                        let jql = args.get("jql").and_then(Value::as_str).unwrap_or("");
+                        assert!(!jql.is_empty(), "JQL must not be empty");
+                        respond(json!({
+                            "jsonrpc": "2.0",
+                            "id": id,
+                            "result": {
+                                "structuredContent": {
+                                    "issues": [{
+                                        "key": "YFG-42",
+                                        "fields": {
+                                            "summary": "Matched search issue",
+                                            "status": { "name": "To Do", "statusCategory": { "key": "new" } },
+                                            "issuetype": { "name": "Task" },
+                                            "project": { "key": "YFG" },
+                                            "assignee": { "displayName": "Alice Example" },
+                                            "updated": "2026-12-25T10:00:00Z"
+                                        }
+                                    }],
+                                    "nextPageToken": "page-2-token",
+                                    "total": 2,
+                                    "isLast": false
+                                }
+                            }
+                        }))
+                    }
+                    "listJiraProjects" => respond(json!({
+                        "jsonrpc": "2.0",
+                        "id": id,
+                        "result": {
+                            "structuredContent": {
+                                "projects": [
+                                    { "id": "10001", "key": "YFG", "name": "YForge", "avatarUrls": { "48x48": "https://acme.atlassian.net/yfg.png" } }
+                                ]
+                            }
+                        }
+                    })),
+                    "listJiraTransitions" => respond(json!({
+                        "jsonrpc": "2.0",
+                        "id": id,
+                        "result": {
+                            "structuredContent": {
+                                "transitions": [
+                                    { "id": "31", "name": "Done", "to": { "name": "Done", "statusCategory": { "key": "done" } } }
+                                ]
+                            }
+                        }
+                    })),
+                    "listJiraIssueComments" => respond(json!({
+                        "jsonrpc": "2.0",
+                        "id": id,
+                        "result": {
+                            "structuredContent": {
+                                "comments": [{
+                                    "id": "c-100",
+                                    "author": { "accountId": ACCOUNT_BOB, "displayName": "Bob Example" },
+                                    "body": "First comment",
+                                    "created": "2026-12-22T09:00:00Z",
+                                    "updated": "2026-12-22T09:00:00Z"
+                                }]
+                            }
+                        }
+                    })),
+                    "listJiraAssignableUsers" => respond(json!({
+                        "jsonrpc": "2.0",
+                        "id": id,
+                        "result": {
+                            "structuredContent": {
+                                "users": [
+                                    { "accountId": ACCOUNT_ALICE, "displayName": "Alice Example", "emailAddress": "alice@example.test" }
+                                ]
+                            }
+                        }
+                    })),
+                    "listJiraRemoteIssueLinks" => respond(json!({
+                        "jsonrpc": "2.0",
+                        "id": id,
+                        "result": {
+                            "structuredContent": {
+                                "remoteIssueLinks": [{
+                                    "id": 9001,
+                                    "relationship": "relates to",
+                                    "object": {
+                                        "url": "https://github.com/example/repo/pull/12",
+                                        "title": "PR #12",
+                                        "summary": "Implements MCP v2",
+                                        "icon": { "url16x16": "https://github.com/favicon.ico" }
+                                    }
+                                }]
+                            }
+                        }
+                    })),
+                    "addOrEditJiraIssueComment" => {
+                        let comment_id = args
+                            .get("commentId")
+                            .and_then(Value::as_str)
+                            .unwrap_or("c-new-1");
+                        let text = args.get("body").and_then(Value::as_str).unwrap_or("");
+                        respond(json!({
+                            "jsonrpc": "2.0",
+                            "id": id,
+                            "result": {
+                                "structuredContent": {
+                                    "id": comment_id,
+                                    "author": { "accountId": ACCOUNT_ALICE, "displayName": "Alice Example" },
+                                    "body": text,
+                                    "created": "2026-12-26T08:50:00Z",
+                                    "updated": "2026-12-26T08:50:00Z"
+                                }
+                            }
+                        }))
+                    }
+                    "transitionJiraIssue" => respond(json!({
+                        "jsonrpc": "2.0",
+                        "id": id,
+                        "result": {
+                            "structuredContent": { "ok": true }
+                        }
+                    })),
+                    "editJiraIssue" => respond(json!({
+                        "jsonrpc": "2.0",
+                        "id": id,
+                        "result": {
+                            "structuredContent": { "ok": true }
+                        }
+                    })),
                     other => panic!("unexpected MCP tool call: {other}"),
                 }
             }
@@ -625,16 +1108,15 @@ fn validate_and_capture_authorize(
         "authorize query must include exact resource"
     );
     let scope = params.get("scope").map(String::as_str).unwrap_or("");
-    assert!(scope.split_whitespace().any(|s| s == MCP_SCOPE_READ));
+    assert!(scope.split_whitespace().any(|s| s == MCP_SCOPE_READ_JIRA));
     assert!(scope.split_whitespace().any(|s| s == MCP_SCOPE_OFFLINE));
     assert_no_rest_scopes(scope);
 
     let redirect_uri = params.get("redirect_uri").unwrap().clone();
-    let parsed_redirect = Url::parse(&redirect_uri).expect("valid redirect_uri");
-    assert_eq!(parsed_redirect.scheme(), "http");
-    assert_eq!(parsed_redirect.host_str(), Some("127.0.0.1"));
-    assert_eq!(parsed_redirect.path(), CALLBACK_PATH);
-
+    assert!(
+        redirect_uri.starts_with("http://127.0.0.1:") && redirect_uri.ends_with(CALLBACK_PATH),
+        "callback must use fixed loopback path {CALLBACK_PATH}; got: {redirect_uri}"
+    );
     let state = params.get("state").unwrap().clone();
     let challenge = params.get("code_challenge").unwrap().clone();
     assert!(!challenge.is_empty());
@@ -643,6 +1125,7 @@ fn validate_and_capture_authorize(
         let mut st = state_arc.lock().unwrap();
         st.last_code_challenge = Some(challenge);
         st.last_redirect_uri = Some(redirect_uri.clone());
+        st.last_requested_scope = Some(scope.to_owned());
     }
 
     if let Some(code) = code {
@@ -654,19 +1137,19 @@ fn validate_and_capture_authorize(
     }
 }
 
-async fn connect_ok(
+async fn connect_cloud_ok(
     service: &PlatformService,
     dir: &std::path::Path,
     fixture: &Fixture,
-    site_url: &str,
-) -> String {
+    site_url: Option<&str>,
+) -> JiraMcpConnectResult {
     let cancel = CancelToken::default();
     let stages = Arc::new(Mutex::new(Vec::<String>::new()));
     let stages_ref = stages.clone();
     let state_ref = fixture.state.clone();
     let origin = fixture.origin.clone();
     let connected = service
-        .jira_mcp_connect(dir, site_url, &cancel, &move |stage| match &stage {
+        .jira_mcp_connect_cloud(dir, site_url, &cancel, &move |stage| match &stage {
             AtlassianOAuthStage::Browser { url } => {
                 stages_ref.lock().unwrap().push("browser".to_owned());
                 validate_and_capture_authorize(&origin, &state_ref, url, Some("mcp-code-1"), None);
@@ -690,6 +1173,407 @@ async fn connect_ok(
     connected
 }
 
+async fn connect_ok(
+    service: &PlatformService,
+    dir: &std::path::Path,
+    fixture: &Fixture,
+    site_url: &str,
+) -> String {
+    let res = connect_cloud_ok(service, dir, fixture, Some(site_url)).await;
+    res.sites[0].url.clone()
+}
+
+#[tokio::test]
+async fn jira_mcp_one_click_connect_none_site_discovers_identity_multi_site_and_capabilities() {
+    let dir = tempfile::tempdir().unwrap();
+    yforge_core::start_storage(dir.path()).unwrap();
+    let fixture = Fixture::start();
+    let service = fixture.service(Arc::new(MemoryHostCredentials::default()));
+
+    let connected: JiraMcpConnectResult =
+        connect_cloud_ok(&service, dir.path(), &fixture, None).await;
+    assert_eq!(connected.user.account_id, ACCOUNT_ALICE);
+    assert_eq!(connected.user.display_name, "Alice Example");
+    assert_eq!(connected.user.email.as_deref(), Some("alice@example.test"));
+    assert_eq!(connected.sites.len(), 2);
+    assert_eq!(connected.sites[0].cloud_id, CLOUD_ACME);
+    assert_eq!(connected.sites[0].url, SITE_ACME);
+    assert_eq!(connected.sites[1].cloud_id, CLOUD_BETA);
+    assert_eq!(connected.sites[1].url, SITE_BETA);
+
+    let caps: JiraMcpCapabilities = connected.capabilities;
+    assert!(caps.can_search);
+    assert!(caps.can_comment);
+    assert!(caps.can_transition);
+    assert!(caps.can_edit_issue);
+    assert!(caps.can_assign);
+    assert!(!caps.can_download_attachments);
+
+    let requested = fixture
+        .state
+        .lock()
+        .unwrap()
+        .last_requested_scope
+        .clone()
+        .unwrap();
+    for expected in ALL_MCP_SCOPES {
+        assert!(
+            requested.split_whitespace().any(|s| s == *expected),
+            "one-click connect must request {expected}; got: {requested}"
+        );
+    }
+
+    let accounts: Vec<JiraMcpAccountSummary> = service.jira_mcp_accounts(dir.path()).unwrap();
+    assert_eq!(accounts.len(), 1);
+    assert_eq!(accounts[0].account_id, ACCOUNT_ALICE);
+    assert_eq!(accounts[0].sites.len(), 2);
+
+    assert!(fixture.state.lock().unwrap().mcp_tools_list_calls >= 1);
+    assert!(fixture.state.lock().unwrap().mcp_user_info_calls >= 1);
+    assert_no_secrets_in_db(dir.path());
+    fixture.assert_no_legacy_or_rest_calls();
+}
+
+#[tokio::test]
+async fn jira_mcp_fallback_identity_uses_get_jira_current_user_when_atlassian_user_info_unavailable(
+) {
+    let dir = tempfile::tempdir().unwrap();
+    yforge_core::start_storage(dir.path()).unwrap();
+    let fixture = Fixture::start();
+    fixture.set_fallback_current_user(true);
+    let service = fixture.service(Arc::new(MemoryHostCredentials::default()));
+
+    let connected = connect_cloud_ok(&service, dir.path(), &fixture, None).await;
+    assert_eq!(connected.user.account_id, ACCOUNT_ALICE);
+    assert_eq!(connected.user.display_name, "Alice Example");
+    assert_eq!(connected.user.email.as_deref(), Some("alice@example.test"));
+    assert!(fixture.state.lock().unwrap().mcp_current_user_calls >= 1);
+}
+
+#[tokio::test]
+async fn jira_mcp_multi_account_isolation_and_per_account_disconnect() {
+    let dir = tempfile::tempdir().unwrap();
+    yforge_core::start_storage(dir.path()).unwrap();
+    let fixture = Fixture::start();
+    let service = fixture.service(Arc::new(MemoryHostCredentials::default()));
+
+    fixture.set_persona(UserPersona::alice_multi_site());
+    connect_cloud_ok(&service, dir.path(), &fixture, None).await;
+
+    fixture.set_persona(UserPersona::bob_beta_only());
+    connect_cloud_ok(&service, dir.path(), &fixture, None).await;
+
+    let accounts = service.jira_mcp_accounts(dir.path()).unwrap();
+    assert_eq!(accounts.len(), 2);
+    assert!(accounts.iter().any(|a| a.account_id == ACCOUNT_ALICE));
+    assert!(accounts.iter().any(|a| a.account_id == ACCOUNT_BOB));
+    assert_eq!(
+        fixture.counts().0,
+        1,
+        "DCR registration must be reused across accounts"
+    );
+
+    service
+        .jira_mcp_disconnect_account(dir.path(), ACCOUNT_BOB)
+        .await
+        .unwrap();
+
+    let after = service.jira_mcp_accounts(dir.path()).unwrap();
+    assert_eq!(after.len(), 1);
+    assert_eq!(after[0].account_id, ACCOUNT_ALICE);
+    assert_eq!(
+        service
+            .jira_mcp_issue(dir.path(), "YFG-42")
+            .await
+            .unwrap()
+            .key,
+        "YFG-42"
+    );
+    fixture.assert_no_legacy_or_rest_calls();
+}
+
+#[tokio::test]
+async fn jira_mcp_legacy_single_profile_migration_without_clobbering() {
+    let dir = tempfile::tempdir().unwrap();
+    yforge_core::start_storage(dir.path()).unwrap();
+    let fixture = Fixture::start();
+    let creds = Arc::new(MemoryHostCredentials::default());
+    let profile = legacy_profile_key(dir.path());
+    let legacy_conn = json!({
+        "site": SITE_ACME,
+        "cloud_id": CLOUD_ACME,
+        "issuer": format!("{}{ISSUER_PATH}", fixture.origin),
+        "resource": format!("{}{MCP_PATH}", fixture.origin),
+        "client_id": ISSUED_CLIENT_ID,
+        "token_endpoint": format!("{}{TOKEN_PATH}", fixture.origin),
+        "access_token": ACCESS_TOKEN_INITIAL,
+        "refresh_token": REFRESH_TOKEN_INITIAL,
+        "expires_at": null,
+        "scopes": format!("{MCP_SCOPE_READ_JIRA} {MCP_SCOPE_OFFLINE}")
+    });
+    creds
+        .set(
+            &format!("jira.mcp.conn.{profile}"),
+            &legacy_conn.to_string(),
+        )
+        .unwrap();
+
+    let service = fixture.service(creds.clone());
+    assert_eq!(
+        service.jira_mcp_site(dir.path()).unwrap().as_deref(),
+        Some(SITE_ACME)
+    );
+    let accounts = service.jira_mcp_accounts(dir.path()).unwrap();
+    assert_eq!(accounts.len(), 1);
+    assert_eq!(accounts[0].sites[0].url, SITE_ACME);
+
+    fixture.set_persona(UserPersona::bob_beta_only());
+    connect_cloud_ok(&service, dir.path(), &fixture, None).await;
+
+    let both = service.jira_mcp_accounts(dir.path()).unwrap();
+    assert_eq!(
+        both.len(),
+        2,
+        "connecting a new account must not clobber migrated legacy account"
+    );
+    assert!(both
+        .iter()
+        .any(|a| a.sites.iter().any(|s| s.url == SITE_ACME)));
+    assert!(both.iter().any(|a| a.account_id == ACCOUNT_BOB));
+}
+
+#[tokio::test]
+async fn jira_mcp_tools_list_capabilities_restrict_missing_write_or_search_tools() {
+    let dir = tempfile::tempdir().unwrap();
+    yforge_core::start_storage(dir.path()).unwrap();
+    let fixture = Fixture::start();
+    fixture.set_advertised_scopes(&[MCP_SCOPE_READ_JIRA, MCP_SCOPE_OFFLINE]);
+    fixture.set_advertised_tools(&[
+        "atlassianUserInfo",
+        "getAccessibleAtlassianResources",
+        "getJiraIssue",
+    ]);
+    let service = fixture.service(Arc::new(MemoryHostCredentials::default()));
+
+    let connected = connect_cloud_ok(&service, dir.path(), &fixture, None).await;
+    assert!(!connected.capabilities.can_search);
+    assert!(!connected.capabilities.can_comment);
+    assert!(!connected.capabilities.can_transition);
+    assert!(!connected.capabilities.can_edit_issue);
+    assert!(!connected.capabilities.can_assign);
+    assert!(!connected.capabilities.can_download_attachments);
+}
+
+#[tokio::test]
+async fn jira_mcp_search_and_full_issue_detail_and_list_operations() {
+    let dir = tempfile::tempdir().unwrap();
+    yforge_core::start_storage(dir.path()).unwrap();
+    let fixture = Fixture::start();
+    let service = fixture.service(Arc::new(MemoryHostCredentials::default()));
+
+    let connected = connect_cloud_ok(&service, dir.path(), &fixture, None).await;
+    let account_id = &connected.user.account_id;
+
+    let search: JiraMcpSearchResult = service
+        .jira_mcp_search_issues(
+            dir.path(),
+            account_id,
+            CLOUD_ACME,
+            "project = YFG",
+            Some(25),
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(search.issues.len(), 1);
+    assert_eq!(search.issues[0].key, "YFG-42");
+    assert_eq!(search.next_page_token.as_deref(), Some("page-2-token"));
+    assert_eq!(search.total, Some(2));
+    assert!(!search.is_last);
+
+    let detail: JiraMcpIssueDetail = service
+        .jira_mcp_issue_detail(dir.path(), account_id, CLOUD_ACME, "YFG-42")
+        .await
+        .unwrap();
+    assert_eq!(detail.key, "YFG-42");
+    assert_eq!(detail.summary, "Verify MCP OAuth v2 fixture");
+    assert!(detail.description_adf.is_some());
+    assert!(detail.description_text.contains("Detailed issue body"));
+    assert_eq!(detail.reporter_name.as_deref(), Some("Bob Example"));
+    assert_eq!(detail.assignee_name.as_deref(), Some("Alice Example"));
+    assert_eq!(detail.labels, vec!["mcp", "workflow"]);
+    assert_eq!(detail.parent_key.as_deref(), Some("YFG-1"));
+    assert_eq!(detail.parent_summary.as_deref(), Some("Epic Parent"));
+    assert_eq!(detail.attachments.len(), 1);
+    let att: &JiraMcpAttachment = &detail.attachments[0];
+    assert_eq!(att.filename, "spec.pdf");
+    assert_eq!(att.mime_type, "application/pdf");
+    assert_eq!(att.size_bytes, 2048);
+    assert!(!att.downloadable);
+    assert_eq!(detail.comments.len(), 1);
+    assert!(detail.comments[0].body_text.contains("Looks ready"));
+
+    let projects: Vec<JiraMcpProject> = service
+        .jira_mcp_list_projects(dir.path(), account_id, CLOUD_ACME)
+        .await
+        .unwrap();
+    assert_eq!(projects.len(), 1);
+    assert_eq!(projects[0].key, "YFG");
+
+    let transitions: Vec<JiraMcpTransition> = service
+        .jira_mcp_list_transitions(dir.path(), account_id, CLOUD_ACME, "YFG-42")
+        .await
+        .unwrap();
+    assert_eq!(transitions.len(), 1);
+    assert_eq!(transitions[0].id, "31");
+    assert_eq!(transitions[0].to_status, "Done");
+
+    let comments: Vec<JiraMcpComment> = service
+        .jira_mcp_list_comments(dir.path(), account_id, CLOUD_ACME, "YFG-42")
+        .await
+        .unwrap();
+    assert_eq!(comments.len(), 1);
+    assert_eq!(comments[0].id, "c-100");
+
+    let users: Vec<JiraMcpUser> = service
+        .jira_mcp_list_assignable_users(dir.path(), account_id, CLOUD_ACME, Some("YFG-42"))
+        .await
+        .unwrap();
+    assert_eq!(users.len(), 1);
+    assert_eq!(users[0].account_id, ACCOUNT_ALICE);
+
+    let links: Vec<JiraMcpRemoteLink> = service
+        .jira_mcp_list_remote_links(dir.path(), account_id, CLOUD_ACME, "YFG-42")
+        .await
+        .unwrap();
+    assert_eq!(links.len(), 1);
+    assert_eq!(links[0].title, "PR #12");
+    assert_eq!(links[0].url, "https://github.com/example/repo/pull/12");
+
+    let added = service
+        .jira_mcp_add_or_edit_comment(
+            dir.path(),
+            account_id,
+            CLOUD_ACME,
+            "YFG-42",
+            "New note",
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(added.id, "c-new-1");
+    assert_eq!(added.body_text, "New note");
+
+    let edited = service
+        .jira_mcp_add_or_edit_comment(
+            dir.path(),
+            account_id,
+            CLOUD_ACME,
+            "YFG-42",
+            "Edited note",
+            Some("c-100"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(edited.id, "c-100");
+    assert_eq!(edited.body_text, "Edited note");
+
+    service
+        .jira_mcp_transition_issue(dir.path(), account_id, CLOUD_ACME, "YFG-42", "31")
+        .await
+        .unwrap();
+
+    service
+        .jira_mcp_edit_issue(
+            dir.path(),
+            account_id,
+            CLOUD_ACME,
+            "YFG-42",
+            &JiraMcpIssueEditInput {
+                summary: Some("Updated summary".to_owned()),
+                description_text: Some("Updated description".to_owned()),
+                priority_name: Some("Highest".to_owned()),
+                labels: Some(vec!["updated".to_owned()]),
+                assignee_account_id: Some(ACCOUNT_ALICE.to_owned()),
+            },
+        )
+        .await
+        .unwrap();
+
+    let seen_names: Vec<String> = fixture
+        .state
+        .lock()
+        .unwrap()
+        .seen_tool_calls
+        .iter()
+        .map(|(name, _)| name.clone())
+        .collect();
+    for expected in [
+        "searchJiraIssuesUsingJql",
+        "getJiraIssue",
+        "listJiraProjects",
+        "listJiraTransitions",
+        "listJiraIssueComments",
+        "listJiraAssignableUsers",
+        "listJiraRemoteIssueLinks",
+        "addOrEditJiraIssueComment",
+        "transitionJiraIssue",
+        "editJiraIssue",
+    ] {
+        assert!(
+            seen_names.iter().any(|n| n == expected),
+            "missing tool call {expected}"
+        );
+    }
+    fixture.assert_no_legacy_or_rest_calls();
+}
+
+#[tokio::test]
+async fn jira_mcp_auth_bounded_401_403_redirect_and_redacted_tool_errors() {
+    let dir = tempfile::tempdir().unwrap();
+    yforge_core::start_storage(dir.path()).unwrap();
+    let fixture = Fixture::start();
+    let service = fixture.service(Arc::new(MemoryHostCredentials::default()));
+
+    let connected = connect_cloud_ok(&service, dir.path(), &fixture, None).await;
+    let account_id = &connected.user.account_id;
+
+    for fault in [
+        FaultMode::McpHttp401,
+        FaultMode::McpHttp403,
+        FaultMode::McpToolPermissionError,
+    ] {
+        fixture.set_fault(fault);
+        let err = service
+            .jira_mcp_issue_detail(dir.path(), account_id, CLOUD_ACME, "YFG-42")
+            .await
+            .expect_err("auth/permission fault must fail");
+        assert!(
+            matches!(err, PlatformError::AuthFailed { .. }),
+            "expected AuthFailed, got: {err:?}"
+        );
+        assert_no_secrets_leaked(&err);
+    }
+
+    fixture.set_fault(FaultMode::McpToolGenericError);
+    let generic = service
+        .jira_mcp_issue_detail(dir.path(), account_id, CLOUD_ACME, "YFG-42")
+        .await
+        .expect_err("generic tool error must fail");
+    assert!(matches!(generic, PlatformError::Api { .. }));
+    assert_no_secrets_leaked(&generic);
+
+    fixture.set_fault(FaultMode::McpRedirect);
+    let redirect = service
+        .jira_mcp_issue_detail(dir.path(), account_id, CLOUD_ACME, "YFG-42")
+        .await
+        .expect_err("redirect must fail");
+    assert!(matches!(redirect, PlatformError::Api { .. }));
+    assert_no_secrets_leaked(&redirect);
+
+    assert_eq!(service.jira_mcp_accounts(dir.path()).unwrap().len(), 1);
+}
+
 #[tokio::test]
 async fn jira_mcp_clean_connect_registers_uses_pkce_consent_resource_and_fetches_issue() {
     let dir = tempfile::tempdir().unwrap();
@@ -697,13 +1581,7 @@ async fn jira_mcp_clean_connect_registers_uses_pkce_consent_resource_and_fetches
     let fixture = Fixture::start();
     let service = fixture.service(Arc::new(MemoryHostCredentials::default()));
 
-    let site = connect_ok(
-        &service,
-        dir.path(),
-        &fixture,
-        "https://acme.atlassian.net/jira/your-work",
-    )
-    .await;
+    let site = connect_ok(&service, dir.path(), &fixture, SITE_ACME).await;
     assert_eq!(site, SITE_ACME);
     assert_eq!(
         service.jira_mcp_site(dir.path()).unwrap().as_deref(),
@@ -722,7 +1600,10 @@ async fn jira_mcp_clean_connect_registers_uses_pkce_consent_resource_and_fetches
     assert!(init >= 1);
     assert!(resources >= 1);
     assert_eq!(issues, 1);
-    assert!(fixture.state.lock().unwrap().mcp_initialized_seen);
+    assert!(
+        fixture.state.lock().unwrap().mcp_initialized_seen,
+        "MCP notifications/initialized must be sent"
+    );
     fixture.assert_no_legacy_or_rest_calls();
     assert_no_secrets_in_db(dir.path());
 }

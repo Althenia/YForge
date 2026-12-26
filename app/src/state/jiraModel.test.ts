@@ -10,8 +10,11 @@ import {
   authMethodLabel,
   chipTitle,
   connectionSubtitle,
+  defaultBranchNameForIssue,
   expandBranchTemplate,
+  extractIssueKeys,
   filterIssues,
+  friendlyJiraError,
   groupBoardIssues,
   issueFacts,
   issueRowLabel,
@@ -53,6 +56,14 @@ const connection = (overrides: Partial<JiraConnection> = {}): JiraConnection => 
   enabled: true,
   last_synced_at: null,
   sync_error: null,
+  capabilities: {
+    can_search: true,
+    can_comment: true,
+    can_transition: true,
+    can_edit_issue: true,
+    can_assign: true,
+    can_download_attachments: true,
+  },
   created_at: 1,
   ...overrides,
 });
@@ -93,6 +104,16 @@ const issueDetail = (overrides: Partial<JiraIssueDetail> = {}): JiraIssueDetail 
   updated_at: "2026-10-01T09:30:00.000+0000",
   web_url: "https://your-site.atlassian.net/browse/ABC-155",
   synced_at: 1700000000,
+  attachments: [],
+  remote_links: [],
+  capabilities: {
+    can_search: true,
+    can_comment: true,
+    can_transition: true,
+    can_edit_issue: true,
+    can_assign: true,
+    can_download_attachments: true,
+  },
   ...overrides,
 });
 
@@ -468,5 +489,81 @@ describe("Jira Cloud OAuth site URL normalization and callback validation", () =
     expect(safeOAuthCallbackPort(null)).toBe(17492);
     expect(safeOAuthCallbackPort(18421)).toBe(18421);
     expect(oauthCallbackUrl(18421)).toBe("http://127.0.0.1:18421/oauth/callback");
+  });
+});
+
+describe("ADF media, table, rule, and remote branch matching", () => {
+  it("parses ADF mediaSingle/mediaGroup, table headers/rows, and rule blocks", () => {
+    const adf = JSON.stringify({
+      type: "doc",
+      version: 1,
+      content: [
+        {
+          type: "mediaSingle",
+          content: [
+            { type: "media", attrs: { id: "m-1", url: "https://acme.atlassian.net/media/1", alt: "Screenshot", filename: "login.png" } },
+          ],
+        },
+        {
+          type: "table",
+          content: [
+            {
+              type: "tableRow",
+              content: [
+                { type: "tableHeader", content: [{ type: "paragraph", content: [{ type: "text", text: "Field" }] }] },
+                { type: "tableHeader", content: [{ type: "paragraph", content: [{ type: "text", text: "Value" }] }] },
+              ],
+            },
+            {
+              type: "tableRow",
+              content: [
+                { type: "tableCell", content: [{ type: "paragraph", content: [{ type: "text", text: "Env" }] }] },
+                { type: "tableCell", content: [{ type: "paragraph", content: [{ type: "text", text: "Prod" }] }] },
+              ],
+            },
+          ],
+        },
+        { type: "rule" },
+      ],
+    });
+
+    expect(adfBlocks(adf, "")).toEqual([
+      { type: "media", id: "m-1", url: "https://acme.atlassian.net/media/1", alt: "Screenshot", filename: "login.png" },
+      { type: "table", headers: ["Field", "Value"], rows: [["Env", "Prod"]] },
+      { type: "rule" },
+    ]);
+  });
+
+  it("matches remote branches with strict issue-key boundaries alongside local branches", () => {
+    const branches = [
+      "origin/feature/ABC-155-auth",
+      "upstream/ABC-155",
+      "feature_abc-155_login",
+      "origin/ABC-1550-other",
+      "origin/XABC-155-other",
+      "origin/main",
+    ];
+    expect(linkedBranchesForIssue("ABC-155", branches)).toEqual([
+      "origin/feature/ABC-155-auth",
+      "upstream/ABC-155",
+      "feature_abc-155_login",
+    ]);
+    expect(extractIssueKeys("fix_proj-1_auth and PROJ-10")).toEqual(["PROJ-1", "PROJ-10"]);
+    expect(linkedBranchesForIssue("PROJ-1", ["fix/PROJ-10-other", "fix/XPROJ-1-other", "fix_proj-1_ok"])).toEqual(["fix_proj-1_ok"]);
+  });
+
+  it("formats default branch name as KEY-slugified-summary and redacts sensitive Jira errors", () => {
+    expect(defaultBranchNameForIssue({ key: "abc-42", summary: "Fix OAuth 2.1 login & consent!" })).toBe(
+      "ABC-42-fix-oauth-2-1-login-consent",
+    );
+    expect(friendlyJiraError(new Error("401 Unauthorized Bearer secret_token_123"))).toContain("401");
+    expect(friendlyJiraError(new Error("401 Unauthorized Bearer secret_token_123"))).not.toContain("secret_token_123");
+    expect(friendlyJiraError(new Error("X-Seraph-LoginReason: AUTHENTICATION_DENIED CAPTCHA"))).toContain("CAPTCHA");
+    expect(friendlyJiraError(new Error("Site inaccessible for account"))).toContain("inaccessible");
+  });
+
+  it("labels mcp_oauth auth method cleanly", () => {
+    expect(authMethodLabel("mcp_oauth")).toBe("Atlassian Cloud");
+    expect(tokenNote(connection({ auth_method: "mcp_oauth" }))).toContain("secure platform storage");
   });
 });

@@ -238,6 +238,20 @@ fn export_all(dir: &Path) {
     yforge_core::JiraBoardSnapshot::export_all(&config).expect("export JiraBoardSnapshot");
     yforge_core::JiraIssueFull::export_all(&config).expect("export JiraIssueFull");
     yforge_core::JiraAssignableUser::export_all(&config).expect("export JiraAssignableUser");
+    yforge_core::JiraCapabilities::export_all(&config).expect("export JiraCapabilities");
+    yforge_core::JiraAttachment::export_all(&config).expect("export JiraAttachment");
+    yforge_core::JiraRemoteLink::export_all(&config).expect("export JiraRemoteLink");
+    yforge_core::JiraIssueDraft::export_all(&config).expect("export JiraIssueDraft");
+    yforge_core::JiraIssueUpdateInput::export_all(&config).expect("export JiraIssueUpdateInput");
+    yforge_core::JiraAttachmentDownload::export_all(&config)
+        .expect("export JiraAttachmentDownload");
+    yforge_core::JiraRelatedBranch::export_all(&config).expect("export JiraRelatedBranch");
+    yforge_core::AtlassianAccountSummary::export_all(&config)
+        .expect("export AtlassianAccountSummary");
+    yforge_core::JiraCloudConnectResult::export_all(&config)
+        .expect("export JiraCloudConnectResult");
+    yforge_core::AdfInline::export_all(&config).expect("export AdfInline");
+    yforge_core::AdfBlock::export_all(&config).expect("export AdfBlock");
     PullRole::export_all(&config).expect("export PullRole");
     LaunchpadPull::export_all(&config).expect("export LaunchpadPull");
     LaunchpadPulls::export_all(&config).expect("export LaunchpadPulls");

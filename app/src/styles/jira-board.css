@@ -605,3 +605,97 @@
   color: var(--colors-text-muted);
   font: var(--font-ui-small);
 }
+
+.jira-search-results {
+  display: grid;
+  gap: var(--spacing-2);
+  padding: var(--spacing-2) var(--spacing-3);
+  border-bottom: 1px solid var(--colors-rule);
+  background: var(--colors-surface-1);
+}
+
+.jira-search-results-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-2);
+  font: var(--font-ui-small);
+}
+
+.jira-search-results-list {
+  display: grid;
+  gap: var(--spacing-1);
+}
+
+.jira-search-result {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  width: 100%;
+  padding: var(--spacing-1-5) var(--spacing-2);
+  border-radius: var(--rounded-sm);
+  border: 1px solid var(--colors-rule);
+  background: var(--colors-surface-2);
+  color: var(--colors-text);
+  text-align: left;
+  cursor: var(--cursors-action);
+}
+
+.jira-search-result:hover {
+  background: var(--colors-surface-3);
+}
+
+.jira-search-result-summary {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: var(--font-ui-small);
+}
+
+.jira-adf-media {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-1-5);
+  margin: 0;
+  padding: var(--spacing-1-5) var(--spacing-2);
+  border-radius: var(--rounded-sm);
+  border: 1px solid var(--colors-rule);
+  background: var(--colors-surface-2);
+  font: var(--font-ui-small);
+}
+
+.jira-adf-table {
+  width: 100%;
+  border-collapse: collapse;
+  font: var(--font-ui-small);
+}
+
+.jira-adf-table th,
+.jira-adf-table td {
+  padding: var(--spacing-1) var(--spacing-1-5);
+  border: 1px solid var(--colors-rule);
+  text-align: left;
+}
+
+.jira-adf-table th {
+  background: var(--colors-surface-2);
+  font-weight: 600;
+}
+
+.jira-details-editor,
+.jira-attachments-list {
+  display: grid;
+  gap: var(--spacing-2);
+}
+
+.jira-details-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--spacing-2);
+}
+
+.jira-meta-kv {
+  margin: 0;
+}

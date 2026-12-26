@@ -88,10 +88,12 @@ export function Inspector(props: {
               onOpen={(found) => props.jira?.openInBrowser(found)}
               repoPath={props.session.path}
               branches={props.session.snapshot().branches}
+              remoteBranches={props.session.snapshot().remote_branches}
               currentBranch={currentBranch()}
               pulls={props.platform.pulls()}
               onCreateBranch={(found) => void props.actions.openCreateBranchFromIssue(found, { left: 240, top: 120 })}
               onCheckoutBranch={(branch) => props.actions.checkout({ kind: "local_branch", name: branch })}
+              onCheckoutRemoteBranch={(branch) => props.actions.checkout({ kind: "remote_branch", name: branch })}
               onSelectPull={props.onSelectPull}
             />
           );

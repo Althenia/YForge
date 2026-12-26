@@ -91,3 +91,21 @@ export const jiraOutboxOptions = (connectionId: string, issueKey?: string | null
   queryFn: () => client.jiraOutboxList(connectionId, issueKey ?? null),
   enabled: enabled && connectionId.length > 0,
 });
+
+export const jiraAccountsOptions = () => ({
+  queryKey: jiraKeys.accounts,
+  queryFn: () => client.jiraAccountsList(),
+});
+
+export const jiraIssueBranchesOptions = (repoPath: string, issueKey: string, enabled = true) => ({
+  queryKey: jiraKeys.issueBranches(repoPath, issueKey),
+  queryFn: () => client.jiraIssueBranches(repoPath, issueKey),
+  enabled: enabled && repoPath.length > 0 && issueKey.length > 0,
+  staleTime: FRESH_MS,
+});
+
+export const jiraDraftOptions = (connectionId: string, issueKey: string, kind: string, enabled = true) => ({
+  queryKey: jiraKeys.draft(connectionId, issueKey, kind),
+  queryFn: () => client.jiraDraftGet(connectionId, issueKey, kind),
+  enabled: enabled && connectionId.length > 0 && issueKey.length > 0,
+});

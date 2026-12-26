@@ -45,6 +45,14 @@ const site: JiraConnection = {
   enabled: true,
   last_synced_at: null,
   sync_error: null,
+  capabilities: {
+    can_search: true,
+    can_comment: true,
+    can_transition: true,
+    can_edit_issue: true,
+    can_assign: true,
+    can_download_attachments: true,
+  },
   created_at: 1,
 };
 

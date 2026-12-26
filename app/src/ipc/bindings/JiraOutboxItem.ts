@@ -2,4 +2,4 @@
 import type { JiraOutboxOp } from "./JiraOutboxOp";
 import type { JiraOutboxStatus } from "./JiraOutboxStatus";
 
-export type JiraOutboxItem = { id: string, connection_id: string, issue_key: string, op: JiraOutboxOp, payload_json: string, status: JiraOutboxStatus, attempts: number, next_retry_at: number, last_error: string | null, created_at: number, updated_at: number, };
+export type JiraOutboxItem = { id: string, connection_id: string, issue_key: string, op: JiraOutboxOp, payload_json: string, status: JiraOutboxStatus, attempts: number, next_retry_at: number, last_error: string | null, client_op_id?: string | null, created_at: number, updated_at: number, };

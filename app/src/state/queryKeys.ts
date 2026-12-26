@@ -41,6 +41,7 @@ export const platformKeys = {
 export const jiraKeys = {
   all: ["jira"] as const,
   connections: ["jira", "connections"] as const,
+  accounts: ["jira", "accounts"] as const,
   issues: (id: string) => ["jira", "issues", id] as const,
   keys: (texts: readonly string[]) => ["jira", "keys", texts] as const,
   lookup: (keys: readonly string[]) => ["jira", "lookup", keys] as const,
@@ -54,6 +55,8 @@ export const jiraKeys = {
   transitions: (connectionId: string, issueKey: string) => ["jira", "transitions", connectionId, issueKey] as const,
   assignableUsers: (connectionId: string, projectKey: string) => ["jira", "assignable-users", connectionId, projectKey] as const,
   outbox: (connectionId: string, issueKey?: string | null) => ["jira", "outbox", connectionId, issueKey ?? ""] as const,
+  issueBranches: (repoPath: string, issueKey: string) => ["jira", "issue-branches", repoPath, issueKey] as const,
+  draft: (connectionId: string, issueKey: string, kind: string) => ["jira", "draft", connectionId, issueKey, kind] as const,
 };
 
 export const launchpadKeys = {

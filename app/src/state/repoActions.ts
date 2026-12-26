@@ -23,6 +23,7 @@ import type { StashEntry } from "../ipc/bindings/StashEntry";
 import type { StashRestore } from "../ipc/bindings/StashRestore";
 import type { IconName } from "../iconNames";
 import { client, IpcError } from "../ipc/client";
+import { defaultBranchNameForIssue } from "./jiraModel";
 import { rowRefTarget } from "../graph/refLabels";
 import { changeTotal } from "./changes";
 import {
@@ -1285,12 +1286,16 @@ export function createRepoActions(session: RepoSession, deps: RepoActionDeps) {
     setPopover({ kind: "create_branch", anchor, at, atLabel: at === null ? "HEAD" : startLabel(at) });
 
   async function openCreateBranchFromIssue(issue: Pick<JiraIssue, "key" | "summary">, anchor: Anchor): Promise<void> {
+    let name = "";
     try {
-      const name = await client.jiraBranchName(issue.key, issue.summary);
-      setPopover({ kind: "create_branch", anchor, at: null, atLabel: "HEAD", name });
-    } catch (failure) {
-      fail(failure);
+      name = (await client.jiraBranchName(issue.key, issue.summary)).trim();
+    } catch {
+      name = "";
     }
+    if (name === "") {
+      name = defaultBranchNameForIssue(issue);
+    }
+    setPopover({ kind: "create_branch", anchor, at: null, atLabel: "HEAD", name });
   }
 
   const openStashForm = (anchor: Anchor) => setPopover({ kind: "stash", anchor });
