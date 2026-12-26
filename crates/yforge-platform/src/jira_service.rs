@@ -14,15 +14,16 @@ use yforge_core::{
     jira_outbox_enqueue_add_comment_idempotent, jira_outbox_enqueue_assign_idempotent,
     jira_outbox_enqueue_delete_comment, jira_outbox_enqueue_edit_comment_idempotent,
     jira_outbox_enqueue_edit_issue, jira_outbox_enqueue_transition_idempotent, jira_outbox_list,
-    jira_outbox_mark, jira_remote_links_replace, jira_sprints_list, jira_sprints_replace,
-    jira_sync_state_get, jira_sync_state_set, repo_jira_binding_get, repo_jira_binding_remove,
-    repo_jira_binding_set, AtlassianAccount, AtlassianAccountSummary, AtlassianAuthKind,
-    AtlassianOAuthOptions, AtlassianOAuthStage, CancelToken, JiraAssignableUser, JiraAttachment,
-    JiraAttachmentDownload, JiraAuthMethod, JiraBoard, JiraBoardSnapshot, JiraCapabilities,
-    JiraCloudConnectResult, JiraComment, JiraConnection, JiraIssue, JiraIssueDetail,
-    JiraIssueDraft, JiraIssueFull, JiraIssueList, JiraIssueLookup, JiraIssueUpdateInput, JiraKind,
-    JiraOutboxItem, JiraOutboxOp, JiraOutboxStatus, JiraProject, JiraRemoteLink,
-    JiraStatusCategory, JiraTransition, RepoJiraBinding,
+    jira_outbox_mark, jira_outbox_receipt_get, jira_outbox_receipt_record,
+    jira_remote_links_replace, jira_sprints_list, jira_sprints_replace, jira_sync_state_get,
+    jira_sync_state_set, repo_jira_binding_get, repo_jira_binding_remove, repo_jira_binding_set,
+    AtlassianAccount, AtlassianAccountSummary, AtlassianAuthKind, AtlassianOAuthOptions,
+    AtlassianOAuthStage, CancelToken, JiraAssignableUser, JiraAttachment, JiraAttachmentDownload,
+    JiraAuthMethod, JiraBoard, JiraBoardSnapshot, JiraCapabilities, JiraCloudConnectResult,
+    JiraComment, JiraConnection, JiraIssue, JiraIssueDetail, JiraIssueDraft, JiraIssueFull,
+    JiraIssueList, JiraIssueLookup, JiraIssueUpdateInput, JiraKind, JiraOutboxItem, JiraOutboxOp,
+    JiraOutboxStatus, JiraProject, JiraRemoteLink, JiraStatusCategory, JiraTransition,
+    RepoJiraBinding,
 };
 
 use crate::atlassian_oauth::{
@@ -1439,6 +1440,57 @@ impl PlatformService {
         .await
     }
 
+    async fn replay_if_completed(
+        &self,
+        dir: &Path,
+        connection_id: &str,
+        issue_key: &str,
+        client_op_id: Option<&str>,
+    ) -> Result<Option<JiraIssueFull>> {
+        let Some(op_id) = client_op_id.map(str::trim).filter(|id| !id.is_empty()) else {
+            return Ok(None);
+        };
+        let Some(raw) = jira_outbox_receipt_get(dir, connection_id, op_id)? else {
+            return Ok(None);
+        };
+        if let Ok(full) = serde_json::from_str::<JiraIssueFull>(&raw) {
+            return Ok(Some(full));
+        }
+        self.jira_issue_get(dir, connection_id, issue_key, false)
+            .await
+            .map(Some)
+    }
+
+    async fn finish_idempotent_mutation(
+        &self,
+        dir: &Path,
+        connection_id: &str,
+        issue_key: &str,
+        op_kind: &str,
+        client_op_id: Option<&str>,
+    ) -> Result<JiraIssueFull> {
+        let _ = self.jira_outbox_flush(dir, connection_id).await;
+        let pending = jira_outbox_list(dir, connection_id, Some(issue_key))?;
+        let refresh = pending.is_empty();
+        let full = self
+            .jira_issue_get(dir, connection_id, issue_key, refresh)
+            .await?;
+        if refresh {
+            if let Some(op_id) = client_op_id.map(str::trim).filter(|id| !id.is_empty()) {
+                let result_json = serde_json::to_string(&full).unwrap_or_default();
+                jira_outbox_receipt_record(
+                    dir,
+                    connection_id,
+                    op_id,
+                    op_kind,
+                    issue_key,
+                    &result_json,
+                )?;
+            }
+        }
+        Ok(full)
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub async fn jira_issue_transition_idempotent(
         &self,
@@ -1452,6 +1504,12 @@ impl PlatformService {
         client_op_id: Option<&str>,
     ) -> Result<JiraIssueFull> {
         let _ = self.jira_connection(dir, connection_id)?;
+        if let Some(done) = self
+            .replay_if_completed(dir, connection_id, issue_key, client_op_id)
+            .await?
+        {
+            return Ok(done);
+        }
         jira_outbox_enqueue_transition_idempotent(
             dir,
             connection_id,
@@ -1462,10 +1520,7 @@ impl PlatformService {
             to_status_category,
             client_op_id,
         )?;
-        let _ = self.jira_outbox_flush(dir, connection_id).await;
-        let pending = jira_outbox_list(dir, connection_id, Some(issue_key))?;
-        let refresh = pending.is_empty();
-        self.jira_issue_get(dir, connection_id, issue_key, refresh)
+        self.finish_idempotent_mutation(dir, connection_id, issue_key, "transition", client_op_id)
             .await
     }
 
@@ -1493,6 +1548,12 @@ impl PlatformService {
             return Err(PlatformError::invalid("comment text cannot be empty"));
         }
         let connection = self.jira_connection(dir, connection_id)?;
+        if let Some(done) = self
+            .replay_if_completed(dir, connection_id, issue_key, client_op_id)
+            .await?
+        {
+            return Ok(done);
+        }
         let created_iso = format_utc_iso(unix_secs());
         jira_outbox_enqueue_add_comment_idempotent(
             dir,
@@ -1503,10 +1564,7 @@ impl PlatformService {
             &created_iso,
             client_op_id,
         )?;
-        let _ = self.jira_outbox_flush(dir, connection_id).await;
-        let pending = jira_outbox_list(dir, connection_id, Some(issue_key))?;
-        let refresh = pending.is_empty();
-        self.jira_issue_get(dir, connection_id, issue_key, refresh)
+        self.finish_idempotent_mutation(dir, connection_id, issue_key, "add_comment", client_op_id)
             .await
     }
 
@@ -1543,6 +1601,12 @@ impl PlatformService {
             return Err(PlatformError::invalid("comment text cannot be empty"));
         }
         let _ = self.jira_connection(dir, connection_id)?;
+        if let Some(done) = self
+            .replay_if_completed(dir, connection_id, issue_key, client_op_id)
+            .await?
+        {
+            return Ok(done);
+        }
         jira_outbox_enqueue_edit_comment_idempotent(
             dir,
             connection_id,
@@ -1551,10 +1615,7 @@ impl PlatformService {
             trimmed,
             client_op_id,
         )?;
-        let _ = self.jira_outbox_flush(dir, connection_id).await;
-        let pending = jira_outbox_list(dir, connection_id, Some(issue_key))?;
-        let refresh = pending.is_empty();
-        self.jira_issue_get(dir, connection_id, issue_key, refresh)
+        self.finish_idempotent_mutation(dir, connection_id, issue_key, "edit_comment", client_op_id)
             .await
     }
 
@@ -1603,6 +1664,12 @@ impl PlatformService {
         client_op_id: Option<&str>,
     ) -> Result<JiraIssueFull> {
         let _ = self.jira_connection(dir, connection_id)?;
+        if let Some(done) = self
+            .replay_if_completed(dir, connection_id, issue_key, client_op_id)
+            .await?
+        {
+            return Ok(done);
+        }
         jira_outbox_enqueue_assign_idempotent(
             dir,
             connection_id,
@@ -1611,10 +1678,7 @@ impl PlatformService {
             display_name,
             client_op_id,
         )?;
-        let _ = self.jira_outbox_flush(dir, connection_id).await;
-        let pending = jira_outbox_list(dir, connection_id, Some(issue_key))?;
-        let refresh = pending.is_empty();
-        self.jira_issue_get(dir, connection_id, issue_key, refresh)
+        self.finish_idempotent_mutation(dir, connection_id, issue_key, "assign", client_op_id)
             .await
     }
 
@@ -1633,12 +1697,26 @@ impl PlatformService {
         {
             return Err(PlatformError::invalid("no issue fields provided to update"));
         }
+        if let Some(done) = self
+            .replay_if_completed(
+                dir,
+                connection_id,
+                issue_key,
+                update.client_op_id.as_deref(),
+            )
+            .await?
+        {
+            return Ok(done);
+        }
         jira_outbox_enqueue_edit_issue(dir, connection_id, issue_key, update)?;
-        let _ = self.jira_outbox_flush(dir, connection_id).await;
-        let pending = jira_outbox_list(dir, connection_id, Some(issue_key))?;
-        let refresh = pending.is_empty();
-        self.jira_issue_get(dir, connection_id, issue_key, refresh)
-            .await
+        self.finish_idempotent_mutation(
+            dir,
+            connection_id,
+            issue_key,
+            "edit_issue",
+            update.client_op_id.as_deref(),
+        )
+        .await
     }
 
     pub async fn jira_attachment_download(
@@ -1841,6 +1919,16 @@ impl PlatformService {
 
             match result {
                 Ok(()) => {
+                    if let Some(op_id) = item.client_op_id.as_deref() {
+                        jira_outbox_receipt_record(
+                            dir,
+                            connection_id,
+                            op_id,
+                            item.op.as_str(),
+                            &item.issue_key,
+                            "",
+                        )?;
+                    }
                     jira_outbox_delete(dir, &item.id)?;
                 }
                 Err(error) => {
@@ -2807,5 +2895,347 @@ mod tests {
         let local = downloaded.local_path.unwrap();
         assert!(std::path::Path::new(&local).starts_with(dir.path().join("jira-attachments")));
         assert_eq!(std::fs::read(&local).unwrap(), b"attachment-bytes");
+    }
+
+    #[tokio::test]
+    async fn jira_client_op_id_dedupes_all_five_ops_on_500_and_network_failure_and_preserves_draft_across_restart(
+    ) {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let dir = tempfile::tempdir().unwrap();
+        start_storage(dir.path()).unwrap();
+
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let origin = format!("http://127.0.0.1:{port}");
+        let write_hits = Arc::new(AtomicUsize::new(0));
+        let hits = write_hits.clone();
+        let server_task = tokio::spawn(async move {
+            loop {
+                let Ok((mut stream, _)) = listener.accept().await else {
+                    break;
+                };
+                let hits = hits.clone();
+                tokio::spawn(async move {
+                    let mut buf = vec![0u8; 8192];
+                    let n = stream.read(&mut buf).await.unwrap_or(0);
+                    let req = String::from_utf8_lossy(&buf[..n]);
+                    let first_line = req.lines().next().unwrap_or_default();
+                    if first_line.starts_with("POST ") || first_line.starts_with("PUT ") {
+                        hits.fetch_add(1, Ordering::SeqCst);
+                    }
+                    let body = br#"{"errorMessages":["boom for secret-pat"]}"#;
+                    let head = format!(
+                        "HTTP/1.1 500 Internal Server Error\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    );
+                    let _ = stream.write_all(head.as_bytes()).await;
+                    let _ = stream.write_all(body).await;
+                    let _ = stream.shutdown().await;
+                });
+            }
+        });
+
+        let creds = Arc::new(MemoryHostCredentials::default());
+        let service = test_service(creds.clone());
+        let conn = jira_connection_add(dir.path(), JiraKind::DataCenter, &origin, None, "DC", &[])
+            .unwrap();
+        service
+            .secrets
+            .set(&super::account(&conn.id), "secret-pat")
+            .unwrap();
+        jira_issues_upsert(dir.path(), &[sample_detail(&conn.id, "ENG-7", "Initial")]).unwrap();
+
+        let draft = JiraIssueDraft {
+            connection_id: conn.id.clone(),
+            issue_key: "ENG-7".to_owned(),
+            kind: "comment".to_owned(),
+            body_text: "Keep across 500 and restart".to_owned(),
+            payload_json: None,
+            updated_at: 200,
+        };
+        service.jira_draft_save(dir.path(), &draft).unwrap();
+
+        for _ in 0..2 {
+            let _ = service
+                .jira_comment_add_idempotent(
+                    dir.path(),
+                    &conn.id,
+                    "ENG-7",
+                    "Hello",
+                    Some("add-op-500"),
+                )
+                .await
+                .unwrap();
+            let _ = service
+                .jira_comment_edit_idempotent(
+                    dir.path(),
+                    &conn.id,
+                    "ENG-7",
+                    "c-1",
+                    "Edited",
+                    Some("edit-c-op-500"),
+                )
+                .await
+                .unwrap();
+            let _ = service
+                .jira_issue_transition_idempotent(
+                    dir.path(),
+                    &conn.id,
+                    "ENG-7",
+                    "21",
+                    "3",
+                    "In Progress",
+                    JiraStatusCategory::InProgress,
+                    Some("tr-op-500"),
+                )
+                .await
+                .unwrap();
+            let _ = service
+                .jira_issue_assign_idempotent(
+                    dir.path(),
+                    &conn.id,
+                    "ENG-7",
+                    Some("u-1"),
+                    Some("Alice"),
+                    Some("as-op-500"),
+                )
+                .await
+                .unwrap();
+            let update = JiraIssueUpdateInput {
+                summary: Some("Updated".to_owned()),
+                description_text: None,
+                priority_name: None,
+                labels: None,
+                client_op_id: Some("up-op-500".to_owned()),
+            };
+            let _ = service
+                .jira_issue_update(dir.path(), &conn.id, "ENG-7", &update)
+                .await
+                .unwrap();
+        }
+        server_task.abort();
+
+        let outbox = jira_outbox_list(dir.path(), &conn.id, Some("ENG-7")).unwrap();
+        assert_eq!(outbox.len(), 5);
+        assert_eq!(write_hits.load(Ordering::SeqCst), 5);
+        for item in &outbox {
+            assert_eq!(item.status, JiraOutboxStatus::Failed);
+            assert!(item
+                .last_error
+                .as_deref()
+                .is_none_or(|err| !err.contains("secret-pat")));
+        }
+
+        let restarted = test_service(creds.clone());
+        let saved = restarted
+            .jira_draft_get(dir.path(), &conn.id, "ENG-7", "comment")
+            .unwrap()
+            .unwrap();
+        assert_eq!(saved.body_text, "Keep across 500 and restart");
+        restarted
+            .jira_draft_delete(dir.path(), &conn.id, "ENG-7", "comment")
+            .unwrap();
+        assert!(restarted
+            .jira_draft_get(dir.path(), &conn.id, "ENG-7", "comment")
+            .unwrap()
+            .is_none());
+
+        let dead_listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let dead_port = dead_listener.local_addr().unwrap().port();
+        drop(dead_listener);
+        let dead_origin = format!("http://127.0.0.1:{dead_port}");
+        let net_conn = jira_connection_add(
+            dir.path(),
+            JiraKind::DataCenter,
+            &dead_origin,
+            None,
+            "DC-Net",
+            &[],
+        )
+        .unwrap();
+        restarted
+            .secrets
+            .set(&super::account(&net_conn.id), "net-pat")
+            .unwrap();
+        jira_issues_upsert(
+            dir.path(),
+            &[sample_detail(&net_conn.id, "ENG-8", "Offline")],
+        )
+        .unwrap();
+        restarted
+            .jira_draft_save(
+                dir.path(),
+                &JiraIssueDraft {
+                    connection_id: net_conn.id.clone(),
+                    issue_key: "ENG-8".to_owned(),
+                    kind: "comment".to_owned(),
+                    body_text: "Keep across network failure".to_owned(),
+                    payload_json: None,
+                    updated_at: 201,
+                },
+            )
+            .unwrap();
+        for _ in 0..2 {
+            let _ = restarted
+                .jira_comment_add_idempotent(
+                    dir.path(),
+                    &net_conn.id,
+                    "ENG-8",
+                    "Offline note",
+                    Some("net-op-1"),
+                )
+                .await
+                .unwrap();
+        }
+        let net_outbox = jira_outbox_list(dir.path(), &net_conn.id, Some("ENG-8")).unwrap();
+        assert_eq!(net_outbox.len(), 1);
+        assert_eq!(net_outbox[0].status, JiraOutboxStatus::Failed);
+        let after_restart = test_service(creds);
+        let net_draft = after_restart
+            .jira_draft_get(dir.path(), &net_conn.id, "ENG-8", "comment")
+            .unwrap()
+            .unwrap();
+        assert_eq!(net_draft.body_text, "Keep across network failure");
+    }
+
+    #[tokio::test]
+    async fn jira_confirmed_post_receipt_dedupes_client_op_id_across_restart_and_new_op_posts() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let dir = tempfile::tempdir().unwrap();
+        start_storage(dir.path()).unwrap();
+
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let origin = format!("http://127.0.0.1:{port}");
+        let write_hits = Arc::new(AtomicUsize::new(0));
+        let hits = write_hits.clone();
+        let server_task = tokio::spawn(async move {
+            loop {
+                let Ok((mut stream, _)) = listener.accept().await else {
+                    break;
+                };
+                let hits = hits.clone();
+                tokio::spawn(async move {
+                    let mut buf = vec![0u8; 8192];
+                    let n = stream.read(&mut buf).await.unwrap_or(0);
+                    let req = String::from_utf8_lossy(&buf[..n]);
+                    let first_line = req.lines().next().unwrap_or_default();
+                    let (status, body) = if first_line.starts_with("POST ") {
+                        hits.fetch_add(1, Ordering::SeqCst);
+                        (
+                            "201 Created",
+                            r#"{"id":"srv-c1","body":"Confirmed note","author":{"displayName":"Alice"},"created":"2026-10-01T10:00:00.000+0000"}"#,
+                        )
+                    } else if first_line.contains("/transitions") {
+                        ("200 OK", r#"{"transitions":[]}"#)
+                    } else if first_line.contains("/remotelink") {
+                        ("200 OK", r#"[]"#)
+                    } else {
+                        (
+                            "200 OK",
+                            r#"{"key":"ENG-9","fields":{"summary":"Confirmed","status":{"id":"1","name":"To Do","statusCategory":{"key":"new"}},"issuetype":{"name":"Task"},"project":{"key":"ENG"},"comment":{"comments":[{"id":"srv-c1","body":"Confirmed note","author":{"displayName":"Alice"},"created":"2026-10-01T10:00:00.000+0000"}]}}}"#,
+                        )
+                    };
+                    let head = format!(
+                        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    );
+                    let _ = stream.write_all(head.as_bytes()).await;
+                    let _ = stream.write_all(body.as_bytes()).await;
+                    let _ = stream.shutdown().await;
+                });
+            }
+        });
+
+        let creds = Arc::new(MemoryHostCredentials::default());
+        let secrets = Arc::new(MemoryStore::default());
+        let service = PlatformService::new(secrets.clone())
+            .with_atlassian(AtlassianOAuthConfig::default(), creds.clone());
+        let conn = jira_connection_add(dir.path(), JiraKind::DataCenter, &origin, None, "DC", &[])
+            .unwrap();
+        service
+            .secrets
+            .set(&super::account(&conn.id), "ok-pat")
+            .unwrap();
+        jira_issues_upsert(dir.path(), &[sample_detail(&conn.id, "ENG-9", "Confirmed")]).unwrap();
+        service
+            .jira_draft_save(
+                dir.path(),
+                &JiraIssueDraft {
+                    connection_id: conn.id.clone(),
+                    issue_key: "ENG-9".to_owned(),
+                    kind: "comment".to_owned(),
+                    body_text: "Confirmed note".to_owned(),
+                    payload_json: None,
+                    updated_at: 300,
+                },
+            )
+            .unwrap();
+
+        let first = service
+            .jira_comment_add_idempotent(
+                dir.path(),
+                &conn.id,
+                "ENG-9",
+                "Confirmed note",
+                Some("ok-op-1"),
+            )
+            .await
+            .unwrap();
+        assert_eq!(first.comments[0].body_text, "Confirmed note");
+        assert!(first.pending_outbox.is_empty());
+        assert_eq!(write_hits.load(Ordering::SeqCst), 1);
+
+        let retry_same = service
+            .jira_comment_add_idempotent(
+                dir.path(),
+                &conn.id,
+                "ENG-9",
+                "Confirmed note",
+                Some("ok-op-1"),
+            )
+            .await
+            .unwrap();
+        assert_eq!(retry_same.comments[0].body_text, "Confirmed note");
+        assert_eq!(write_hits.load(Ordering::SeqCst), 1);
+
+        let restarted =
+            PlatformService::new(secrets).with_atlassian(AtlassianOAuthConfig::default(), creds);
+        let retry_after_restart = restarted
+            .jira_comment_add_idempotent(
+                dir.path(),
+                &conn.id,
+                "ENG-9",
+                "Confirmed note",
+                Some("ok-op-1"),
+            )
+            .await
+            .unwrap();
+        assert_eq!(retry_after_restart.comments[0].body_text, "Confirmed note");
+        assert_eq!(write_hits.load(Ordering::SeqCst), 1);
+
+        restarted
+            .jira_draft_delete(dir.path(), &conn.id, "ENG-9", "comment")
+            .unwrap();
+        assert!(restarted
+            .jira_draft_get(dir.path(), &conn.id, "ENG-9", "comment")
+            .unwrap()
+            .is_none());
+
+        let second = restarted
+            .jira_comment_add_idempotent(
+                dir.path(),
+                &conn.id,
+                "ENG-9",
+                "Second note",
+                Some("ok-op-2"),
+            )
+            .await
+            .unwrap();
+        assert!(second.pending_outbox.is_empty());
+        assert_eq!(write_hits.load(Ordering::SeqCst), 2);
+        server_task.abort();
     }
 }

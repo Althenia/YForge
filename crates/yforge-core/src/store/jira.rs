@@ -2041,6 +2041,59 @@ pub fn jira_outbox_delete(dir: &Path, id: &str) -> Result<(), CoreError> {
     tx.commit().map_err(sql(dir))
 }
 
+pub fn jira_outbox_receipt_get(
+    dir: &Path,
+    connection_id: &str,
+    client_op_id: &str,
+) -> Result<Option<String>, CoreError> {
+    let trimmed = client_op_id.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    open(dir)?
+        .query_row(
+            "SELECT result_json FROM jira_outbox_receipts WHERE connection_id = ?1 AND client_op_id = ?2",
+            params![connection_id, trimmed],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(sql(dir))
+}
+
+pub fn jira_outbox_receipt_record(
+    dir: &Path,
+    connection_id: &str,
+    client_op_id: &str,
+    op_kind: &str,
+    issue_key: &str,
+    result_json: &str,
+) -> Result<(), CoreError> {
+    let trimmed = client_op_id.trim();
+    if trimmed.is_empty() {
+        return Ok(());
+    }
+    open(dir)?
+        .execute(
+            "INSERT INTO jira_outbox_receipts (connection_id, client_op_id, op_kind, issue_key, result_json, completed_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT (connection_id, client_op_id) DO UPDATE SET
+               op_kind = excluded.op_kind,
+               issue_key = excluded.issue_key,
+               result_json = CASE WHEN excluded.result_json != '' THEN excluded.result_json ELSE jira_outbox_receipts.result_json END,
+               completed_at = excluded.completed_at",
+            params![
+                connection_id,
+                trimmed,
+                op_kind,
+                issue_key,
+                result_json,
+                unix_now()
+            ],
+        )
+        .map(drop)
+        .map_err(sql(dir))
+}
+
 // --- Sync State ---
 
 pub fn jira_sync_state_get(

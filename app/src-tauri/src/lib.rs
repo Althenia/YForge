@@ -6312,22 +6312,7 @@ async fn atlassian_oauth_start<R: Runtime>(
                     "atlassian_oauth_start run_id={operation} stage={}",
                     atlassian_oauth_stage_name(&stage)
                 );
-                let Some(stage) = sanitize_atlassian_oauth_stage(stage) else {
-                    return;
-                };
-                if matches!(stage, AtlassianOAuthStage::Exchanging) {
-                    focus_main_window(&emitter);
-                }
-                if let AtlassianOAuthStage::Browser { url } = &stage {
-                    open(url);
-                }
-                let event = AtlassianOAuthEvent {
-                    operation: operation.clone(),
-                    stage,
-                };
-                if let Err(error) = emitter.emit(ATLASSIAN_OAUTH_STAGE_EVENT, event) {
-                    log::warn!("could not emit {ATLASSIAN_OAUTH_STAGE_EVENT}: {error}");
-                }
+                let _ = emit_atlassian_oauth_stage(&emitter, &operation, &open, stage);
             },
         )
         .await
@@ -6369,6 +6354,7 @@ fn contains_oauth_secret_param(url: &str) -> bool {
             || key.eq_ignore_ascii_case("access_token")
             || key.eq_ignore_ascii_case("refresh_token")
             || key.eq_ignore_ascii_case("code_verifier")
+            || key.eq_ignore_ascii_case("code")
     })
 }
 
@@ -6383,6 +6369,32 @@ fn sanitize_atlassian_oauth_stage(stage: AtlassianOAuthStage) -> Option<Atlassia
         }
         other => Some(other),
     }
+}
+
+pub fn emit_atlassian_oauth_stage<R: Runtime>(
+    emitter: &AppHandle<R>,
+    operation: &str,
+    open: &OpenUrl,
+    stage: AtlassianOAuthStage,
+) -> bool {
+    let Some(stage) = sanitize_atlassian_oauth_stage(stage) else {
+        return false;
+    };
+    if matches!(stage, AtlassianOAuthStage::Exchanging) {
+        focus_main_window(emitter);
+    }
+    if let AtlassianOAuthStage::Browser { url } = &stage {
+        open(url);
+    }
+    let event = AtlassianOAuthEvent {
+        operation: operation.to_owned(),
+        stage,
+    };
+    if let Err(error) = emitter.emit(ATLASSIAN_OAUTH_STAGE_EVENT, event) {
+        log::warn!("could not emit {ATLASSIAN_OAUTH_STAGE_EVENT}: {error}");
+        return false;
+    }
+    true
 }
 
 fn focus_main_window<R: Runtime>(app: &AppHandle<R>) {

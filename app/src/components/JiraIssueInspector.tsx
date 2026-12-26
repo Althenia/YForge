@@ -353,12 +353,16 @@ export function JiraIssueInspector(props: JiraIssueInspectorProps) {
     jiraIssueBranchesOptions(props.repoPath ?? "", props.issueKey, Boolean(props.repoPath)),
   );
 
-  createEffect(() => {
-    const saved = persistedCommentDraft.data;
-    if (saved && saved.body_text && commentDraft() === "") {
-      setCommentDraft(saved.body_text);
-    }
-  });
+  createEffect(
+    on(
+      () => persistedCommentDraft.data,
+      (saved) => {
+        if (saved && saved.body_text && commentDraft() === "") {
+          setCommentDraft(saved.body_text);
+        }
+      },
+    ),
+  );
 
   const detail = () => detailQuery.data?.issue;
   const effectiveIssue = createMemo<JiraIssue | undefined>(() => {
@@ -668,6 +672,7 @@ export function JiraIssueInspector(props: JiraIssueInspectorProps) {
     if (conn === undefined || text === "") return;
     void runMutation("comment-add", async () => {
       const full = await client.jiraCommentAdd(conn.id, props.issueKey, text, nextClientOpId("comment"));
+      queryClient.setQueryData(jiraKeys.draft(conn.id, props.issueKey, "comment"), null);
       setCommentDraft("");
       void client.jiraDraftDelete(conn.id, props.issueKey, "comment").catch(() => undefined);
       applyFull(full);

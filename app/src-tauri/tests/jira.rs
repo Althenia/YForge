@@ -10,7 +10,7 @@ use tauri::ipc::{CallbackFn, InvokeBody};
 use tauri::test::MockRuntime;
 use tauri::test::{mock_builder, mock_context, noop_assets, INVOKE_KEY};
 use tauri::webview::InvokeRequest;
-use tauri::{App, Manager, WebviewWindow};
+use tauri::{App, Listener, Manager, WebviewWindow};
 use yforge_ai::{Ai, MemoryStore};
 use yforge_platform::PlatformService;
 
@@ -419,4 +419,529 @@ fn my_pulls_are_read_per_connection_and_matched_to_recent_repositories() {
         path.to_string_lossy().as_ref()
     );
     assert!(fake.requests().iter().all(|request| request.0 == "GET"));
+}
+
+fn app_at(
+    data_dir: &Path,
+    secrets: Arc<MemoryStore>,
+) -> (App<MockRuntime>, WebviewWindow<MockRuntime>) {
+    let app = yforge_lib::register_with(
+        mock_builder(),
+        Ai::new(secrets.clone()),
+        PlatformService::new(secrets),
+    )
+    .build(mock_context(noop_assets()))
+    .expect("build app");
+    app.manage(yforge_lib::DataDir(data_dir.to_path_buf()));
+    let window = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+        .build()
+        .expect("build window");
+    (app, window)
+}
+
+#[test]
+fn jira_drafts_persist_across_restart_survive_failure_and_delete_on_clear() {
+    let data = tempfile::tempdir().unwrap();
+    let secrets = Arc::new(MemoryStore::default());
+    let fake = Fake::start(|method, path| {
+        if path.starts_with("/jira/rest/api/2/myself") {
+            (200, r#"{"displayName":"you"}"#.to_owned())
+        } else if path.starts_with("/jira/rest/api/2/project") {
+            (200, r#"[{"key":"OPS","name":"Operations"}]"#.to_owned())
+        } else if method == "PUT" {
+            (
+                403,
+                r#"{"errorMessages":["forbidden for pat-ipc-secret"]}"#.to_owned(),
+            )
+        } else {
+            (404, "{}".to_owned())
+        }
+    });
+
+    let conn_id = {
+        let (_app, window) = app_at(data.path(), secrets.clone());
+        let added = invoke(
+            &window,
+            "jira_connection_add",
+            json!({
+                "kind": "data_center",
+                "site": server_site(&fake),
+                "email": null,
+                "token": "pat-ipc-secret"
+            }),
+        )
+        .unwrap();
+        let conn_id = added["id"].as_str().unwrap().to_owned();
+        invoke(
+            &window,
+            "jira_draft_save",
+            json!({
+                "draft": {
+                    "connection_id": conn_id,
+                    "issue_key": "OPS-9",
+                    "kind": "comment",
+                    "body_text": "Survive 403 and restart",
+                    "payload_json": null,
+                    "updated_at": 100
+                }
+            }),
+        )
+        .unwrap();
+        conn_id
+    };
+
+    {
+        let (_app, window) = app_at(data.path(), secrets.clone());
+        let saved = invoke(
+            &window,
+            "jira_draft_get",
+            json!({
+                "connectionId": conn_id,
+                "issueKey": "OPS-9",
+                "kind": "comment"
+            }),
+        )
+        .unwrap();
+        assert_eq!(saved["body_text"], "Survive 403 and restart");
+        let _ = invoke(
+            &window,
+            "jira_issue_update",
+            json!({
+                "connectionId": conn_id,
+                "issueKey": "OPS-9",
+                "update": {
+                    "summary": "Blocked edit",
+                    "client_op_id": "ipc-edit-403"
+                }
+            }),
+        );
+        let still_saved = invoke(
+            &window,
+            "jira_draft_get",
+            json!({
+                "connectionId": conn_id,
+                "issueKey": "OPS-9",
+                "kind": "comment"
+            }),
+        )
+        .unwrap();
+        assert_eq!(still_saved["body_text"], "Survive 403 and restart");
+    }
+
+    let (_app, window) = app_at(data.path(), secrets);
+    invoke(
+        &window,
+        "jira_draft_delete",
+        json!({
+            "connectionId": conn_id,
+            "issueKey": "OPS-9",
+            "kind": "comment"
+        }),
+    )
+    .unwrap();
+    let gone = invoke(
+        &window,
+        "jira_draft_get",
+        json!({
+            "connectionId": conn_id,
+            "issueKey": "OPS-9",
+            "kind": "comment"
+        }),
+    )
+    .unwrap();
+    assert_eq!(gone, Value::Null);
+}
+
+#[test]
+fn jira_mutations_deduplicate_client_op_id_at_most_one_write_per_op() {
+    let h = harness();
+    let fake = Fake::start(|method, path| {
+        if path.starts_with("/jira/rest/api/2/myself") {
+            (200, r#"{"displayName":"you"}"#.to_owned())
+        } else if path.starts_with("/jira/rest/api/2/project") {
+            (200, r#"[{"key":"OPS","name":"Operations"}]"#.to_owned())
+        } else if method == "POST" || method == "PUT" {
+            (
+                403,
+                r#"{"errorMessages":["denied for pat-ipc-secret"]}"#.to_owned(),
+            )
+        } else {
+            (404, "{}".to_owned())
+        }
+    });
+    let conn_id = add(&h, &fake).unwrap()["id"].as_str().unwrap().to_owned();
+    invoke(
+        &h.window,
+        "jira_draft_save",
+        json!({
+            "draft": {
+                "connection_id": conn_id,
+                "issue_key": "OPS-9",
+                "kind": "comment",
+                "body_text": "Retained draft",
+                "payload_json": null,
+                "updated_at": 101
+            }
+        }),
+    )
+    .unwrap();
+
+    for _ in 0..2 {
+        let _ = invoke(
+            &h.window,
+            "jira_comment_add",
+            json!({
+                "connectionId": conn_id,
+                "issueKey": "OPS-9",
+                "bodyText": "Note",
+                "clientOpId": "ipc-add-1"
+            }),
+        );
+        let _ = invoke(
+            &h.window,
+            "jira_comment_edit",
+            json!({
+                "connectionId": conn_id,
+                "issueKey": "OPS-9",
+                "commentId": "c-1",
+                "bodyText": "Edited",
+                "clientOpId": "ipc-edit-c-1"
+            }),
+        );
+        let _ = invoke(
+            &h.window,
+            "jira_issue_transition",
+            json!({
+                "connectionId": conn_id,
+                "issueKey": "OPS-9",
+                "transitionId": "21",
+                "toStatusId": "3",
+                "toStatusName": "In Progress",
+                "toStatusCategory": "in_progress",
+                "clientOpId": "ipc-tr-1"
+            }),
+        );
+        let _ = invoke(
+            &h.window,
+            "jira_issue_assign",
+            json!({
+                "connectionId": conn_id,
+                "issueKey": "OPS-9",
+                "accountId": "u-1",
+                "displayName": "Alice",
+                "clientOpId": "ipc-as-1"
+            }),
+        );
+        let _ = invoke(
+            &h.window,
+            "jira_issue_update",
+            json!({
+                "connectionId": conn_id,
+                "issueKey": "OPS-9",
+                "update": {
+                    "summary": "Updated summary",
+                    "client_op_id": "ipc-up-1"
+                }
+            }),
+        );
+    }
+
+    let outbox = invoke(
+        &h.window,
+        "jira_outbox_list",
+        json!({ "connectionId": conn_id, "issueKey": "OPS-9" }),
+    )
+    .unwrap();
+    let items = outbox.as_array().unwrap();
+    assert_eq!(items.len(), 5);
+    for item in items {
+        let err = item["last_error"].as_str().unwrap_or_default();
+        assert!(!err.contains("pat-ipc-secret"));
+    }
+
+    let writes: Vec<_> = fake
+        .requests()
+        .into_iter()
+        .filter(|(method, _, _)| method == "POST" || method == "PUT")
+        .collect();
+    assert_eq!(writes.len(), 5);
+
+    let draft = invoke(
+        &h.window,
+        "jira_draft_get",
+        json!({
+            "connectionId": conn_id,
+            "issueKey": "OPS-9",
+            "kind": "comment"
+        }),
+    )
+    .unwrap();
+    assert_eq!(draft["body_text"], "Retained draft");
+}
+
+#[test]
+fn jira_search_detail_and_branches_flow_through_real_ipc_commands() {
+    let h = harness();
+    let fake = Fake::start(|_, path| {
+        if path.starts_with("/jira/rest/api/2/myself") {
+            (200, r#"{"displayName":"you"}"#.to_owned())
+        } else if path.starts_with("/jira/rest/api/2/project") {
+            (200, r#"[{"key":"OPS","name":"Operations"}]"#.to_owned())
+        } else if path.starts_with("/jira/rest/api/2/search") {
+            (
+                200,
+                json!({"issues": [{"key": "OPS-9", "fields": {
+                    "summary": "Proxy settings for new laptops",
+                    "status": {"id": "1", "name": "To Do", "statusCategory": {"key": "new"}},
+                    "issuetype": {"name": "Task"}, "project": {"key": "OPS"},
+                    "assignee": {"displayName": "you"},
+                    "updated": "2026-10-01T09:30:00.000+0000"}}]})
+                .to_string(),
+            )
+        } else if path.starts_with("/jira/rest/api/2/issue/OPS-9/transitions") {
+            (
+                200,
+                json!({"transitions": [{"id": "21", "name": "Start", "to": {
+                    "id": "3", "name": "In Progress", "statusCategory": {"key": "indeterminate"}
+                }}]})
+                .to_string(),
+            )
+        } else if path.starts_with("/jira/rest/api/2/issue/OPS-9/remotelink") {
+            (
+                200,
+                json!([{"id": 7, "object": {
+                    "url": "https://example.test/pr/7",
+                    "title": "PR #7"
+                }}])
+                .to_string(),
+            )
+        } else if path.starts_with("/jira/rest/api/2/issue/OPS-9") {
+            (
+                200,
+                json!({"key": "OPS-9", "fields": {
+                    "summary": "Proxy settings for new laptops",
+                    "description": "Plain body",
+                    "status": {"id": "1", "name": "To Do", "statusCategory": {"key": "new"}},
+                    "issuetype": {"name": "Task"},
+                    "project": {"key": "OPS"},
+                    "assignee": {"displayName": "you"},
+                    "comment": {"comments": [{
+                        "id": "c-1",
+                        "author": {"displayName": "you"},
+                        "body": "First note",
+                        "created": "2026-10-01T10:00:00.000+0000"
+                    }]},
+                    "attachment": [{
+                        "id": "a-1",
+                        "filename": "spec.pdf",
+                        "mimeType": "application/pdf",
+                        "size": 128,
+                        "content": "https://example.test/secure/attachment/a-1/spec.pdf"
+                    }],
+                    "updated": "2026-10-01T09:30:00.000+0000"}})
+                .to_string(),
+            )
+        } else {
+            (404, "{}".to_owned())
+        }
+    });
+    let conn_id = add(&h, &fake).unwrap()["id"].as_str().unwrap().to_owned();
+
+    let searched = invoke(
+        &h.window,
+        "jira_issues_search",
+        json!({
+            "connectionId": conn_id,
+            "query": "Proxy",
+            "projectKey": "OPS",
+            "jql": null,
+            "limit": 20
+        }),
+    )
+    .unwrap();
+    assert_eq!(searched["issues"][0]["key"], "OPS-9");
+
+    let full = invoke(
+        &h.window,
+        "jira_issue_get",
+        json!({
+            "connectionId": conn_id,
+            "issueKey": "OPS-9",
+            "refresh": true
+        }),
+    )
+    .unwrap();
+    assert_eq!(full["issue"]["key"], "OPS-9");
+    assert_eq!(full["comments"][0]["body_text"], "First note");
+    assert_eq!(full["issue"]["attachments"][0]["filename"], "spec.pdf");
+    assert_eq!(full["issue"]["remote_links"][0]["title"], "PR #7");
+
+    let repo = tempfile::tempdir().unwrap();
+    git(repo.path(), &["init", "-q", "-b", "main"]);
+    git(repo.path(), &["config", "user.name", "Yui Lin"]);
+    git(repo.path(), &["config", "user.email", "yui@example.test"]);
+    git(repo.path(), &["config", "commit.gpgsign", "false"]);
+    std::fs::write(repo.path().join("README.md"), "init\n").unwrap();
+    git(repo.path(), &["add", "README.md"]);
+    git(repo.path(), &["commit", "-q", "-m", "Init"]);
+    git(repo.path(), &["branch", "feat/OPS-9-proxy"]);
+    git(repo.path(), &["branch", "feat/OPS-90-other"]);
+    git(
+        repo.path(),
+        &["update-ref", "refs/remotes/origin/fix/OPS-9-remote", "HEAD"],
+    );
+
+    let branches = invoke(
+        &h.window,
+        "jira_issue_branches",
+        json!({
+            "repoPath": repo.path().to_string_lossy(),
+            "issueKey": "ops-9"
+        }),
+    )
+    .unwrap();
+    let names: Vec<&str> = branches
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|b| b["name"].as_str())
+        .collect();
+    assert!(names.contains(&"feat/OPS-9-proxy"));
+    assert!(names.iter().any(|name| name.contains("OPS-9-remote")));
+    assert!(!names.iter().any(|name| name.contains("OPS-90")));
+}
+
+#[test]
+fn jira_accounts_and_connection_boundaries_enforce_isolation_over_ipc() {
+    let h = harness();
+    let fake_a = server();
+    let fake_b = server();
+    let id_a = add(&h, &fake_a).unwrap()["id"].as_str().unwrap().to_owned();
+    let id_b = add(&h, &fake_b).unwrap()["id"].as_str().unwrap().to_owned();
+
+    let accounts = invoke(&h.window, "jira_accounts_list", json!({})).unwrap();
+    assert_eq!(accounts.as_array().unwrap().len(), 0);
+
+    invoke(
+        &h.window,
+        "jira_draft_save",
+        json!({
+            "draft": {
+                "connection_id": id_a,
+                "issue_key": "OPS-9",
+                "kind": "comment",
+                "body_text": "Only for A",
+                "payload_json": null,
+                "updated_at": 102
+            }
+        }),
+    )
+    .unwrap();
+    let draft_b = invoke(
+        &h.window,
+        "jira_draft_get",
+        json!({
+            "connectionId": id_b,
+            "issueKey": "OPS-9",
+            "kind": "comment"
+        }),
+    )
+    .unwrap();
+    assert_eq!(draft_b, Value::Null);
+
+    let disconnect_err = invoke(
+        &h.window,
+        "jira_account_disconnect",
+        json!({ "accountId": "missing-account" }),
+    )
+    .unwrap_err();
+    assert_eq!(disconnect_err["kind"], "invalid_request");
+
+    invoke(&h.window, "jira_connection_remove", json!({ "id": id_a })).unwrap();
+    let remaining = invoke(&h.window, "jira_connections_list", json!({})).unwrap();
+    assert_eq!(remaining.as_array().unwrap().len(), 1);
+    assert_eq!(remaining[0]["id"], id_b);
+}
+
+#[test]
+fn atlassian_oauth_start_rejects_invalid_site_before_opening_browser_or_emitting_stage() {
+    let h = harness();
+    let events = Arc::new(Mutex::new(Vec::<String>::new()));
+    let seen = events.clone();
+    let _id = h._app.listen("atlassian-oauth-stage", move |event| {
+        seen.lock().unwrap().push(event.payload().to_owned());
+    });
+
+    for bad_site in ["http://acme.atlassian.net", "https://evil.example.com"] {
+        let error = invoke(
+            &h.window,
+            "atlassian_oauth_start",
+            json!({
+                "runId": format!("bad-site-{}", bad_site.len()),
+                "siteUrl": bad_site,
+                "clientId": null,
+                "clientSecret": null,
+                "callbackPort": null
+            }),
+        )
+        .unwrap_err();
+        assert_eq!(error["kind"], "invalid_request");
+    }
+    assert!(events.lock().unwrap().is_empty());
+}
+
+#[test]
+fn atlassian_oauth_stage_emitter_delivers_sanitized_events_and_blocks_secret_urls() {
+    let h = harness();
+    let events = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let seen = events.clone();
+    let _id = h._app.listen("atlassian-oauth-stage", move |event| {
+        let payload: Value = serde_json::from_str(event.payload()).unwrap();
+        seen.lock().unwrap().push(payload);
+    });
+    let opened = Arc::new(Mutex::new(Vec::<String>::new()));
+    let open_log = opened.clone();
+    let open: yforge_lib::OpenUrl = Arc::new(move |url| {
+        open_log.lock().unwrap().push(url.to_owned());
+    });
+
+    let safe_url = "https://auth.atlassian.com/authorize?client_id=public&state=s1";
+    assert!(yforge_lib::emit_atlassian_oauth_stage(
+        h._app.handle(),
+        "run-emit-1",
+        &open,
+        yforge_core::AtlassianOAuthStage::Browser {
+            url: safe_url.to_owned(),
+        },
+    ));
+    assert!(!yforge_lib::emit_atlassian_oauth_stage(
+        h._app.handle(),
+        "run-emit-1",
+        &open,
+        yforge_core::AtlassianOAuthStage::Browser {
+            url: "https://auth.atlassian.com/authorize?code=secret-code".to_owned(),
+        },
+    ));
+    assert!(!yforge_lib::emit_atlassian_oauth_stage(
+        h._app.handle(),
+        "run-emit-1",
+        &open,
+        yforge_core::AtlassianOAuthStage::Browser {
+            url: "javascript:alert(1)".to_owned(),
+        },
+    ));
+    assert!(yforge_lib::emit_atlassian_oauth_stage(
+        h._app.handle(),
+        "run-emit-1",
+        &open,
+        yforge_core::AtlassianOAuthStage::Exchanging,
+    ));
+
+    let received = events.lock().unwrap();
+    assert_eq!(received.len(), 2);
+    assert_eq!(received[0]["operation"], "run-emit-1");
+    assert_eq!(received[0]["stage"]["stage"], "browser");
+    assert_eq!(received[0]["stage"]["url"], safe_url);
+    assert_eq!(received[1]["stage"]["stage"], "exchanging");
+    assert_eq!(*opened.lock().unwrap(), vec![safe_url.to_owned()]);
 }

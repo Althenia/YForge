@@ -55,9 +55,10 @@ pub use jira::{
     jira_outbox_enqueue_delete_comment, jira_outbox_enqueue_edit_comment,
     jira_outbox_enqueue_edit_comment_idempotent, jira_outbox_enqueue_edit_issue,
     jira_outbox_enqueue_transition, jira_outbox_enqueue_transition_idempotent,
-    jira_outbox_find_by_client_op, jira_outbox_list, jira_outbox_mark, jira_remote_links_list,
-    jira_remote_links_replace, jira_sprints_list, jira_sprints_replace, jira_sync_state_get,
-    jira_sync_state_set, repo_jira_binding_get, repo_jira_binding_remove, repo_jira_binding_set,
+    jira_outbox_find_by_client_op, jira_outbox_list, jira_outbox_mark, jira_outbox_receipt_get,
+    jira_outbox_receipt_record, jira_remote_links_list, jira_remote_links_replace,
+    jira_sprints_list, jira_sprints_replace, jira_sync_state_get, jira_sync_state_set,
+    repo_jira_binding_get, repo_jira_binding_remove, repo_jira_binding_set,
     repo_jira_bindings_list,
 };
 pub use platform::{
@@ -129,6 +130,7 @@ fn migrations() -> Migrations<'static> {
         M::up(include_str!("ai_model_settings.sql")),
         M::up(include_str!("jira_sync_v2.sql")),
         M::up(include_str!("jira_sync_v3.sql")),
+        M::up(include_str!("jira_sync_v4.sql")),
     ])
 }
 const AUTO_FETCH_CHOICES: [u32; 4] = [0, 5, 10, 30];
